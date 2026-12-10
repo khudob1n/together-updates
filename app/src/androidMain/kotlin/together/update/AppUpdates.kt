@@ -10,11 +10,14 @@ import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -130,7 +133,68 @@ internal class AppUpdates(private val context: Context) {
                     temporary.delete()
                 }
             }
-            if (readyApk() == staged) notifyReady(release.version)
+            if (readyApk() == staged) {
+                val installing = try {
+                    tryBackgroundInstall(staged, release.version)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w("TogetherUpdates", "Background installation could not start", error)
+                    false
+                }
+                if (!installing) notifyReady(release.version)
+            }
+        }
+    }
+
+    private suspend fun tryBackgroundInstall(apk: File, version: Long): Boolean {
+        if (Build.VERSION.SDK_INT < 31 || !context.packageManager.canRequestPackageInstalls() ||
+            preferences.getLong("attempted_auto_version", 0) >= version
+        ) return false
+
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(context.packageName)
+            setSize(apk.length())
+            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val sessionId = installer.createSession(params)
+        var committed = false
+        try {
+            installer.openSession(sessionId).use { session ->
+                session.openWrite("base.apk", 0, apk.length()).use { output ->
+                    apk.inputStream().buffered().use { input -> input.copyLimitedTo(output, apk.length()) }
+                    session.fsync(output)
+                }
+                coroutineContext.ensureActive()
+                val callback = Intent(context, UpdateInstallReceiver::class.java)
+                    .putExtra(INSTALL_VERSION, version)
+                val result = PendingIntent.getBroadcast(
+                    context, sessionId, callback, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_ONE_SHOT,
+                )
+                session.commit(result.intentSender)
+                committed = true
+                preferences.edit().putLong("attempted_auto_version", version).apply()
+            }
+        } finally {
+            if (!committed) installer.abandonSession(sessionId)
+        }
+        return true
+    }
+
+    fun onInstallResult(intent: Intent) {
+        val version = intent.getLongExtra(INSTALL_VERSION, 0)
+        if (version <= 0) return
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_SUCCESS -> notifications.cancel(NOTIFICATION_ID)
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+                if (sessionId >= 0) {
+                    runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
+                }
+                notifyReady(version)
+            }
+            else -> notifyReady(version)
         }
     }
 
@@ -236,6 +300,7 @@ internal class AppUpdates(private val context: Context) {
 
     companion object {
         const val OPEN_UPDATE = "together.OPEN_UPDATE"
+        private const val INSTALL_VERSION = "together.update.VERSION"
         private const val PERIODIC_JOB = 701
         private const val INITIAL_JOB = 702
         private const val HOUR = 60 * 60 * 1000L

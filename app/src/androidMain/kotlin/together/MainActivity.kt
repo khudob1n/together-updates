@@ -44,7 +44,9 @@ class MainActivity : ComponentActivity() {
                         onDismissRequest = { readyUpdate = null },
                         shape = SquircleShape(24.dp),
                         title = { Text("Обновление Together готово") },
-                        text = { Text("Установите скачанную версию через установщик Android.") },
+                        text = {
+                            Text("Установите скачанную версию через Android. После разрешения установки из Together будущие обновления могут устанавливаться в фоне.")
+                        },
                         confirmButton = {
                             TextButton(
                                 shape = SquircleShape(14.dp),

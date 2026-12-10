@@ -40,8 +40,8 @@ android {
         applicationId = "app.together.mobile"
         minSdk = 24
         targetSdk = 35
-        versionCode = providers.gradleProperty("togetherVersionCode").map(String::toInt).orElse(2).get()
-        versionName = providers.gradleProperty("togetherVersionName").orElse("1.1.0").get()
+        versionCode = providers.gradleProperty("togetherVersionCode").map(String::toInt).orElse(3).get()
+        versionName = providers.gradleProperty("togetherVersionName").orElse("1.2.0").get()
         resValue("string", "update_manifest_url", providers.gradleProperty("togetherUpdateManifestUrl").orElse("").get())
     }
     buildTypes {
