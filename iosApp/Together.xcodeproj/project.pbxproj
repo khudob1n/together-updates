@@ -1,0 +1,35 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        A00000000000000000000001 = {isa = PBXProject; buildConfigurationList = A00000000000000000000010; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = A00000000000000000000002; productRefGroup = A00000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000004); };
+        A00000000000000000000002 = {isa = PBXGroup; children = (A00000000000000000000005, A00000000000000000000016, A00000000000000000000003); sourceTree = "<group>"; };
+        A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000006); name = Products; sourceTree = "<group>"; };
+        A00000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000011; buildPhases = (A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A); buildRules = (); dependencies = (); name = Together; productName = Together; productReference = A00000000000000000000006; productType = "com.apple.product-type.application"; };
+        A00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TogetherApp.swift; sourceTree = "<group>"; };
+        A00000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Together.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        A00000000000000000000007 = {isa = PBXBuildFile; fileRef = A00000000000000000000005; };
+        A00000000000000000000008 = {
+            isa = PBXShellScriptBuildPhase;
+            alwaysOutOfDate = 1;
+            buildActionMask = 2147483647;
+            files = ();
+            name = "Build Kotlin framework";
+            runOnlyForDeploymentPostprocessing = 0;
+            shellPath = /bin/bash;
+            shellScript = "set -e\ncd \"$SRCROOT/..\"\nexport JAVA_HOME=\"${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}\"\ngradle_args=()\nif [[ \"$TOGETHER_GRADLE_OFFLINE\" == YES ]]; then gradle_args+=(--offline); fi\n./gradlew :app:embedAndSignAppleFrameworkForXcode \"${gradle_args[@]}\"\n";
+        };
+        A00000000000000000000009 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000007); runOnlyForDeploymentPostprocessing = 0; };
+        A0000000000000000000000A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        A00000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000012, A00000000000000000000013); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        A00000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000014, A00000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        A00000000000000000000012 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {}; };
+        A00000000000000000000013 = {isa = XCBuildConfiguration; name = Release; buildSettings = {}; };
+        A00000000000000000000014 = {isa = XCBuildConfiguration; name = Debug; baseConfigurationReference = A00000000000000000000016; buildSettings = {ONLY_ACTIVE_ARCH = YES;}; };
+        A00000000000000000000015 = {isa = XCBuildConfiguration; name = Release; baseConfigurationReference = A00000000000000000000016; buildSettings = {}; };
+        A00000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Together.xcconfig; sourceTree = "<group>"; };
+    };
+    rootObject = A00000000000000000000001;
+}
