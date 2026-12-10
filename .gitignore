@@ -2,8 +2,11 @@
 .kotlin/
 build/
 local.properties
+iosApp/Mapbox.local.xcconfig
 .DS_Store
 xcuserdata/
 *.jks
 *.keystore
 *.apk
+
+.wrangler/

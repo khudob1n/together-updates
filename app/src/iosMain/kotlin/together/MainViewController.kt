@@ -1,5 +1,52 @@
 package together
 
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
+import androidx.compose.ui.viewinterop.UIKitInteropProperties
+import androidx.compose.ui.viewinterop.UIKitViewController
 import androidx.compose.ui.window.ComposeUIViewController
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.launch
+import platform.UIKit.UIViewController
+import together.account.AccountSettings
+import together.account.rememberAccount
 
-fun MainViewController() = ComposeUIViewController { TogetherApp() }
+@OptIn(ExperimentalForeignApi::class)
+fun MainViewController(
+    initialAppearance: String,
+    onAppearanceChanged: (String) -> Unit,
+    mapViewControllerFactory: (String, String, String) -> UIViewController,
+    updateMapState: (UIViewController, String, String, String, String, String?) -> Unit,
+    readSession: () -> String?,
+    writeSession: (String?) -> Unit,
+): UIViewController = ComposeUIViewController {
+    val account = rememberAccount(readSession, writeSession)
+    val accountScope = rememberCoroutineScope()
+    TogetherApp(
+        account = account,
+        mapContent = { modifier, dark, active, accentHex, demo, name, _ ->
+            val mode = if (dark) "dark" else "light"
+            val visibility = when {
+                !active -> "hidden"
+                demo -> "demo"
+                else -> "visible"
+            }
+            UIKitViewController(
+                factory = { mapViewControllerFactory(mode, visibility, accentHex) },
+                update = { updateMapState(it, mode, visibility, accentHex, name, account.avatarUrl.takeUnless { demo }) },
+                modifier = modifier,
+                properties = UIKitInteropProperties(
+                    interactionMode = UIKitInteropInteractionMode.NonCooperative,
+                    isNativeAccessibilityEnabled = active,
+                ),
+            )
+        },
+        initialAppearance = initialAppearance,
+        onAppearanceChanged = onAppearanceChanged,
+        profileName = account.name,
+        onProfileNameChanged = if (account.signedInEmail != null) {
+            { name -> accountScope.launch { account.saveName(name) } }
+        } else null,
+        profileExtras = { AccountSettings(account) },
+    )
+}

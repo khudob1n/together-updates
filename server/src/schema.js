@@ -1,0 +1,39 @@
+export const schema = `
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT, avatar_url TEXT
+    );
+    CREATE TABLE IF NOT EXISTS devices (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+      device_id TEXT NOT NULL REFERENCES devices(id), expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS email_codes (
+      email TEXT PRIMARY KEY, digest TEXT NOT NULL, expires_at INTEGER NOT NULL,
+      resend_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS pairs (
+      id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, ended_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS pair_members (
+      pair_id TEXT NOT NULL REFERENCES pairs(id), user_id TEXT NOT NULL REFERENCES users(id),
+      left_at INTEGER, PRIMARY KEY (pair_id, user_id)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS one_active_pair ON pair_members(user_id) WHERE left_at IS NULL;
+    CREATE TABLE IF NOT EXISTS invites (
+      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS one_invite ON invites(user_id);
+    CREATE TABLE IF NOT EXISTS location_settings (
+      pair_id TEXT NOT NULL, user_id TEXT NOT NULL, enabled_at INTEGER NOT NULL,
+      last_captured_at INTEGER,
+      PRIMARY KEY (pair_id, user_id), FOREIGN KEY (pair_id, user_id) REFERENCES pair_members(pair_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS latest_locations (
+      pair_id TEXT NOT NULL, user_id TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
+      accuracy_m REAL NOT NULL, captured_at INTEGER NOT NULL, received_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      PRIMARY KEY (pair_id, user_id), FOREIGN KEY (pair_id, user_id) REFERENCES pair_members(pair_id, user_id)
+    );
+`

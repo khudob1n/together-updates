@@ -1,0 +1,396 @@
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
+
+const minute = 60_000
+const secret = () => randomBytes(32).toString('base64url')
+const hash = value => createHash('sha256').update(value).digest('hex')
+const iso = value => new Date(value).toISOString()
+const locationFields = ({ lat, lon, accuracy_m, captured_at, received_at, expires_at }) => ({
+  lat, lon, accuracy_m, captured_at: iso(captured_at), received_at: iso(received_at), expires_at: iso(expires_at)
+})
+
+export class ApiError extends Error {
+  constructor(status, code, reason) {
+    super(code)
+    this.status = status
+    this.reason = reason
+  }
+}
+
+export function requireThat(condition, status, code) {
+  if (!condition) throw new ApiError(status, code)
+}
+
+export function object(value) {
+  requireThat(value && typeof value === 'object' && !Array.isArray(value), 400, 'invalid_body')
+  return value
+}
+
+function shortText(value, max) {
+  requireThat(typeof value === 'string' && value.trim().length > 0 && value.length <= max, 400, 'invalid_text')
+  return value.trim()
+}
+
+function isTelegramIdentity(email) {
+  return /^[a-f0-9]{64}@telegram\.together\.invalid$/.test(email)
+}
+
+function emailAddress(value) {
+  const email = shortText(value, 254).toLowerCase()
+  requireThat(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 400, 'invalid_email')
+  return email
+}
+
+export function createApi({
+  db, clients, limit, otpSecret, sendCode, allowedEmails,
+  inviteUrl = 'together://invite', locationTtl = 15 * minute, now = Date.now
+}) {
+  const { run, get, all, transaction } = db
+  const routes = new Map()
+  const route = (method, path, handler) => routes.set(method + ' ' + path, handler)
+
+  function checkEmail(email) {
+    requireThat(!isTelegramIdentity(email) && (!allowedEmails || allowedEmails.has(email)), 403, 'email_not_allowed')
+    return email
+  }
+
+  function authenticate(request) {
+    const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(request.authorization ?? '')?.[1]
+    requireThat(token, 401, 'unauthorized')
+    const session = findSession(hash(token))
+    requireThat(session, 401, 'unauthorized')
+    return session
+  }
+
+  function findSession(tokenHash) {
+    const session = get('SELECT s.*, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?', tokenHash, now())
+    if (session && (isTelegramIdentity(session.email) || !allowedEmails || allowedEmails.has(session.email))) return session
+  }
+
+  function activePair(userId) {
+    return get(`
+      SELECT mine.pair_id, other.user_id AS partner_id
+      FROM pair_members mine JOIN pair_members other ON other.pair_id = mine.pair_id
+      WHERE mine.user_id = ? AND mine.left_at IS NULL AND other.left_at IS NULL AND other.user_id <> mine.user_id
+    `, userId)
+  }
+
+  function requirePair(userId) {
+    const pair = activePair(userId)
+    requireThat(pair, 409, 'no_active_pair')
+    return pair
+  }
+
+  function send(socket, payload) {
+    if (socket.readyState !== 1) return
+    if (socket.bufferedAmount > 64 * 1024) {
+      socket.terminate()
+      return
+    }
+    socket.send(JSON.stringify(payload))
+  }
+
+  function notify(userId, pairId, payload) {
+    for (const socket of clients()) {
+      if (socket.userId !== userId || socket.pairId !== pairId) continue
+      if (!findSession(socket.tokenHash)) {
+        socket.close(4001, 'Session expired')
+        continue
+      }
+      if (activePair(userId)?.pair_id === pairId) send(socket, { pair_id: pairId, ...payload })
+    }
+  }
+
+  function otpDigest(email, code) {
+    return createHmac('sha256', otpSecret).update(email + '\n' + code).digest('hex')
+  }
+
+  function issueSession(email, deviceName, deviceHint, name = null, avatarUrl) {
+    run('INSERT INTO users (id, email, name) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING', randomUUID(), email, name)
+    if (avatarUrl !== undefined) run('UPDATE users SET avatar_url = ? WHERE email = ?', avatarUrl, email)
+    const user = get('SELECT * FROM users WHERE email = ?', email)
+    let device = null
+    if (deviceHint !== undefined) {
+      device = get('SELECT id FROM devices WHERE id = ? AND user_id = ?', shortText(deviceHint, 64), user.id)
+    }
+    const deviceId = device?.id ?? randomUUID()
+    if (device) {
+      run('UPDATE devices SET name = ? WHERE id = ?', deviceName, deviceId)
+      run('DELETE FROM sessions WHERE device_id = ?', deviceId)
+      for (const socket of clients()) {
+        if (socket.deviceId === deviceId) socket.close(4001, 'Session replaced')
+      }
+    } else {
+      run('INSERT INTO devices VALUES (?, ?, ?)', deviceId, user.id, deviceName)
+    }
+    const accessToken = secret()
+    const expiry = now() + 30 * 24 * 60 * minute
+    run('INSERT INTO sessions VALUES (?, ?, ?, ?)', hash(accessToken), user.id, deviceId, expiry)
+    return { user, access_token: accessToken, device_id: deviceId, expires_at: iso(expiry) }
+  }
+
+  route('POST', '/v1/auth/start', async (request, read) => {
+    limit('start:' + request.address, 30, 15 * minute)
+    const email = checkEmail(emailAddress((await read()).email))
+    const time = now()
+    const previous = get('SELECT resend_at FROM email_codes WHERE email = ?', email)
+    requireThat(!previous || previous.resend_at <= time, 429, 'resend_too_soon')
+    const code = String(randomInt(1_000_000)).padStart(6, '0')
+    const digest = otpDigest(email, code)
+    run('INSERT OR REPLACE INTO email_codes (email, digest, expires_at, resend_at) VALUES (?, ?, ?, ?)',
+      email, digest, time + 10 * minute, time + minute)
+    try {
+      await sendCode(email, code)
+    } catch (error) {
+      run('DELETE FROM email_codes WHERE email = ? AND digest = ?', email, digest)
+      if (error instanceof ApiError) throw error
+      throw new ApiError(503, 'email_unavailable')
+    }
+    return { expires_in: 600, resend_after: 60 }
+  })
+
+  route('POST', '/v1/auth/verify', async (request, read) => {
+    limit('verify:' + request.address, 100, 15 * minute)
+    const input = await read()
+    const email = checkEmail(emailAddress(input.email))
+    const deviceName = shortText(input.device_name ?? 'Телефон', 100)
+    requireThat(typeof input.code === 'string' && /^\d{6}$/.test(input.code), 400, 'invalid_code')
+    const entry = get('SELECT * FROM email_codes WHERE email = ?', email)
+    requireThat(entry && entry.expires_at > now() && entry.attempts < 5, 401, 'invalid_code')
+    if (!timingSafeEqual(Buffer.from(entry.digest), Buffer.from(otpDigest(email, input.code)))) {
+      run('UPDATE email_codes SET attempts = attempts + 1 WHERE email = ?', email)
+      throw new ApiError(401, 'invalid_code')
+    }
+    return transaction(() => {
+      run('DELETE FROM email_codes WHERE email = ?', email)
+      return issueSession(email, deviceName, input.device_id)
+    })
+  })
+
+  route('GET', '/v1/me', request => {
+    const session = authenticate(request)
+    return {
+      user: get('SELECT * FROM users WHERE id = ?', session.user_id),
+      device_id: session.device_id,
+      devices: all(`
+        SELECT d.id, d.name, EXISTS (
+          SELECT 1 FROM sessions s WHERE s.device_id = d.id AND s.expires_at > ?
+        ) AS signed_in FROM devices d WHERE d.user_id = ? ORDER BY d.name, d.id
+      `, now(), session.user_id).map(device => ({ ...device, signed_in: Boolean(device.signed_in) }))
+    }
+  })
+
+  route('PATCH', '/v1/me', async (request, read) => {
+    const input = await read()
+    const { user_id } = authenticate(request)
+    const user = get('SELECT * FROM users WHERE id = ?', user_id)
+    if (Object.hasOwn(input, 'name')) user.name = shortText(input.name, 100)
+    if (Object.hasOwn(input, 'avatar_url')) {
+      const avatar = input.avatar_url === null ? null : shortText(input.avatar_url, 2048)
+      requireThat(avatar === null || URL.parse(avatar)?.protocol === 'https:', 400, 'invalid_avatar_url')
+      user.avatar_url = avatar
+    }
+    run('UPDATE users SET name = ?, avatar_url = ? WHERE id = ?', user.name, user.avatar_url, user_id)
+    return { user }
+  })
+
+  route('DELETE', '/v1/me/sessions', async (request, read) => {
+    const deviceId = shortText((await read()).device_id, 64)
+    const { user_id } = authenticate(request)
+    requireThat(get('SELECT 1 FROM devices WHERE id = ? AND user_id = ?', deviceId, user_id), 404, 'device_not_found')
+    run('DELETE FROM sessions WHERE device_id = ?', deviceId)
+    for (const socket of clients()) {
+      if (socket.deviceId === deviceId) socket.close(4001, 'Session revoked')
+    }
+    return { revoked: true }
+  })
+
+  route('POST', '/v1/pair/invites', request => {
+    const { user_id } = authenticate(request)
+    const token = secret()
+    const expires = now() + 24 * 60 * minute
+    transaction(() => {
+      requireThat(!activePair(user_id), 409, 'already_paired')
+      run('INSERT OR REPLACE INTO invites VALUES (?, ?, ?)', hash(token), user_id, expires)
+    })
+    const link = new URL(inviteUrl)
+    if (link.protocol === 'https:') link.hash = token
+    else link.searchParams.set('token', token)
+    return { url: link.href, token, expires_at: iso(expires) }
+  })
+
+  route('DELETE', '/v1/pair/invites', request => {
+    run('DELETE FROM invites WHERE user_id = ?', authenticate(request).user_id)
+    return { cancelled: true }
+  })
+
+  route('POST', '/v1/pair/invites/accept', async (request, read) => {
+    const token = shortText((await read()).token, 64)
+    const { user_id } = authenticate(request)
+    return transaction(() => {
+      const invite = get('SELECT * FROM invites WHERE token_hash = ? AND expires_at > ?', hash(token), now())
+      requireThat(invite, 404, 'invite_unavailable')
+      requireThat(user_id !== invite.user_id, 409, 'own_invite')
+      requireThat(!activePair(user_id) && !activePair(invite.user_id), 409, 'already_paired')
+      const pairId = randomUUID()
+      run('INSERT INTO pairs (id, created_at) VALUES (?, ?)', pairId, now())
+      run('INSERT INTO pair_members (pair_id, user_id) VALUES (?, ?), (?, ?)', pairId, user_id, pairId, invite.user_id)
+      run('DELETE FROM invites WHERE user_id IN (?, ?)', user_id, invite.user_id)
+      return { pair_id: pairId }
+    })
+  })
+
+  route('DELETE', '/v1/pair/membership', request => {
+    const { user_id } = authenticate(request)
+    const pair = activePair(user_id)
+    if (!pair) return { ended: true }
+    transaction(() => {
+      const time = now()
+      run('UPDATE pairs SET ended_at = ? WHERE id = ?', time, pair.pair_id)
+      run('UPDATE pair_members SET left_at = ? WHERE pair_id = ?', time, pair.pair_id)
+      run('DELETE FROM latest_locations WHERE pair_id = ?', pair.pair_id)
+      run('DELETE FROM location_settings WHERE pair_id = ?', pair.pair_id)
+    })
+    for (const socket of clients()) {
+      if (socket.pairId !== pair.pair_id) continue
+      if (findSession(socket.tokenHash)) send(socket, { type: 'pair.ended', pair_id: pair.pair_id })
+      socket.close(4003, 'Pair ended')
+    }
+    return { ended: true }
+  })
+
+  function locationStatus(pairId, userId) {
+    if (!get('SELECT 1 FROM location_settings WHERE pair_id = ? AND user_id = ?', pairId, userId)) {
+      return { status: 'not_sharing' }
+    }
+    const point = get('SELECT * FROM latest_locations WHERE pair_id = ? AND user_id = ? AND expires_at > ?',
+      pairId, userId, now())
+    return point ? { status: 'available', location: locationFields(point) } : { status: 'no_data' }
+  }
+
+  route('GET', '/v1/pair/location', request => {
+    const pair = requirePair(authenticate(request).user_id)
+    return locationStatus(pair.pair_id, pair.partner_id)
+  })
+
+  route('GET', '/v1/pair/state', request => {
+    const { user_id } = authenticate(request)
+    const pair = activePair(user_id)
+    if (!pair) return { pair: null }
+    return {
+      pair: {
+        id: pair.pair_id,
+        partner: get('SELECT id, name, avatar_url FROM users WHERE id = ?', pair.partner_id)
+      },
+      location_sharing: Boolean(get('SELECT 1 FROM location_settings WHERE pair_id = ? AND user_id = ?',
+        pair.pair_id, user_id)),
+      partner_location: locationStatus(pair.pair_id, pair.partner_id)
+    }
+  })
+
+  route('PATCH', '/v1/me/location-sharing', async (request, read) => {
+    const { enabled } = await read()
+    requireThat(typeof enabled === 'boolean', 400, 'invalid_enabled')
+    const { user_id } = authenticate(request)
+    const { pair_id, partner_id } = requirePair(user_id)
+    if (enabled) {
+      const result = run(`
+        INSERT INTO location_settings (pair_id, user_id, enabled_at) VALUES (?, ?, ?)
+        ON CONFLICT(pair_id, user_id) DO NOTHING
+      `, pair_id, user_id, now())
+      if (result.changes) notify(partner_id, pair_id, { type: 'location.sharing_enabled' })
+    } else {
+      transaction(() => {
+        run('DELETE FROM latest_locations WHERE pair_id = ? AND user_id = ?', pair_id, user_id)
+        run('DELETE FROM location_settings WHERE pair_id = ? AND user_id = ?', pair_id, user_id)
+      })
+      notify(partner_id, pair_id, { type: 'location.hidden', reason: 'sharing_disabled' })
+    }
+    return { enabled }
+  })
+
+  function saveLocation(userId, input, socketPairId) {
+    const { pair_id, partner_id } = requirePair(userId)
+    if (socketPairId !== undefined) requireThat(socketPairId === pair_id, 403, 'pair_changed')
+    const { lat, lon, accuracy_m, captured_at, pair_id: inputPairId } = input
+    requireThat(inputPairId === undefined || inputPairId === pair_id, 409, 'pair_changed')
+    requireThat(Number.isFinite(lat) && lat >= -90 && lat <= 90 &&
+      Number.isFinite(lon) && lon >= -180 && lon <= 180 &&
+      Number.isFinite(accuracy_m) && accuracy_m >= 0, 400, 'invalid_location')
+    const time = now()
+    const captured = typeof captured_at === 'string' &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(captured_at)
+      ? Date.parse(captured_at) : NaN
+    requireThat(Number.isFinite(captured) && captured <= time + minute, 400, 'invalid_captured_at')
+    const setting = get('SELECT * FROM location_settings WHERE pair_id = ? AND user_id = ?', pair_id, userId)
+    requireThat(setting, 403, 'sharing_disabled')
+    const expires = Math.min(time, captured) + locationTtl
+    if (expires <= time || captured < setting.enabled_at || captured <= (setting.last_captured_at ?? -Infinity)) {
+      return { accepted: false }
+    }
+    const point = { lat, lon, accuracy_m, captured_at: captured, received_at: time, expires_at: expires }
+    transaction(() => {
+      run('INSERT OR REPLACE INTO latest_locations VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        pair_id, userId, lat, lon, accuracy_m, captured, time, expires)
+      run('UPDATE location_settings SET last_captured_at = ? WHERE pair_id = ? AND user_id = ?',
+        captured, pair_id, userId)
+    })
+    notify(partner_id, pair_id, { type: 'location.updated', location: locationFields(point) })
+    return { accepted: true }
+  }
+
+  route('PUT', '/v1/me/location', async (request, read) => {
+    const input = await read()
+    const { user_id } = authenticate(request)
+    limit('location:' + user_id, 120, minute)
+    return saveLocation(user_id, input)
+  })
+
+  function receive(socket, raw) {
+    let requestId = null
+    try {
+      requireThat(findSession(socket.tokenHash), 401, 'unauthorized')
+      let input
+      try {
+        input = object(JSON.parse(raw.toString()))
+      } catch {
+        throw new ApiError(400, 'invalid_body')
+      }
+      requestId = shortText(input.request_id, 80)
+      requireThat(input.type === 'location.publish', 400, 'unknown_event')
+      limit('location:' + socket.userId, 120, minute)
+      const result = saveLocation(socket.userId, object(input.location), socket.pairId)
+      send(socket, { type: 'location.ack', request_id: requestId, ...result })
+    } catch (error) {
+      send(socket, { type: 'error', request_id: requestId, error: error instanceof ApiError ? error.message : 'internal_error' })
+      if ([401, 409].includes(error.status) && activePair(socket.userId)?.pair_id !== socket.pairId) {
+        socket.close(4003, 'Pair changed')
+      } else if (error.status === 401) {
+        socket.close(4001, 'Session expired')
+      }
+    }
+  }
+
+  function expireLocations() {
+    const time = now()
+    const expired = all('DELETE FROM latest_locations WHERE expires_at <= ? RETURNING pair_id, user_id', time)
+    for (const point of expired) {
+      const pair = activePair(point.user_id)
+      if (pair?.pair_id === point.pair_id) {
+        notify(pair.partner_id, pair.pair_id, { type: 'location.hidden', reason: 'expired' })
+      }
+    }
+  }
+
+  function expireSessions() {
+    const time = now()
+    run('DELETE FROM email_codes WHERE expires_at <= ?', time)
+    run('DELETE FROM invites WHERE expires_at <= ?', time)
+    run('DELETE FROM sessions WHERE expires_at <= ?', time)
+    for (const socket of clients()) {
+      if (!findSession(socket.tokenHash)) socket.close(4001, 'Session expired')
+      else if (activePair(socket.userId)?.pair_id !== socket.pairId) socket.close(4003, 'Pair changed')
+    }
+  }
+
+  return { routes, authenticate, requirePair, send, receive, expireLocations, expireSessions, issueSession }
+}

@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import test from 'node:test'
+import WebSocket from 'ws'
+import { createApp } from '../src/app.js'
+
+async function fixture(t) {
+  let time = Date.parse('2026-01-01T00:00:00.000Z')
+  const codes = new Map()
+  const app = createApp({
+    databasePath: ':memory:',
+    otpSecret: 'test-secret',
+    locationTtl: 10_000,
+    sweepInterval: 10,
+    now: () => time,
+    sendCode: async (email, code) => codes.set(email, code)
+  })
+  t.after(() => app.close())
+  app.server.listen(0, '127.0.0.1')
+  await once(app.server, 'listening')
+  const address = '127.0.0.1:' + app.server.address().port
+
+  async function api(method, path, input, account, expected = 200) {
+    const headers = {}
+    if (account) headers.Authorization = 'Bearer ' + account.access_token
+    if (input !== undefined) headers['Content-Type'] = 'application/json'
+    const response = await fetch('http://' + address + '/v1' + path, {
+      method, headers, body: JSON.stringify(input)
+    })
+    const payload = await response.json()
+    assert.equal(response.status, expected, JSON.stringify(payload))
+    return payload
+  }
+
+  async function login(email) {
+    await api('POST', '/auth/start', { email })
+    const credentials = { email, code: codes.get(email), device_name: 'Тестовый телефон' }
+    const account = await api('POST', '/auth/verify', credentials)
+    await api('POST', '/auth/verify', credentials, null, 401)
+    return account
+  }
+
+  function connect(account) {
+    const socket = new WebSocket('ws://' + address + '/v1/ws', {
+      headers: { Authorization: 'Bearer ' + account.access_token }
+    })
+    const buffer = []
+    const readers = []
+    socket.on('message', raw => {
+      const event = JSON.parse(raw.toString())
+      if (readers.length) readers.shift()(event)
+      else buffer.push(event)
+    })
+    return {
+      socket,
+      next: () => buffer.length ? Promise.resolve(buffer.shift()) : new Promise(resolve => readers.push(resolve)),
+      publish: (request_id, location) => socket.send(JSON.stringify({ type: 'location.publish', request_id, location })),
+      closed: once(socket, 'close')
+    }
+  }
+
+  return { address, api, login, connect, advance: amount => { time += amount }, utc: () => new Date(time).toISOString() }
+}
+
+test('pair lifecycle, sharing consent, REST and WebSocket, TTL and membership revocation', { timeout: 5000 }, async t => {
+  const { api, login, connect, advance, utc } = await fixture(t)
+  const a = await login('a@example.test')
+  const b = await login('b@example.test')
+  const c = await login('c@example.test')
+  assert.deepEqual(await api('GET', '/pair/state', undefined, a), { pair: null })
+
+  const { token } = await api('POST', '/pair/invites', undefined, a)
+  await api('POST', '/pair/invites/accept', { token }, a, 409)
+  const { pair_id } = await api('POST', '/pair/invites/accept', { token }, b)
+  await api('POST', '/pair/invites/accept', { token }, c, 404)
+  await api('GET', '/pair/location', undefined, c, 409)
+
+  const aSocket = connect(a)
+  const bSocket = connect(b)
+  assert.deepEqual(await aSocket.next(), { type: 'ready', pair_id })
+  assert.equal((await bSocket.next()).type, 'ready')
+  const point = { lat: 45, lon: 39, accuracy_m: 5, captured_at: utc() }
+  assert.equal((await api('GET', '/pair/location', undefined, a)).status, 'not_sharing')
+  await api('PUT', '/me/location', point, b, 403)
+  bSocket.publish('disabled', point)
+  assert.equal((await bSocket.next()).error, 'sharing_disabled')
+
+  await api('PATCH', '/me/location-sharing', { enabled: true }, b)
+  assert.equal((await aSocket.next()).type, 'location.sharing_enabled')
+  bSocket.publish('first', point)
+  assert.deepEqual(await bSocket.next(), { type: 'location.ack', request_id: 'first', accepted: true })
+  const event = await aSocket.next()
+  assert.equal(event.type, 'location.updated')
+  assert.equal(event.location.lat, point.lat)
+  assert.equal(event.location.received_at, utc())
+  assert.deepEqual((await api('GET', '/pair/state', undefined, a)).partner_location.location, event.location)
+
+  await api('PUT', '/me/location', { ...point, lat: 46 }, b).then(result => assert.equal(result.accepted, false))
+  advance(1000)
+  const nextPoint = { ...point, captured_at: utc(), lat: 46 }
+  assert.equal((await api('PUT', '/me/location', nextPoint, b)).accepted, true)
+  assert.equal((await aSocket.next()).location.lat, 46)
+  await api('PATCH', '/me/location-sharing', { enabled: false }, b)
+  assert.equal((await aSocket.next()).reason, 'sharing_disabled')
+  assert.deepEqual(await api('GET', '/pair/location', undefined, a), { status: 'not_sharing' })
+  await api('PUT', '/me/location', nextPoint, b, 403)
+
+  advance(1000)
+  await api('PATCH', '/me/location-sharing', { enabled: true }, b)
+  assert.equal((await aSocket.next()).type, 'location.sharing_enabled')
+  assert.equal((await api('PUT', '/me/location', nextPoint, b)).accepted, false)
+  assert.equal((await api('PUT', '/me/location', { ...point, captured_at: utc() }, b)).accepted, true)
+  assert.equal((await aSocket.next()).type, 'location.updated')
+  advance(10_001)
+  assert.equal((await aSocket.next()).reason, 'expired')
+  assert.deepEqual(await api('GET', '/pair/location', undefined, a), { status: 'no_data' })
+
+  await api('DELETE', '/pair/membership', undefined, a)
+  assert.equal((await aSocket.next()).type, 'pair.ended')
+  assert.equal((await bSocket.next()).type, 'pair.ended')
+  assert.equal((await aSocket.closed)[0], 4003)
+  assert.equal((await bSocket.closed)[0], 4003)
+  await api('GET', '/pair/location', undefined, a, 409)
+
+  const freshInvite = await api('POST', '/pair/invites', undefined, b)
+  await api('POST', '/pair/invites/accept', { token: freshInvite.token }, c)
+  assert.equal((await api('GET', '/pair/state', undefined, b)).location_sharing, false)
+  assert.deepEqual(await api('GET', '/pair/location', undefined, c), { status: 'not_sharing' })
+  await api('PUT', '/me/location', { ...point, captured_at: utc(), pair_id }, b, 409)
+})
+
+test('invite cancellation and expiry, competing acceptance, device session revocation', { timeout: 5000 }, async t => {
+  const { address, api, login, connect, advance } = await fixture(t)
+  const a = await login('a@example.test')
+  const b = await login('b@example.test')
+  const c = await login('c@example.test')
+  const { token: cancelled } = await api('POST', '/pair/invites', undefined, a)
+  await api('DELETE', '/pair/invites', undefined, a)
+  await api('POST', '/pair/invites/accept', { token: cancelled }, b, 404)
+  const { token: expired } = await api('POST', '/pair/invites', undefined, a)
+  advance(86_400_001)
+  await api('POST', '/pair/invites/accept', { token: expired }, b, 404)
+
+  const { token } = await api('POST', '/pair/invites', undefined, a)
+  const results = await Promise.all([b, c].map(account =>
+    fetch(new URL('/v1/pair/invites/accept', 'http://' + address), {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + account.access_token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token })
+    })
+  ))
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 404])
+
+  const socket = connect(a)
+  await socket.next()
+  await api('DELETE', '/me/sessions', { device_id: a.device_id }, a)
+  assert.equal((await socket.closed)[0], 4001)
+  await api('GET', '/me', undefined, a, 401)
+})

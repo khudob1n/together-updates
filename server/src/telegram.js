@@ -1,0 +1,158 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { ApiError, requireThat } from './api.js'
+
+const issuer = 'https://oauth.telegram.org'
+const origin = 'https://together-api.khudobin-vs1.workers.dev'
+const callback = origin + '/v1/auth/telegram/callback'
+const androidCallback = 'https://app1560010870-login.tg.dev/tglogin'
+const keys = createRemoteJWKSet(new URL(issuer + '/.well-known/jwks.json'))
+function telegramPicture(value) {
+  if (typeof value !== 'string' || value.length > 1024) return null
+  try {
+    const url = new URL(value)
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+        ((url.hostname === 't.me' && url.pathname.startsWith('/i/userpic/')) ||
+         (/^cdn[0-9]*\.telesco\.pe$/.test(url.hostname) && url.pathname.startsWith('/file/')) ||
+         url.hostname.endsWith('.telegram.org'))) return url.href
+  } catch {
+    // Telegram can omit a photo or provide an unusable URL.
+  }
+  return null
+}
+
+const random = () => randomBytes(32).toString('base64url')
+const digest = value => createHash('sha256').update(value).digest('base64url')
+const validToken = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value)
+
+export function createTelegramAuth({ sql, transaction, issueSession, env }) {
+  const clientId = env.TELEGRAM_CLIENT_ID
+  const clientSecret = env.TELEGRAM_CLIENT_SECRET
+  const enabled = /^[0-9]+$/.test(clientId ?? '') && Boolean(clientSecret)
+
+  async function start(native = false) {
+    requireThat(enabled, 503, 'telegram_unconfigured')
+    const state = random()
+    const secret = random()
+    const verifier = random()
+    const authorization = new URL(issuer + (native ? '/crossapp' : '/auth'))
+    authorization.search = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: native ? androidCallback : callback,
+      response_type: 'code',
+      scope: 'openid profile',
+      code_challenge: digest(verifier),
+      code_challenge_method: 'S256'
+    })
+    let url = authorization.href
+    if (native) {
+      authorization.searchParams.set('android_sdk', '1')
+      const response = await fetch(authorization, { redirect: 'manual', signal: AbortSignal.timeout(5_000) })
+      requireThat(response.ok, 502, 'telegram_login_failed')
+      const data = await response.json()
+      url = data.url ?? data.result?.url
+      requireThat(typeof url === 'string' && url.startsWith('tg://resolve?'), 502, 'telegram_login_failed')
+    } else {
+      authorization.searchParams.set('state', state)
+      url = authorization.href
+    }
+    sql.exec(`
+      INSERT INTO telegram_logins (state_hash, poll_hash, verifier, expires_at)
+      VALUES (?, ?, ?, ?)
+    `, digest(native ? 'native:' + secret : state), digest(secret), verifier, Date.now() + 5 * 60_000)
+    return { authorization_url: url, poll_token: secret }
+  }
+
+  async function complete(key, code, native = false) {
+    requireThat(enabled, 503, 'telegram_unconfigured')
+    requireThat(validToken(key), 400, 'invalid_login')
+    const stateHash = digest(native ? 'native:' + key : key)
+    const login = transaction(() => {
+      const row = sql.exec(`
+        SELECT verifier, expires_at FROM telegram_logins
+        WHERE state_hash = ? AND verifier IS NOT NULL AND expires_at > ?
+      `, stateHash, Date.now()).toArray()[0]
+      if (row) sql.exec('UPDATE telegram_logins SET verifier = NULL WHERE state_hash = ?', stateHash)
+      return row
+    })
+    requireThat(login, 400, 'invalid_login')
+    try {
+      requireThat(typeof code === 'string' && code.length > 0 && code.length <= 2048, 400, 'telegram_cancelled')
+      const headers = { 'Content-Type': 'application/x-www-form-urlencoded' }
+      if (!native) headers.Authorization = 'Basic ' + Buffer.from(clientId + ':' + clientSecret).toString('base64')
+      const response = await fetch(issuer + '/token', {
+        method: 'POST',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(10_000),
+        headers,
+        body: new URLSearchParams({
+          grant_type: 'authorization_code', client_id: clientId, code,
+          redirect_uri: native ? androidCallback : callback, code_verifier: login.verifier
+        })
+      })
+      requireThat(response.ok, 502, 'telegram_login_failed')
+      const data = await response.json()
+      const { payload } = await jwtVerify(data.id_token ?? data.result, keys, {
+        issuer, audience: clientId, algorithms: ['RS256'], requiredClaims: ['sub', 'iat', 'exp']
+      })
+      requireThat(typeof payload.sub === 'string' && payload.sub.length > 0, 400, 'telegram_login_failed')
+      const identity = createHash('sha256').update(clientId + ':' + payload.sub).digest('hex')
+      const email = identity + '@telegram.together.invalid'
+      const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 100) : null
+      transaction(() => {
+        sql.exec('INSERT OR REPLACE INTO telegram_login_photos VALUES (?, ?)', stateHash, telegramPicture(payload.picture))
+        sql.exec('UPDATE telegram_logins SET email = ?, name = ? WHERE state_hash = ?', email, name, stateHash)
+      })
+    } catch (error) {
+      const code = error instanceof ApiError ? error.message : 'telegram_login_failed'
+      sql.exec('UPDATE telegram_logins SET failure = ? WHERE state_hash = ?', code, stateHash)
+      throw new ApiError(400, code)
+    }
+  }
+
+  function exchange(token) {
+    requireThat(enabled && validToken(token), 400, 'invalid_login')
+    const pollHash = digest(token)
+    return transaction(() => {
+      const login = sql.exec(`
+        SELECT login.email, login.name, login.failure, photo.url, photo.state_hash AS has_photo
+        FROM telegram_logins login LEFT JOIN telegram_login_photos photo ON photo.state_hash = login.state_hash
+        WHERE poll_hash = ? AND expires_at > ?
+      `, pollHash, Date.now()).toArray()[0]
+      requireThat(login, 400, 'invalid_login')
+      if (login.failure) return { state: 'failed', error: login.failure }
+      if (!login.email) return { state: 'pending' }
+      sql.exec('DELETE FROM telegram_logins WHERE poll_hash = ?', pollHash)
+      return { state: 'complete', ...issueSession(login.email, 'Телефон', undefined, login.name, login.has_photo ? login.url : undefined) }
+    })
+  }
+  return { start, complete, exchange }
+}
+
+export const telegramSchema = `
+CREATE TABLE IF NOT EXISTS telegram_logins (
+  state_hash TEXT PRIMARY KEY, poll_hash TEXT NOT NULL UNIQUE,
+  verifier TEXT, expires_at INTEGER NOT NULL, email TEXT, name TEXT, failure TEXT
+);
+CREATE TABLE IF NOT EXISTS telegram_login_photos (
+  state_hash TEXT PRIMARY KEY REFERENCES telegram_logins(state_hash) ON DELETE CASCADE,
+  url TEXT
+);
+`
+export const invitePage = `<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Приглашение Together</title>
+<h1>Приглашение в Together</h1>
+<p>Откройте приложение, чтобы войти и подтвердить создание пары.</p>
+<p><a id="open" hidden>Открыть Together</a></p>
+<p id="error" hidden>Ссылка недействительна.</p>
+<script>
+const token = location.hash.slice(1);
+if (/^[A-Za-z0-9_-]{43}$/.test(token)) {
+  const link = document.getElementById('open');
+  link.href = 'together://invite?token=' + token;
+  link.hidden = false;
+} else {
+  document.getElementById('error').hidden = false;
+}
+</script></html>`

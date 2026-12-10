@@ -6,36 +6,36 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import org.jetbrains.compose.resources.Font
 import together.resources.Res
-import together.resources.golos_text_bold
-import together.resources.golos_text_medium
-import together.resources.golos_text_regular
+import together.resources.manrope_bold
+import together.resources.manrope_medium
+import together.resources.manrope_regular
 
 private val DefaultTypography = Typography()
 
 @Composable
 internal fun togetherTypography(): Typography {
-    val golosText = FontFamily(
-        Font(Res.font.golos_text_regular, FontWeight.Normal),
-        Font(Res.font.golos_text_medium, FontWeight.Medium),
-        Font(Res.font.golos_text_bold, FontWeight.Bold),
+    val manrope = FontFamily(
+        Font(Res.font.manrope_regular, FontWeight.Normal),
+        Font(Res.font.manrope_medium, FontWeight.Medium),
+        Font(Res.font.manrope_bold, FontWeight.Bold),
     )
     return with(DefaultTypography) {
         Typography(
-            displayLarge = displayLarge.copy(fontFamily = golosText),
-            displayMedium = displayMedium.copy(fontFamily = golosText),
-            displaySmall = displaySmall.copy(fontFamily = golosText),
-            headlineLarge = headlineLarge.copy(fontFamily = golosText),
-            headlineMedium = headlineMedium.copy(fontFamily = golosText),
-            headlineSmall = headlineSmall.copy(fontFamily = golosText),
-            titleLarge = titleLarge.copy(fontFamily = golosText),
-            titleMedium = titleMedium.copy(fontFamily = golosText),
-            titleSmall = titleSmall.copy(fontFamily = golosText),
-            bodyLarge = bodyLarge.copy(fontFamily = golosText),
-            bodyMedium = bodyMedium.copy(fontFamily = golosText),
-            bodySmall = bodySmall.copy(fontFamily = golosText),
-            labelLarge = labelLarge.copy(fontFamily = golosText),
-            labelMedium = labelMedium.copy(fontFamily = golosText),
-            labelSmall = labelSmall.copy(fontFamily = golosText),
+            displayLarge = displayLarge.copy(fontFamily = manrope),
+            displayMedium = displayMedium.copy(fontFamily = manrope),
+            displaySmall = displaySmall.copy(fontFamily = manrope),
+            headlineLarge = headlineLarge.copy(fontFamily = manrope),
+            headlineMedium = headlineMedium.copy(fontFamily = manrope),
+            headlineSmall = headlineSmall.copy(fontFamily = manrope),
+            titleLarge = titleLarge.copy(fontFamily = manrope),
+            titleMedium = titleMedium.copy(fontFamily = manrope),
+            titleSmall = titleSmall.copy(fontFamily = manrope),
+            bodyLarge = bodyLarge.copy(fontFamily = manrope),
+            bodyMedium = bodyMedium.copy(fontFamily = manrope),
+            bodySmall = bodySmall.copy(fontFamily = manrope),
+            labelLarge = labelLarge.copy(fontFamily = manrope),
+            labelMedium = labelMedium.copy(fontFamily = manrope),
+            labelSmall = labelSmall.copy(fontFamily = manrope),
         )
     }
 }

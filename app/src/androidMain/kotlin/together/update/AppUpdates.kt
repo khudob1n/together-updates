@@ -49,12 +49,15 @@ internal class AppUpdates(private val context: Context) {
         if (!enabled) return
         val scheduler = context.getSystemService(JobScheduler::class.java)
         val service = ComponentName(context, UpdateJobService::class.java)
-        if (scheduler.getPendingJob(PERIODIC_JOB) == null) {
+        val interval = JobInfo.getMinPeriodMillis()
+        val flex = JobInfo.getMinFlexMillis()
+        val scheduled = scheduler.getPendingJob(PERIODIC_JOB)
+        if (scheduled?.intervalMillis != interval || scheduled.flexMillis != flex) {
             scheduler.schedule(
                 JobInfo.Builder(PERIODIC_JOB, service)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPersisted(true)
-                    .setPeriodic(6 * HOUR, HOUR)
+                    .setPeriodic(interval, flex)
                     .build(),
             )
         }
@@ -94,8 +97,8 @@ internal class AppUpdates(private val context: Context) {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
-    suspend fun checkAndDownload() = withContext(Dispatchers.IO) {
-        if (!enabled) return@withContext
+    suspend fun checkAndDownload(manual: Boolean = false): File? = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext null
         downloadLock.withLock {
             val installed = installedPackage(signingFlags())
             val installedVersion = PackageInfoCompat.getLongVersionCode(installed)
@@ -107,7 +110,11 @@ internal class AppUpdates(private val context: Context) {
                 body.copyLimitedTo(manifest, 16 * 1024L)
                 Release(JSONObject(manifest.toString(Charsets.UTF_8.name())))
             }
-            if (release.version <= installedVersion) return@withLock
+            if (release.version <= installedVersion) {
+                notifications.cancel(NOTIFICATION_ID)
+                return@withLock null
+            }
+            if (!manual) notifyAvailable(release.version)
             val staged = File(directory, "${release.version}.apk")
             if (!staged.isFile) {
                 if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Update directory unavailable")
@@ -133,24 +140,23 @@ internal class AppUpdates(private val context: Context) {
                     temporary.delete()
                 }
             }
-            if (readyApk() == staged) {
-                val installing = try {
+            if (!manual && readyApk() == staged) {
+                try {
                     tryBackgroundInstall(staged, release.version)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     Log.w("TogetherUpdates", "Background installation could not start", error)
-                    false
                 }
-                if (!installing) notifyReady(release.version)
             }
+            staged
         }
     }
 
-    private suspend fun tryBackgroundInstall(apk: File, version: Long): Boolean {
+    private suspend fun tryBackgroundInstall(apk: File, version: Long) {
         if (Build.VERSION.SDK_INT < 31 || !context.packageManager.canRequestPackageInstalls() ||
             preferences.getLong("attempted_auto_version", 0) >= version
-        ) return false
+        ) return
 
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -179,7 +185,6 @@ internal class AppUpdates(private val context: Context) {
         } finally {
             if (!committed) installer.abandonSession(sessionId)
         }
-        return true
     }
 
     fun onInstallResult(intent: Intent) {
@@ -192,13 +197,13 @@ internal class AppUpdates(private val context: Context) {
                 if (sessionId >= 0) {
                     runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
                 }
-                notifyReady(version)
+                notifyAvailable(version)
             }
-            else -> notifyReady(version)
+            else -> notifyAvailable(version)
         }
     }
 
-    private fun notifyReady(version: Long) {
+    private fun notifyAvailable(version: Long) {
         if (!notifications.areNotificationsEnabled() ||
             (Build.VERSION.SDK_INT >= 33 &&
                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ||
@@ -210,7 +215,7 @@ internal class AppUpdates(private val context: Context) {
         val target = PendingIntent.getActivity(context, NOTIFICATION_ID, intent, PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             notifications.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Обновления Together", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(CHANNEL_ID, "обновления", NotificationManager.IMPORTANCE_DEFAULT),
             )
             Notification.Builder(context, CHANNEL_ID)
         } else {
@@ -219,9 +224,9 @@ internal class AppUpdates(private val context: Context) {
         }
         notifications.notify(
             NOTIFICATION_ID,
-            builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("Обновление Together готово")
-                .setContentText("Нажмите, чтобы установить новую версию.")
+            builder.setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("доступна новая версия together")
+                .setContentText("нажмите, чтобы открыть обновление.")
                 .setContentIntent(target)
                 .setAutoCancel(true)
                 .build(),
@@ -303,7 +308,6 @@ internal class AppUpdates(private val context: Context) {
         private const val INSTALL_VERSION = "together.update.VERSION"
         private const val PERIODIC_JOB = 701
         private const val INITIAL_JOB = 702
-        private const val HOUR = 60 * 60 * 1000L
         private const val CHANNEL_ID = "app_updates"
         private const val NOTIFICATION_ID = 701
         private val downloadLock = Mutex()
