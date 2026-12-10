@@ -242,7 +242,7 @@ internal fun TogetherApp(
                             modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 22.dp),
                             color = palette.ink,
                             style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             textAlign = TextAlign.Center,
                         )
                     }

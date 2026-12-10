@@ -7,6 +7,7 @@ import androidx.compose.ui.text.font.FontWeight
 import org.jetbrains.compose.resources.Font
 import together.resources.Res
 import together.resources.manrope_bold
+import together.resources.manrope_extra_bold
 import together.resources.manrope_medium
 import together.resources.manrope_regular
 
@@ -18,6 +19,7 @@ internal fun togetherTypography(): Typography {
         Font(Res.font.manrope_regular, FontWeight.Normal),
         Font(Res.font.manrope_medium, FontWeight.Medium),
         Font(Res.font.manrope_bold, FontWeight.Bold),
+        Font(Res.font.manrope_extra_bold, FontWeight.ExtraBold),
     )
     return with(DefaultTypography) {
         Typography(
