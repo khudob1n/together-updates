@@ -1,3 +1,5 @@
+@file:OptIn(kotlin.time.ExperimentalTime::class)
+
 package together.account
 
 import androidx.compose.runtime.getValue
@@ -10,6 +12,9 @@ import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.time.Instant
+
+internal data class PairInvitation(val url: String, val code: String?, val codeExpiresAt: Instant?)
 
 internal class Account(
     private val api: TogetherApi,
@@ -24,7 +29,7 @@ internal class Account(
         private set
     var pair by mutableStateOf<JsonObject?>(null)
         private set
-    var invitation by mutableStateOf<String?>(null)
+    var invitation by mutableStateOf<PairInvitation?>(null)
         private set
     var busy by mutableStateOf(false)
         private set
@@ -113,19 +118,25 @@ internal class Account(
 
     suspend fun invite() = perform {
         val token = session ?: return@perform
-        invitation = api.request("pair/invites", HttpMethod.Post, token).text("token")
+        val reply = api.request("pair/invites", HttpMethod.Post, token)
+        invitation = PairInvitation(
+            url = requireNotNull(reply.text("url")),
+            code = reply.text("code")?.takeIf(pairCodeFormat::matches),
+            codeExpiresAt = reply.text("code_expires_at")?.let { Instant.parse(it) },
+        )
     }
 
     suspend fun accept(input: String): Boolean {
         var accepted = false
         perform {
             val token = session ?: return@perform
-            val invite = invitationToken(input)
+            val invite = invitationValue(input)
             if (invite == null) {
-                message = "Вставьте код пары."
+                message = "Введите 6 цифр или вставьте ссылку-приглашение."
                 return@perform
             }
-            api.request("pair/invites/accept", HttpMethod.Post, token, buildJsonObject { put("token", invite) })
+            val field = if (pairCodeFormat.matches(invite)) "code" else "token"
+            api.request("pair/invites/accept", HttpMethod.Post, token, buildJsonObject { put(field, invite) })
             accepted = true
             loadPair(token)
         }
@@ -219,7 +230,8 @@ internal class Account(
                 "invalid_login" -> "Время входа истекло. Попробуйте ещё раз."
                 "resend_too_soon", "rate_limited" -> "Подождите немного и попробуйте снова."
                 "service_unconfigured" -> "Вход сейчас недоступен."
-                "invite_unavailable" -> "Приглашение истекло или уже использовано."
+                "invalid_invite" -> "Введите 6 цифр или вставьте ссылку-приглашение."
+                "invite_unavailable" -> "Приглашение не найдено, истекло или уже использовано."
                 "own_invite" -> "Своё приглашение принять нельзя."
                 "already_paired" -> "Один из вас уже состоит в паре."
                 "unauthorized" -> "Войдите снова."

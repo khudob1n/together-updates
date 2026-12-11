@@ -1,3 +1,5 @@
+@file:OptIn(kotlin.time.ExperimentalTime::class)
+
 package together.account
 
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -9,10 +11,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -39,11 +44,15 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import together.ProfileSection
+import kotlin.time.Clock
 
 @Composable
 internal fun AccountSettings(account: Account) {
@@ -54,8 +63,21 @@ internal fun AccountSettings(account: Account) {
     var inviteInput by remember { mutableStateOf("") }
     var confirmLeave by remember { mutableStateOf(false) }
     val enabled = !account.busy
+    val invitation = account.invitation
+    val codeExpiresAt = invitation?.codeExpiresAt
+    val codeRequester = remember { BringIntoViewRequester() }
+    var visibleCode by remember(invitation) {
+        mutableStateOf(invitation?.code?.takeIf { codeExpiresAt != null && codeExpiresAt > Clock.System.now() })
+    }
 
     LaunchedEffect(account) { account.refresh() }
+    LaunchedEffect(invitation) {
+        if (visibleCode != null) codeRequester.bringIntoView()
+        if (codeExpiresAt != null) {
+            delay(codeExpiresAt - Clock.System.now())
+            visibleCode = null
+        }
+    }
     LaunchedEffect(incomingInvite, account.signedInEmail) {
         if (account.signedInEmail != null) inviteToConfirm = incomingInvite
     }
@@ -66,27 +88,37 @@ internal fun AccountSettings(account: Account) {
             Text(partner?.text("name")?.let { "в паре с $it" } ?: "пара подключена")
             OutlinedButton(enabled = enabled, onClick = { confirmLeave = true }) { Text("выйти из пары") }
         } else {
-            val code = account.invitation
-            if (code == null) {
-                OutlinedButton(enabled = enabled, onClick = { scope.launch { account.invite() } }) {
-                    Text("создать код пары")
-                }
-            } else {
-                Text("передайте код партнёру. он действует 24 часа.")
+            visibleCode?.let { code ->
+                Text(
+                    code,
+                    modifier = Modifier.bringIntoViewRequester(codeRequester),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text("одноразовый код действует 10 минут")
                 OutlinedButton(onClick = { clipboard.setText(AnnotatedString(code)) }) {
                     Text("скопировать код")
+                }
+            }
+            if (invitation != null) {
+                if (invitation.code != null && visibleCode == null) {
+                    Text("срок действия кода истёк")
+                }
+                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(invitation.url)) }) {
+                    Text("скопировать ссылку для пульта")
                 }
             }
             OutlinedTextField(
                 value = inviteInput,
                 onValueChange = { inviteInput = it.take(512) },
-                label = { Text("код пары") },
+                label = { Text("6 цифр или ссылка") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
                 enabled = enabled,
             )
             Button(
-                enabled = enabled && inviteInput.isNotBlank(),
+                enabled = enabled && invitationValue(inviteInput) != null,
                 onClick = { inviteToConfirm = inviteInput },
             ) { Text("принять приглашение") }
         }

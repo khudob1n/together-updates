@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 
 const minute = 60_000
+const day = 24 * 60 * minute
+const inviteCodeLifetime = 10 * minute
 const onlineWindow = 45_000
 const presenceWriteInterval = 10_000
 const attachmentLimit = 20 * 1024 * 1024
@@ -8,6 +10,7 @@ const attachmentBudget = 512 * 1024 * 1024
 const attachmentChunk = 512 * 1024
 const reactionEmojis = new Set(['❤️', '👍', '😂', '😮', '😢', '🔥'])
 const secret = () => randomBytes(32).toString('base64url')
+const sixDigitCode = () => String(randomInt(1_000_000)).padStart(6, '0')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const iso = value => new Date(value).toISOString()
 const locationFields = ({ lat, lon, accuracy_m, captured_at, received_at, expires_at }) => ({
@@ -183,7 +186,7 @@ export function createApi({
     const time = now()
     const previous = get('SELECT resend_at FROM email_codes WHERE email = ?', email)
     requireThat(!previous || previous.resend_at <= time, 429, 'resend_too_soon')
-    const code = String(randomInt(1_000_000)).padStart(6, '0')
+    const code = sixDigitCode()
     const digest = otpDigest(email, code)
     run('INSERT OR REPLACE INTO email_codes (email, digest, expires_at, resend_at) VALUES (?, ?, ?, ?)',
       email, digest, time + 10 * minute, time + minute)
@@ -253,18 +256,35 @@ export function createApi({
     return { revoked: true }
   })
 
+  function inviteCodeDigest(code) {
+    return createHmac('sha256', otpSecret).update('pair-invite\n' + code).digest('hex')
+  }
+
   route('POST', '/v1/pair/invites', request => {
     const { user_id } = authenticate(request)
     const token = secret()
-    const expires = now() + 24 * 60 * minute
-    transaction(() => {
+    const tokenHash = hash(token)
+    const time = now()
+    const expires = time + day
+    const codeExpires = time + inviteCodeLifetime
+    const code = transaction(() => {
       requireThat(!activePair(user_id), 409, 'already_paired')
-      run('INSERT OR REPLACE INTO invites VALUES (?, ?, ?)', hash(token), user_id, expires)
+      run('DELETE FROM invite_codes WHERE expires_at <= ?', time)
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const code = sixDigitCode()
+        const digest = inviteCodeDigest(code)
+        if (get('SELECT 1 FROM invite_codes WHERE digest = ?', digest)) continue
+        run('DELETE FROM invites WHERE user_id = ?', user_id)
+        run('INSERT INTO invites VALUES (?, ?, ?)', tokenHash, user_id, expires)
+        run('INSERT INTO invite_codes VALUES (?, ?, ?)', digest, tokenHash, codeExpires)
+        return code
+      }
+      throw new ApiError(503, 'invite_unavailable')
     })
     const link = new URL(inviteUrl)
     if (link.protocol === 'https:') link.hash = token
     else link.searchParams.set('token', token)
-    return { url: link.href, token, expires_at: iso(expires) }
+    return { url: link.href, token, expires_at: iso(expires), code, code_expires_at: iso(codeExpires) }
   })
 
   route('DELETE', '/v1/pair/invites', request => {
@@ -273,8 +293,8 @@ export function createApi({
   })
 
   // The caller owns the transaction so a demo identity and its membership are created together.
-  function acceptInvite(userId, token) {
-    const invite = get('SELECT * FROM invites WHERE token_hash = ? AND expires_at > ?', hash(token), now())
+  function acceptInvite(userId, tokenHash) {
+    const invite = get('SELECT * FROM invites WHERE token_hash = ? AND expires_at > ?', tokenHash, now())
     requireThat(invite, 404, 'invite_unavailable')
     requireThat(userId !== invite.user_id, 409, 'own_invite')
     requireThat(!activePair(userId) && !activePair(invite.user_id), 409, 'already_paired')
@@ -286,9 +306,23 @@ export function createApi({
   }
 
   route('POST', '/v1/pair/invites/accept', async (request, read) => {
-    const token = shortText((await read()).token, 64)
+    const input = await read()
     const { user_id } = authenticate(request)
-    return transaction(() => ({ pair_id: acceptInvite(user_id, token) }))
+    if (input.code === undefined) {
+      const token = shortText(input.token, 64)
+      return transaction(() => ({ pair_id: acceptInvite(user_id, hash(token)) }))
+    }
+
+    requireThat(typeof input.code === 'string' && /^[0-9]{6}$/.test(input.code), 400, 'invalid_invite')
+    limit('invite-code:user:' + user_id, 5, inviteCodeLifetime)
+    limit('invite-code:address:' + request.address, 30, inviteCodeLifetime)
+    limit('invite-code:all', 200, inviteCodeLifetime)
+    return transaction(() => {
+      const code = get('SELECT token_hash FROM invite_codes WHERE digest = ? AND expires_at > ?',
+        inviteCodeDigest(input.code), now())
+      requireThat(code, 404, 'invite_unavailable')
+      return { pair_id: acceptInvite(user_id, code.token_hash) }
+    })
   })
 
   function endPair(pairId) {
@@ -544,18 +578,19 @@ export function createApi({
     const key = demoKey(request)
     const token = (await read()).token
     requireThat(typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token), 400, 'invalid_invite')
+    const tokenHash = hash(token)
     return transaction(() => {
       const existing = get('SELECT * FROM demo_sessions WHERE token_hash = ?', key)
       if (existing) {
-        requireThat(existing.expires_at > now() && existing.invite_hash === hash(token), 409, 'already_paired')
+        requireThat(existing.expires_at > now() && existing.invite_hash === tokenHash, 409, 'already_paired')
         return demoState(existing)
       }
       const user = randomUUID()
       run('INSERT INTO users (id,email,name) VALUES (?,?,?)', user, user + '@demo.together.invalid', 'Демо · Саша')
-      const pair = acceptInvite(user, token)
-      const expires = now() + 60 * minute
+      const pair = acceptInvite(user, tokenHash)
+      const expires = now() + day
       run('INSERT INTO demo_sessions (token_hash,invite_hash,user_id,pair_id,expires_at) VALUES (?,?,?,?,?)',
-        key, hash(token), user, pair, expires)
+        key, tokenHash, user, pair, expires)
       return demoState({ user_id: user, pair_id: pair, expires_at: expires })
     })
   })

@@ -23,6 +23,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -47,6 +48,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
@@ -426,12 +428,34 @@ internal fun TogetherApp(
                                     Text(
                                         screen.title,
                                         modifier = Modifier.fillMaxWidth()
-                                            .padding(horizontal = if (screen == Tab.Ideas) 76.dp else 0.dp),
+                                            .padding(horizontal = if (screen == Tab.Ideas || screen == Tab.Profile) 76.dp else 0.dp),
                                         color = palette.ink,
                                         style = MaterialTheme.typography.displaySmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         textAlign = TextAlign.Center,
                                     )
+                                }
+                                if (screen == Tab.Profile && tab == Tab.Profile && !demoMode && account.pair == null) {
+                                    FilledTonalIconButton(
+                                        onClick = { scope.launch { account.invite() } },
+                                        enabled = !account.busy,
+                                        modifier = Modifier.align(Alignment.CenterEnd)
+                                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                                            .padding(horizontal = 24.dp)
+                                            .size(48.dp)
+                                            .semantics { contentDescription = "создать код пары" },
+                                        shape = SquircleShape(16.dp),
+                                    ) {
+                                        val tint = LocalContentColor.current
+                                        Canvas(Modifier.size(24.dp)) {
+                                            val half = size.width / 2
+                                            val margin = 4.dp.toPx()
+                                            val end = size.width - margin
+                                            val stroke = 2.dp.toPx()
+                                            drawLine(tint, Offset(margin, half), Offset(end, half), stroke, StrokeCap.Round)
+                                            drawLine(tint, Offset(half, margin), Offset(half, end), stroke, StrokeCap.Round)
+                                        }
+                                    }
                                 }
                                 if (screen == Tab.Ideas && tab == Tab.Ideas) {
                                     val back = openIdeaFolder != null
