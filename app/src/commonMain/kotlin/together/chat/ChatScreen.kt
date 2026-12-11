@@ -28,11 +28,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -545,7 +547,10 @@ internal fun ChatScreen(
     var composerHeight by remember { mutableIntStateOf(0) }
     val composerSpace = if (composerHeight == 0) 62.dp else with(LocalDensity.current) { composerHeight.toDp() }
     val controlsSpace = composerSpace + bottomSpace
-    val composerFade = remember(colors.background) { screenEdgeFade(colors.background, fromBottom = true) }
+    val composerFadeUp = remember(colors.background) { screenEdgeFade(colors.background, fromBottom = true) }
+    val composerFadeDown = remember(colors.background) { screenEdgeFade(colors.background) }
+    val composerBottomPadding = 6.dp
+    val fadeBelowComposer = minOf(bottomSpace, 28.dp)
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
             if (displayedMessages.isEmpty()) {
@@ -675,10 +680,17 @@ internal fun ChatScreen(
         }
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(bottom = bottomSpace)
+                .padding(bottom = bottomSpace - fadeBelowComposer)
+                .drawBehind {
+                    val fadeHeight = minOf((fadeBelowComposer + composerBottomPadding).toPx(), size.height)
+                    inset(left = 0f, top = 0f, right = 0f, bottom = fadeHeight) { drawRect(composerFadeUp) }
+                    inset(left = 0f, top = size.height - fadeHeight, right = 0f, bottom = 0f) {
+                        drawRect(composerFadeDown)
+                    }
+                }
+                .padding(bottom = fadeBelowComposer)
                 .onSizeChanged { composerHeight = it.height }
-                .background(composerFade)
-                .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 6.dp),
+                .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = composerBottomPadding),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val active = capture
