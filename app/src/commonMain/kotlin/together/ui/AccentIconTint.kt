@@ -6,9 +6,9 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.lerp
 
 /** Maps grayscale lighting to accent-colored shadows and highlights, retaining alpha. */
-internal fun accentIconTint(accent: Color): ColorFilter {
-    val shadow = lerp(accent, Color.Black, .48f)
-    val highlight = lerp(accent, Color.White, .67f)
+internal fun accentIconTint(accent: Color, vivid: Boolean = false): ColorFilter {
+    val shadow = lerp(accent, Color.Black, if (vivid) .27f else .48f)
+    val highlight = lerp(accent, Color.White, if (vivid) .37f else .67f)
 
     fun channel(shadowComponent: Float, highlightComponent: Float): FloatArray {
         val range = highlightComponent - shadowComponent

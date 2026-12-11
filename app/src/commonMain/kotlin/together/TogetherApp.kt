@@ -41,11 +41,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -111,14 +116,42 @@ private val TabMotion = spring<Float>(
     visibilityThreshold = .005f,
 )
 
-private enum class Tab(val title: String, val icon: DrawableResource, colors: List<Color>) {
-    Chat("чат", Res.drawable.tab_chat, listOf(Color(0xFFFFDF59), Color(0xFFFF8563), Color(0xFFF579DB))),
-    Tasks("задачи", Res.drawable.tab_tasks, listOf(Color(0xFFB5F34E), Color(0xFF48EDAA), Color(0xFF54C9FF))),
-    Map("карта", Res.drawable.tab_map, listOf(Color(0xFF59EF8A), Color(0xFF63DFFF), Color(0xFFFFCD63))),
-    Ideas("идеи", Res.drawable.tab_ideas, listOf(Color(0xFFFFEC66), Color(0xFFFFBD48), Color(0xFFFF698B))),
-    Profile("профиль", Res.drawable.tab_profile, listOf(Color(0xFF63EFF0), Color(0xFFC9A3FF), Color(0xFFFF90BD)));
+// Regions follow the features of the original shaded bitmaps in a 144-unit viewport.
+private class IconPart(color: Color, outline: Path.() -> Unit) {
+    val tint = accentIconTint(color, vivid = true)
+    val path = Path().apply(outline)
+}
 
-    val selectedBrush = Brush.horizontalGradient(.22f to colors[0], .5f to colors[1], .78f to colors[2])
+private enum class Tab(val title: String, val icon: DrawableResource, color: Color, vararg val parts: IconPart) {
+    Chat("чат", Res.drawable.tab_chat, Color.White, IconPart(Color(0xFF2352E5)) {
+        for (x in listOf(46.5f, 72f, 96.5f)) addOval(Rect(x - 7.7f, 59.7f, x + 7.7f, 75.8f))
+    }),
+    Tasks("задачи", Res.drawable.tab_tasks, Color(0xFF66F446)),
+    Map("карта", Res.drawable.tab_map, Color(0xFFFFD34E),
+        IconPart(Color(0xFF50EE83)) { addRect(Rect(0f, 0f, 43f, 144f)) },
+        IconPart(Color(0xFF45DCFF)) { addRect(Rect(100f, 0f, 144f, 144f)) }),
+    Ideas("идеи", Res.drawable.tab_ideas, Color(0xFFFFD323), IconPart(Color(0xFF7FC7F2)) {
+        addRect(Rect(0f, 102f, 144f, 144f))
+    }),
+    Profile("профиль", Res.drawable.tab_profile, Color(0xFFC08AFF), IconPart(Color(0xFFFFB179)) {
+        addOval(Rect(38.3f, 16f, 101.5f, 81f))
+    });
+
+    val tint = accentIconTint(color, vivid = true)
+}
+
+private class SelectedTabPainter(val tab: Tab, val original: Painter) : Painter() {
+    override val intrinsicSize get() = original.intrinsicSize
+
+    override fun DrawScope.onDraw() {
+        val viewport = Size(144f, 144f)
+        scale(size.width / viewport.width, size.height / viewport.height, Offset.Zero) {
+            with(original) { draw(viewport, colorFilter = tab.tint) }
+            for (part in tab.parts) clipPath(part.path) {
+                with(original) { draw(viewport, colorFilter = part.tint) }
+            }
+        }
+    }
 }
 
 @Composable
@@ -399,8 +432,9 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                             )
                             .semantics { contentDescription = item.title },
                     ) {
+                        val icon = painterResource(item.icon)
                         Image(
-                            painter = painterResource(item.icon),
+                            painter = if (selected) remember(icon, item) { SelectedTabPainter(item, icon) } else icon,
                             contentDescription = null,
                             modifier = Modifier
                                 .align(Alignment.Center)
@@ -411,13 +445,6 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                                     scaleX = scale
                                     scaleY = scale
                                     translationY = -6.dp.toPx() * progress
-                                    compositingStrategy = if (selected) CompositingStrategy.Offscreen else CompositingStrategy.Auto
-                                }
-                                .drawWithContent {
-                                    drawContent()
-                                    if (selected) {
-                                        drawRect(item.selectedBrush, alpha = .76f, blendMode = BlendMode.SrcAtop)
-                                    }
                                 },
                             colorFilter = if (selected) null else inactiveIconTint,
                         )
