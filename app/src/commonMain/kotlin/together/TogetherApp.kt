@@ -10,7 +10,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.roundToInt
@@ -361,10 +362,13 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                             if (draggedIndex?.roundToInt() != nearest) selectTab(tabs[nearest])
                             draggedIndex = index
                         }
-                        detectHorizontalDragGestures(
-                            onDragStart = { dragTo(it.x) },
-                            onHorizontalDrag = { change, _ -> dragTo(change.position.x) },
-                            onDragEnd = { draggedIndex = null },
+                        detectDragGestures(
+                            orientationLock = Orientation.Horizontal,
+                            onDrag = { change, _ -> dragTo(change.position.x) },
+                            onDragEnd = { up ->
+                                dragTo(up.position.x)
+                                draggedIndex = null
+                            },
                             onDragCancel = { draggedIndex = null },
                         )
                     },
