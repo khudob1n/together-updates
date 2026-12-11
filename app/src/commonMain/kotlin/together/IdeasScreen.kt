@@ -24,12 +24,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import together.ui.SquircleShape
 
@@ -37,11 +49,17 @@ import together.ui.SquircleShape
 internal expect fun IdeaFolderBackHandler(enabled: Boolean, onBack: () -> Unit)
 
 @Composable
-internal fun Ideas(accountKey: String, topSpace: Dp, border: BorderStroke) {
+internal fun Ideas(
+    accountKey: String,
+    openFolderId: Long?,
+    onFolderChange: (Long?) -> Unit,
+    creating: Boolean,
+    onCreateDismiss: () -> Unit,
+    topSpace: Dp,
+    border: BorderStroke,
+) {
     val storage = rememberIdeaFolderStorage()
     var folders by remember(storage, accountKey) { mutableStateOf(storage.load(accountKey)) }
-    var openFolderId by rememberSaveable(accountKey) { mutableStateOf<Long?>(null) }
-    var creating by rememberSaveable(accountKey) { mutableStateOf(false) }
     var deleting by rememberSaveable(accountKey) { mutableStateOf(false) }
     val folder = folders.firstOrNull { it.id == openFolderId }
 
@@ -50,7 +68,7 @@ internal fun Ideas(accountKey: String, topSpace: Dp, border: BorderStroke) {
         folders = updated
     }
 
-    IdeaFolderBackHandler(enabled = folder != null && !creating && !deleting) { openFolderId = null }
+    IdeaFolderBackHandler(enabled = folder != null && !creating && !deleting) { onFolderChange(null) }
     if (folder == null) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(126.dp),
@@ -59,18 +77,13 @@ internal fun Ideas(accountKey: String, topSpace: Dp, border: BorderStroke) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Button(onClick = { creating = true }, shape = ControlShape) { Text("новая папка") }
-                }
-            }
             if (folders.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text("пока нет папок", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             items(folders, key = { it.id }) { item ->
-                FolderCard(item, border) { openFolderId = item.id }
+                FolderCard(item, border) { onFolderChange(item.id) }
             }
         }
     } else {
@@ -81,11 +94,12 @@ internal fun Ideas(accountKey: String, topSpace: Dp, border: BorderStroke) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { openFolderId = null }) { Text("‹ все папки") }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(folder.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold)
                         TextButton(onClick = { deleting = true }) { Text("удалить папку", color = MaterialTheme.colorScheme.error) }
                     }
-                    Text(folder.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
                 if (folder.ideas.isEmpty()) {
                     item { Text("пока нет идей", color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -99,10 +113,10 @@ internal fun Ideas(accountKey: String, topSpace: Dp, border: BorderStroke) {
     }
 
     if (creating) {
-        FolderNameDialog(onDismiss = { creating = false }) { name ->
+        FolderNameDialog(onDismiss = onCreateDismiss) { name ->
             val id = (folders.maxOfOrNull { it.id } ?: 0) + 1
             save(folders + IdeaFolder(id, name, emptyList()))
-            creating = false
+            onCreateDismiss()
         }
     }
     if (deleting && folder != null) {
@@ -115,11 +129,68 @@ internal fun Ideas(accountKey: String, topSpace: Dp, border: BorderStroke) {
             confirmButton = {
                 TextButton(onClick = {
                     save(folders.filterNot { it.id == folder.id })
-                    openFolderId = null
+                    onFolderChange(null)
                     deleting = false
                 }) { Text("удалить", color = MaterialTheme.colorScheme.error) }
             },
         )
+    }
+}
+
+@Composable
+internal fun IdeaHeaderButton(modifier: Modifier, back: Boolean, dark: Boolean, onClick: () -> Unit) {
+    val tint = when {
+        back && dark -> Color(0xFF75DEA5)
+        back -> Color(0xFF137747)
+        dark -> Color(0xFFFF939E)
+        else -> Color(0xFFBD2D41)
+    }
+    val label = if (back) "назад к папкам" else "новая папка"
+    val mirrorArrow = back && LocalLayoutDirection.current == LayoutDirection.Rtl
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(48.dp).semantics {
+            contentDescription = label
+            role = Role.Button
+        },
+        shape = SquircleShape(16.dp),
+        color = lerp(MaterialTheme.colorScheme.surface, tint, if (dark) .16f else .10f),
+        border = BorderStroke(1.dp, tint.copy(alpha = .30f)),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(24.dp)) {
+                scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
+                    scale(scaleX = if (mirrorArrow) -1f else 1f, scaleY = 1f, pivot = Offset(12f, 12f)) {
+                        val icon = Path().apply {
+                            if (back) {
+                                moveTo(11f, 5f)
+                                lineTo(4f, 12f)
+                                lineTo(11f, 19f)
+                                moveTo(4f, 12f)
+                                lineTo(20f, 12f)
+                            } else {
+                                moveTo(4f, 5f)
+                                lineTo(9f, 5f)
+                                lineTo(12f, 8f)
+                                lineTo(20f, 8f)
+                                quadraticTo(22f, 8f, 22f, 10f)
+                                lineTo(22f, 18f)
+                                quadraticTo(22f, 20f, 20f, 20f)
+                                lineTo(4f, 20f)
+                                quadraticTo(2f, 20f, 2f, 18f)
+                                lineTo(2f, 7f)
+                                quadraticTo(2f, 5f, 4f, 5f)
+                                moveTo(12f, 11.5f)
+                                lineTo(12f, 16.5f)
+                                moveTo(9.5f, 14f)
+                                lineTo(14.5f, 14f)
+                            }
+                        }
+                        drawPath(icon, tint, style = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    }
+                }
+            }
+        }
     }
 }
 

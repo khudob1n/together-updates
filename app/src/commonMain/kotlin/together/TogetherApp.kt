@@ -36,6 +36,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -202,6 +203,9 @@ internal fun TogetherApp(
                     AccountSignIn(account, openTelegram) { demoMode = true }
                     return@Surface
                 }
+                val ideasAccountKey = account.signedInEmail.takeUnless { demoMode } ?: "demo"
+                var openIdeaFolder by rememberSaveable(ideasAccountKey) { mutableStateOf<Long?>(null) }
+                var creatingIdeaFolder by rememberSaveable(ideasAccountKey) { mutableStateOf(false) }
                 val tabTransition = updateTransition(tab, label = "Tab change")
                 val mapCover by tabTransition.animateFloat(
                     transitionSpec = { tween(180) },
@@ -249,7 +253,11 @@ internal fun TogetherApp(
                                         tasks[index] = title to !checked
                                     }
                                     Tab.Ideas -> Ideas(
-                                        accountKey = account.signedInEmail.takeUnless { demoMode } ?: "demo",
+                                        accountKey = ideasAccountKey,
+                                        openFolderId = openIdeaFolder,
+                                        onFolderChange = { openIdeaFolder = it },
+                                        creating = creatingIdeaFolder,
+                                        onCreateDismiss = { creatingIdeaFolder = false },
                                         topSpace = topSpace,
                                         border = BorderStroke(1.dp, palette.border),
                                     )
@@ -312,14 +320,31 @@ internal fun TogetherApp(
                         tabTransition.AnimatedContent(
                             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
                         ) { screen ->
-                            Text(
-                                screen.title,
-                                modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 22.dp),
-                                color = palette.ink,
-                                style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                textAlign = TextAlign.Center,
-                            )
+                            Box(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 22.dp)) {
+                                Text(
+                                    screen.title,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = if (screen == Tab.Ideas) 76.dp else 0.dp),
+                                    color = palette.ink,
+                                    style = MaterialTheme.typography.displaySmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (screen == Tab.Ideas && tab == Tab.Ideas) {
+                                    val back = openIdeaFolder != null
+                                    IdeaHeaderButton(
+                                        modifier = Modifier
+                                            .align(if (back) Alignment.CenterStart else Alignment.CenterEnd)
+                                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                                            .padding(horizontal = 24.dp),
+                                        back = back,
+                                        dark = appearance.dark,
+                                        onClick = {
+                                            if (back) openIdeaFolder = null else creatingIdeaFolder = true
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
