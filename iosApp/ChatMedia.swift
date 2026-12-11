@@ -10,6 +10,10 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
     private var pickResult: ((ChatPickedFile?, String?) -> Void)?
     private var fileLimit = 0
     private var recorder: AVAudioRecorder?
+    private var voiceRequest: UUID?
+    private var videoRequest: UUID?
+    private var videoRecorder: TogetherVideoNoteRecorder?
+    private weak var videoPreview: VideoNoteCameraView?
     private var player: AVAudioPlayer?
     private var playbackFinished: (() -> Void)?
     private var previewItem: NSURL?
@@ -37,18 +41,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
             picker.delegate = self
             host.present(picker, animated: true)
         default:
-            guard UIImagePickerController.isSourceTypeAvailable(.camera),
-                  UIImagePickerController.availableMediaTypes(for: .camera)?.contains(UTType.movie.identifier) == true else {
-                completePick(nil, "на устройстве нет камеры для записи видео")
-                return
-            }
-            let picker = UIImagePickerController()
-            picker.sourceType = .camera
-            picker.mediaTypes = [UTType.movie.identifier]
-            picker.videoQuality = .typeMedium
-            picker.videoMaximumDuration = 30
-            picker.delegate = self
-            host.present(picker, animated: true)
+            completePick(nil, "не удалось открыть выбор вложения")
         }
     }
 
@@ -64,7 +57,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
             throw FileError.unavailable
         }
         guard size <= limit else { throw FileError.tooLarge }
-        let target = FileManager.default.temporaryDirectory.appendingPathComponent("together-pick-(UUID().uuidString)")
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("together-pick-\(UUID().uuidString)")
         try FileManager.default.copyItem(at: source, to: target)
         return ChatPickedFile(path: target.path, name: name, mime: mime)
     }
@@ -80,15 +73,21 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
 
     func startVoice(limitSeconds: Int32, result: @escaping (String?) -> Void) {
         let session = AVAudioSession.sharedInstance()
+        let request = UUID()
+        voiceRequest = request
         let onPermission: (Bool) -> Void = { [weak self] allowed in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.voiceRequest == request else {
+                    result("запись отменена")
+                    return
+                }
+                self.voiceRequest = nil
                 guard allowed else {
                     result("разреши доступ к микрофону в настройках")
                     return
                 }
                 let url = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("together-voice-(UUID().uuidString).m4a")
+                    .appendingPathComponent("together-voice-\(UUID().uuidString).m4a")
                 do {
                     try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
                     try session.setActive(true)
@@ -124,8 +123,71 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
     }
 
     func cancelVoice() {
+        voiceRequest = nil
         guard let file = finishVoice() else { return }
         try? FileManager.default.removeItem(atPath: file.path)
+    }
+
+    func startVideoNote(limitSeconds: Int32, limitBytes: Int32, result: @escaping (String?) -> Void) {
+        let request = UUID()
+        videoRequest = request
+        Task { @MainActor in
+            let camera = await AVCaptureDevice.requestAccess(for: .video)
+            guard videoRequest == request else {
+                result("запись отменена")
+                return
+            }
+            let microphone = camera ? await AVCaptureDevice.requestAccess(for: .audio) : false
+            guard videoRequest == request else {
+                result("запись отменена")
+                return
+            }
+            videoRequest = nil
+            guard camera && microphone else {
+                result("разреши доступ к камере и микрофону в настройках")
+                return
+            }
+            let recorder = TogetherVideoNoteRecorder(seconds: Int(limitSeconds), limit: Int(limitBytes))
+            videoRecorder = recorder
+            videoPreview?.cameraLayer.session = recorder.session
+            recorder.start(result)
+        }
+    }
+
+    func finishVideoNote(result: @escaping (ChatPickedFile?, String?) -> Void) {
+        guard let videoRecorder else {
+            result(nil, "нет активной видеозаписи")
+            return
+        }
+        videoRecorder.finish { [weak self, weak videoRecorder] file, error in
+            if self?.videoRecorder === videoRecorder {
+                self?.videoPreview?.cameraLayer.session = nil
+                self?.videoRecorder = nil
+            }
+            result(file, error)
+        }
+    }
+
+    func cancelVideoNote() {
+        videoRequest = nil
+        videoPreview?.cameraLayer.session = nil
+        videoRecorder?.cancel()
+        videoRecorder = nil
+    }
+
+    func makeVideoNoteCamera() -> UIView {
+        let view = VideoNoteCameraView()
+        view.cameraLayer.session = videoRecorder?.session
+        videoPreview = view
+        return view
+    }
+
+    func makeVideoNotePlayer(path: String, finished: @escaping (String?) -> Void) -> UIView {
+        VideoNotePlaybackView(path: path, finished: finished)
+    }
+
+    func stopVideoNotePlayer(view: UIView) {
+        (view as? VideoNotePlaybackView)?.stop()
     }
 
     func playVoice(path: String, finished: @escaping () -> Void) -> Bool {
@@ -227,25 +289,6 @@ extension TogetherChatMedia: UIDocumentPickerDelegate {
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        completePick(nil)
-    }
-}
-
-extension TogetherChatMedia: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-    func imagePickerController(
-        _ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
-    ) {
-        picker.dismiss(animated: true)
-        guard let url = info[.mediaURL] as? URL else {
-            completePick(nil, "не удалось сохранить видео")
-            return
-        }
-        let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
-        copyPickedURL(url, name: "видеосообщение." + ext, fallbackMime: "video/quicktime")
-    }
-
-    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-        picker.dismiss(animated: true)
         completePick(nil)
     }
 

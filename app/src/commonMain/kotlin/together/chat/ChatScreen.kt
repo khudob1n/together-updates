@@ -3,6 +3,8 @@ package together.chat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -28,8 +31,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import together.ControlShape
@@ -42,6 +48,7 @@ internal class ChatComposer {
         private set
     var requestId = Uuid.random().toString()
         private set
+    var videoMode by mutableStateOf(false)
 
     fun updateText(value: String) {
         text = value.take(500)
@@ -74,15 +81,89 @@ internal fun ChatScreen(
     var opening by remember { mutableStateOf<Long?>(null) }
     var operation by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var recording by remember { mutableStateOf(false) }
+    val videoMode = composer.videoMode
+    var capture by remember { mutableStateOf<ChatCapture?>(null) }
+    var captureJob by remember { mutableStateOf<Job?>(null) }
     var recordedSeconds by remember { mutableIntStateOf(0) }
+    var videoPlayback by remember { mutableStateOf<Pair<Long, ChatDraft>?>(null) }
 
-    fun stopRecording() {
-        recording = false
+    fun cancelRecording() {
+        val active = capture ?: return
+        capture = null
+        captureJob?.cancel()
+        if (active.video) media.cancelVideoNote() else media.cancelVoice()
+    }
+
+    suspend fun sendDraft() {
+        val text = composer.text.trim()
+        val draft = composer.attachment
+        if (draft != null) {
+            media.stopVoice()
+            playing = null
+            videoPlayback = null
+        }
+        if (send(text, draft, composer.requestId)) {
+            composer.updateText("")
+            composer.attach(null)
+        }
+    }
+
+    fun saveMessage() {
+        operation = "отправляем…"
+        error = null
+        scope.launch {
+            try {
+                sendDraft()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.chatDescription("не удалось отправить сообщение")
+            } finally {
+                operation = null
+            }
+        }
+    }
+
+    fun startRecording(locked: Boolean) {
+        if (capture != null || operation != null || opening != null) return
+        val active = ChatCapture(videoMode, locked)
+        error = null
+        focus.clearFocus()
+        media.stopVoice()
+        playing = null
+        videoPlayback = null
+        recordedSeconds = 0
+        capture = active
+        captureJob = scope.launch {
+            try {
+                if (active.video) media.startVideoNote() else media.startVoice()
+                active.started = TimeSource.Monotonic.markNow()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                cancelRecording()
+                error = failure.chatDescription("не удалось начать запись")
+            }
+        }
+    }
+
+    fun stopRecording(sendImmediately: Boolean) {
+        val active = capture ?: return
+        val started = active.started
+        if (started == null || started.elapsedNow().inWholeMilliseconds < 450) {
+            cancelRecording()
+            if (started != null) error = "запиши хотя бы полсекунды"
+            return
+        }
+        capture = null
         operation = "сохраняем запись…"
         scope.launch {
             try {
-                composer.attach(media.finishVoice())
+                composer.attach(if (active.video) media.finishVideoNote() else media.finishVoice())
+                if (sendImmediately) {
+                    operation = "отправляем…"
+                    sendDraft()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -94,27 +175,27 @@ internal fun ChatScreen(
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (recording) {
-            recording = false
-            media.cancelVoice()
-        }
+        cancelRecording()
         playing = null
+        videoPlayback = null
         media.stopVoice()
     }
     DisposableEffect(media) {
         onDispose {
             media.cancelVoice()
+            media.cancelVideoNote()
             media.stopVoice()
         }
     }
-    LaunchedEffect(recording) {
-        if (recording) {
-            recordedSeconds = 0
-            repeat(VoiceSecondsLimit) {
-                delay(1_000)
-                recordedSeconds++
+    val startTime = capture?.started
+    val timeLimit = if (capture?.video == true) VideoNoteSecondsLimit else VoiceSecondsLimit
+    LaunchedEffect(startTime) {
+        if (startTime != null) {
+            while (recordedSeconds < timeLimit) {
+                delay(200)
+                recordedSeconds = startTime.elapsedNow().inWholeSeconds.toInt().coerceAtMost(timeLimit)
             }
-            stopRecording()
+            stopRecording(sendImmediately = false)
         }
     }
     LaunchedEffect(messages.lastOrNull()?.id) {
@@ -139,18 +220,21 @@ internal fun ChatScreen(
         }
     }
 
-    fun open(draftId: Long, voice: Boolean, getDraft: suspend () -> ChatDraft) {
-        if (opening != null || recording || operation != null) return
-        val stop = playing == draftId
+    fun open(draftId: Long, getDraft: suspend () -> ChatDraft) {
+        if (opening != null || capture != null || operation != null) return
+        val stop = playing == draftId || videoPlayback?.first == draftId
         media.stopVoice()
         playing = null
+        videoPlayback = null
         if (stop) return
         error = null
         opening = draftId
         scope.launch {
             try {
                 val draft = getDraft()
-                if (voice) {
+                if (draft.attachment.isVideoNote) {
+                    videoPlayback = draftId to draft
+                } else if (draft.attachment.kind == ChatMediaKind.Voice) {
                     playing = draftId
                     media.playVoice(draft) { playing = null }
                 } else media.preview(draft)
@@ -170,75 +254,123 @@ internal fun ChatScreen(
         scope.launch { react(message.id, emoji) }
     }
 
-    val disabled = operation != null || recording
+    fun videoFinished(id: Long, success: Boolean) {
+        if (videoPlayback?.first != id) return
+        videoPlayback = null
+        if (!success) error = "не удалось воспроизвести видео"
+    }
+
+    val disabled = operation != null || capture != null
+    val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (messages.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(top = topSpace)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (messages.isEmpty()) {
                 Text(
                     if (shared) "пока нет сообщений" else "подключи партнёра, чтобы переписываться",
-                    Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Modifier.align(Alignment.Center).padding(start = 24.dp, end = 24.dp, top = topSpace),
+                    color = colors.onSurfaceVariant,
                 )
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize(), state = scroll,
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topSpace, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
+                ) {
+                    items(messages, key = { it.id }) { message ->
+                        val video = videoPlayback?.takeIf { it.first == message.id }?.second
+                        ChatBubble(message, selected == message.id, playing == message.id, opening == message.id,
+                            onOpen = { open(message.id) { load(message) } },
+                            onSelect = { selected = message.id },
+                            onDismiss = { selected = null },
+                            react = { setReaction(message, it) },
+                            video = {
+                                if (video != null) {
+                                    media.VideoNotePlayer(video, Modifier.matchParentSize()) {
+                                        videoFinished(message.id, it)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
             }
-        } else {
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(), state = scroll,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topSpace, bottom = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
-            ) {
-                items(messages, key = { it.id }) { message ->
-                    ChatBubble(message, selected == message.id, playing == message.id, opening == message.id,
-                        onOpen = { open(message.id, message.attachment?.kind == ChatMediaKind.Voice) { load(message) } },
-                        onSelect = { selected = message.id },
-                        onDismiss = { selected = null },
-                        react = { setReaction(message, it) })
+            capture?.takeIf { it.video }?.let { active ->
+                Surface(
+                    Modifier.align(Alignment.Center).padding(top = topSpace)
+                        .size(192.dp).clip(CircleShape),
+                    shape = CircleShape,
+                    color = colors.secondaryContainer,
+                    shadowElevation = 4.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        media.VideoNoteCamera(Modifier.matchParentSize())
+                        if (active.started == null) CircularProgressIndicator(Modifier.size(28.dp))
+                    }
                 }
             }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val active = capture
             val status = when {
-                recording -> "запись ${recordedSeconds / 60}:${(recordedSeconds % 60).toString().padStart(2, '0')}"
+                active != null && active.started == null -> if (active.video) "включаем камеру…" else "включаем микрофон…"
                 operation != null -> operation
                 error != null -> error
-                !shared && messages.isNotEmpty() -> "сообщения в этом чате видны только тебе"
+                active == null && videoMode && composer.text.isBlank() && composer.attachment == null ->
+                    "видеокружок · удерживай для записи"
+                active == null && !shared && messages.isNotEmpty() -> "сообщения в этом чате видны только тебе"
                 else -> null
             }
             status?.let {
                 Text(it, Modifier.padding(horizontal = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                    color = if (error == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    color = if (error == null) colors.onSurfaceVariant else colors.error,
                     style = MaterialTheme.typography.labelMedium)
             }
             composer.attachment?.let { draft ->
-                Surface(shape = ControlShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AttachmentButton(draft.attachment, playing == DraftVoiceId, opening == DraftVoiceId,
-                            Modifier.weight(1f), enabled = !disabled) {
-                            open(DraftVoiceId, draft.attachment.kind == ChatMediaKind.Voice) { draft }
-                        }
-                        ChatButton(ChatGlyph.Close, "убрать вложение", !disabled) {
-                            if (playing == DraftVoiceId) {
-                                media.stopVoice()
-                                playing = null
+                val playingDraft = playing == DraftVoiceId || videoPlayback?.first == DraftVoiceId
+                val openDraft: () -> Unit = { open(DraftVoiceId) { draft } }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (draft.attachment.isVideoNote) {
+                        VideoNote(open = openDraft, loading = opening == DraftVoiceId, onReaction = null) {
+                            if (playingDraft) {
+                                media.VideoNotePlayer(draft, Modifier.matchParentSize()) {
+                                    videoFinished(DraftVoiceId, it)
+                                }
                             }
-                            composer.attach(null)
                         }
+                    } else {
+                        AttachmentButton(draft.attachment, playingDraft, opening == DraftVoiceId,
+                            Modifier.weight(1f), enabled = !disabled, open = openDraft)
+                    }
+                    ChatButton(ChatGlyph.Close, "убрать вложение", !disabled) {
+                        if (playingDraft) {
+                            media.stopVoice()
+                            playing = null
+                            videoPlayback = null
+                        }
+                        composer.attach(null)
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                if (recording) {
-                    TextButton(onClick = {
-                        recording = false
-                        media.cancelVoice()
-                    }) { Text("отменить") }
-                    Spacer(Modifier.weight(1f))
-                    FilledTonalButton(onClick = ::stopRecording, shape = ControlShape) { Text("завершить запись") }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (active != null) {
+                    if (active.locked) {
+                        ChatButton(ChatGlyph.Close, "отменить запись", enabled = true, onClick = ::cancelRecording)
+                    }
+                    Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            if (active.locked) "запись зафиксирована" else "свайп влево — отменить, вверх — закрепить",
+                            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
+                        )
+                        Text(
+                            "${recordedSeconds / 60}:${(recordedSeconds % 60).toString().padStart(2, '0')}",
+                            style = MaterialTheme.typography.titleMedium, color = colors.error,
+                        )
+                    }
                 } else {
                     Box {
                         ChatButton(ChatGlyph.Plus, "прикрепить файл", !disabled) { sources = true }
                         DropdownMenu(expanded = sources, onDismissRequest = { sources = false }) {
                             DropdownMenuItem(text = { Text("Фото и видео") }, onClick = { choose(ChatMediaSource.Library) })
-                            DropdownMenuItem(text = { Text("Записать видео") }, onClick = { choose(ChatMediaSource.Camera) })
                             DropdownMenuItem(text = { Text("Документ") }, onClick = { choose(ChatMediaSource.Documents) })
                         }
                     }
@@ -251,60 +383,33 @@ internal fun ChatScreen(
                         maxLines = 4,
                         shape = ControlShape,
                     )
-                    if (composer.text.isBlank() && composer.attachment == null) {
-                        ChatButton(ChatGlyph.Mic, "записать голосовое сообщение", !disabled) {
-                            error = null
-                            operation = "включаем микрофон…"
-                            focus.clearFocus()
-                            media.stopVoice()
-                            playing = null
-                            scope.launch {
-                                try {
-                                    media.startVoice()
-                                    recordedSeconds = 0
-                                    recording = true
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (failure: Exception) {
-                                    error = failure.chatDescription("не удалось включить микрофон")
-                                } finally {
-                                    operation = null
-                                }
-                            }
-                        }
-                    } else {
-                        FilledIconButton(
-                            enabled = !disabled,
-                            onClick = {
-                                val text = composer.text.trim()
-                                val draft = composer.attachment
-                                operation = "отправляем…"
-                                error = null
-                                if (draft != null) {
-                                    media.stopVoice()
-                                    playing = null
-                                }
-                                scope.launch {
-                                    try {
-                                        if (send(text, draft, composer.requestId)) {
-                                            composer.updateText("")
-                                            composer.attach(null)
-                                        }
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (failure: Exception) {
-                                        error = failure.chatDescription("не удалось отправить сообщение")
-                                    } finally {
-                                        operation = null
-                                    }
-                                }
-                            },
-                        ) { ChatIcon(ChatGlyph.Send, "отправить") }
+                }
+                if (composer.text.isBlank() && composer.attachment == null) {
+                    RecordingControl(
+                        video = videoMode,
+                        active = active != null,
+                        locked = active?.locked == true,
+                        enabled = operation == null,
+                        onSwitch = { composer.videoMode = !videoMode; error = null },
+                        onStart = ::startRecording,
+                        onLock = { capture?.locked = true },
+                        onCancel = { if (capture?.locked != true) cancelRecording() },
+                        onRelease = { if (capture?.locked != true) stopRecording(sendImmediately = true) },
+                        onStop = { stopRecording(sendImmediately = false) },
+                    )
+                } else {
+                    FilledIconButton(enabled = !disabled, onClick = ::saveMessage) {
+                        ChatIcon(ChatGlyph.Send, "отправить")
                     }
                 }
             }
         }
     }
+}
+
+private class ChatCapture(val video: Boolean, locked: Boolean) {
+    var locked by mutableStateOf(locked)
+    var started by mutableStateOf<TimeMark?>(null)
 }
 
 private const val DraftVoiceId = Long.MIN_VALUE
@@ -322,19 +427,23 @@ private fun ChatBubble(
     onSelect: () -> Unit,
     onDismiss: () -> Unit,
     react: (String?) -> Unit,
+    video: @Composable BoxScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val ownReaction = message.reactions.firstOrNull { it.mine }?.emoji
     Box(Modifier.fillMaxWidth()) {
         Column(Modifier.align(if (message.mine) Alignment.CenterEnd else Alignment.CenterStart).widthIn(max = 295.dp)) {
-            Surface(shape = ControlShape, color = if (message.mine) colors.secondaryContainer else colors.surface) {
+            val videoNote = message.attachment?.isVideoNote == true
+            if (videoNote) VideoNote(onOpen, loading, onSelect, video)
+            if (!videoNote || message.text.isNotEmpty()) Surface(shape = ControlShape,
+                color = if (message.mine) colors.secondaryContainer else colors.surface) {
                 Column(Modifier.combinedClickable(
                     onClickLabel = if (message.attachment == null) "выбрать реакцию" else "открыть вложение",
                     onLongClickLabel = "выбрать реакцию",
                     onClick = if (message.attachment == null) onSelect else onOpen,
                     onLongClick = onSelect,
                 )) {
-                    message.attachment?.let { AttachmentLabel(it, playing, loading) }
+                    if (!videoNote) message.attachment?.let { AttachmentLabel(it, playing, loading) }
                     if (message.text.isNotEmpty()) {
                         Text(message.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
                     }
@@ -367,6 +476,30 @@ private fun ChatBubble(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VideoNote(
+    open: () -> Unit,
+    loading: Boolean,
+    onReaction: (() -> Unit)?,
+    video: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        Modifier.size(156.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer)
+            .combinedClickable(
+                onClickLabel = "воспроизвести или остановить видеокружок",
+                onLongClickLabel = "выбрать реакцию",
+                onLongClick = onReaction,
+                onClick = open,
+            ).semantics { contentDescription = "видеокружок" },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (loading) CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
+        else ChatIcon(ChatGlyph.Play, null)
+        video()
     }
 }
 
@@ -415,10 +548,10 @@ private fun ChatButton(glyph: ChatGlyph, description: String, enabled: Boolean, 
     }
 }
 
-private enum class ChatGlyph { Plus, Close, Mic, Send, Play, Stop, File }
+internal enum class ChatGlyph { Plus, Close, Mic, Video, Send, Play, Stop, File }
 
 @Composable
-private fun ChatIcon(glyph: ChatGlyph, description: String?) {
+internal fun ChatIcon(glyph: ChatGlyph, description: String?) {
     val ink = LocalContentColor.current
     Canvas(Modifier.size(22.dp).semantics { if (description != null) contentDescription = description }) {
         val unit = size.width / 24
@@ -435,6 +568,12 @@ private fun ChatIcon(glyph: ChatGlyph, description: String?) {
                 drawArc(ink, 0f, 180f, false, point(5, 5), Size(14 * unit, 14 * unit),
                     style = Stroke(stroke, cap = StrokeCap.Round))
                 line(12, 19, 12, 22)
+            }
+            ChatGlyph.Video -> {
+                drawRoundRect(ink, point(3, 6), Size(13 * unit, 12 * unit), CornerRadius(2 * unit), style = Stroke(stroke))
+                line(16, 10, 21, 7)
+                line(21, 7, 21, 17)
+                line(21, 17, 16, 14)
             }
             ChatGlyph.Play -> drawPath(Path().apply {
                 moveTo(7 * unit, 4 * unit); lineTo(21 * unit, 12 * unit); lineTo(7 * unit, 20 * unit); close()

@@ -1,9 +1,7 @@
 package together.chat
 
 import android.Manifest
-import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -11,13 +9,13 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
@@ -34,7 +32,8 @@ class ChatFileProvider : FileProvider()
 
 internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatMedia {
     private var selection: CancellableContinuation<Uri?>? = null
-    private var cameraResult: CancellableContinuation<ActivityResult>? = null
+    private var videoPermission: CancellableContinuation<Boolean>? = null
+    private val videoRecorder = lazy { AndroidVideoNoteRecorder(activity) }
     private var permissionResult: CancellableContinuation<Boolean>? = null
     private var recorder: MediaRecorder? = null
     private var voiceFile: File? = null
@@ -43,10 +42,10 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
 
     private val photos = activity.registerForActivityResult(ActivityResultContracts.PickVisualMedia(), ::onSelected)
     private val documents = activity.registerForActivityResult(ActivityResultContracts.OpenDocument(), ::onSelected)
-    private val camera = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val continuation = cameraResult
-        cameraResult = null
-        continuation?.resume(result)
+    private val cameraPermissions = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val continuation = videoPermission
+        videoPermission = null
+        continuation?.resume(hasPermission(Manifest.permission.CAMERA) && hasPermission(Manifest.permission.RECORD_AUDIO))
     }
     private val microphone = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         val continuation = permissionResult
@@ -61,7 +60,6 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
     }
 
     override suspend fun pick(source: ChatMediaSource): ChatDraft? {
-        if (source == ChatMediaSource.Camera) return recordVideo()
         val uri = suspendCancellableCoroutine<Uri?> { continuation ->
             selection = continuation
             if (source == ChatMediaSource.Library) {
@@ -85,44 +83,35 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
         }
     }
 
-    private suspend fun recordVideo(): ChatDraft? {
-        val file = File.createTempFile("video-", ".mp4", mediaDirectory())
-        try {
-            val uri = shareUri(file)
-            val intent = Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
-                putExtra(MediaStore.EXTRA_OUTPUT, uri)
-                putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 0)
-                putExtra(MediaStore.EXTRA_DURATION_LIMIT, 30)
-                putExtra(MediaStore.EXTRA_SIZE_LIMIT, ChatFileLimit.toLong())
-                clipData = ClipData.newRawUri("видео", uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    private fun hasPermission(permission: String) =
+        ContextCompat.checkSelfPermission(activity, permission) == PackageManager.PERMISSION_GRANTED
+
+    override suspend fun startVideoNote() {
+        val missing = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filterNot(::hasPermission)
+        if (missing.isNotEmpty()) {
+            val allowed = suspendCancellableCoroutine<Boolean> { continuation ->
+                videoPermission = continuation
+                cameraPermissions.launch(missing.toTypedArray())
             }
-            val result = try {
-                suspendCancellableCoroutine<ActivityResult> { continuation ->
-                    cameraResult = continuation
-                    camera.launch(intent)
-                }
-            } catch (_: ActivityNotFoundException) {
-                throw ChatMediaFailure("на устройстве нет приложения камеры")
-            }
-            if (result.resultCode != Activity.RESULT_OK) return null
-            return withContext(Dispatchers.IO) {
-                checkSize(file.length())
-                val alternate = result.data?.data
-                val stream = if (file.length() > 0) file.inputStream()
-                else alternate?.let(activity.contentResolver::openInputStream)
-                    ?: throw ChatMediaFailure("не удалось сохранить видео")
-                chatDraft(ChatMediaSource.Camera, "видеосообщение.mp4", "video/mp4",
-                    stream.use { it.readForChat() })
-            }
-        } finally {
-            cameraResult = null
-            file.delete()
+            if (!allowed) throw ChatMediaFailure("разреши доступ к камере и микрофону в настройках")
         }
+        videoRecorder.value.start()
     }
 
+    override suspend fun finishVideoNote(): ChatDraft = videoRecorder.value.finish()
+    override fun cancelVideoNote() {
+        if (videoRecorder.isInitialized()) videoRecorder.value.cancel()
+    }
+
+    @Composable
+    override fun VideoNoteCamera(modifier: Modifier) = videoRecorder.value.Preview(modifier)
+
+    @Composable
+    override fun VideoNotePlayer(draft: ChatDraft, modifier: Modifier, finished: (Boolean) -> Unit) =
+        AndroidVideoNotePlayer(draft, modifier, finished)
+
     override suspend fun startVoice() {
-        val allowed = ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ||
+        val allowed = hasPermission(Manifest.permission.RECORD_AUDIO) ||
             suspendCancellableCoroutine { continuation ->
                 permissionResult = continuation
                 microphone.launch(Manifest.permission.RECORD_AUDIO)
@@ -235,7 +224,7 @@ private fun checkSize(size: Long) {
     if (size > ChatFileLimit) throw ChatMediaFailure("максимальный размер файла — 20 МБ")
 }
 
-private fun InputStream.readForChat(): ByteArray {
+internal fun InputStream.readForChat(): ByteArray {
     val result = ByteArrayOutputStream()
     val buffer = ByteArray(32 * 1024)
     while (true) {
