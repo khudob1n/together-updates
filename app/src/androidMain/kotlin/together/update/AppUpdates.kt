@@ -44,6 +44,7 @@ internal class AppUpdates(private val context: Context) {
     private val preferences get() = context.getSharedPreferences("app_updates", Context.MODE_PRIVATE)
 
     val enabled: Boolean get() = manifestUrl.isNotBlank()
+    val versionName: String? get() = installedPackage(0).versionName
 
     fun schedule() {
         if (!enabled) return

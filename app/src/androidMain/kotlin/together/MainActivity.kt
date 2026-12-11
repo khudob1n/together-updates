@@ -14,9 +14,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -33,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import together.account.AccountSettings
 import together.account.SessionStore
 import together.account.rememberAccount
 import together.account.receiveTogetherLink
@@ -92,12 +92,16 @@ class MainActivity : ComponentActivity() {
                     { name -> accountScope.launch { account.saveName(name) } }
                 } else null,
                 profileExtras = {
-                    AccountSettings(account)
                     ProfileSection("обновления") {
-                        OutlinedButton(
+                        val versionName = remember { updates.versionName }
+                        versionName?.let {
+                            Text("версия $it", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        FilledTonalButton(
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = { checkForUpdate() },
                             enabled = updates.enabled && !checkingUpdate,
-                            shape = SquircleShape(18.dp),
+                            shape = ControlShape,
                         ) {
                             Text(if (checkingUpdate) "проверяем обновления…" else "проверить обновления")
                         }

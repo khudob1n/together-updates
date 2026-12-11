@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.TextField
@@ -50,14 +51,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import together.ProfileSection
+import together.CardShape
 import together.ControlShape
 import together.filledInputColors
 import kotlin.time.Clock
 
 @Composable
-internal fun AccountSettings(account: Account) {
+internal fun PairSettings(account: Account) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val colors = MaterialTheme.colorScheme
     val incomingInvite by pendingInvitation.collectAsState()
     var inviteToConfirm by remember { mutableStateOf<String?>(null) }
     var inviteInput by remember { mutableStateOf("") }
@@ -82,24 +85,41 @@ internal fun AccountSettings(account: Account) {
     ProfileSection("пара") {
         if (account.pair != null) {
             val partner = account.pair?.get("partner") as? JsonObject
-            Text(partner?.text("name")?.let { "в паре с $it" } ?: "пара подключена")
-            FilledTonalButton(enabled = enabled, onClick = { confirmLeave = true }) { Text("выйти из пары") }
+            Text(
+                partner?.text("name")?.takeIf(String::isNotBlank)?.let { "в паре с $it" } ?: "пара подключена",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            TextButton(
+                enabled = enabled,
+                shape = ControlShape,
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                onClick = { confirmLeave = true },
+            ) { Text("выйти из пары") }
         } else {
             val code = visibleCode
             if (code == null) {
-                if (invitation?.code != null) Text("срок действия кода истёк")
-                FilledTonalButton(enabled = enabled, onClick = { scope.launch { account.invite() } }) {
+                if (invitation?.code != null) Text("срок действия кода истёк", color = colors.onSurfaceVariant)
+                FilledTonalButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = enabled,
+                    shape = ControlShape,
+                    onClick = { scope.launch { account.invite() } },
+                ) {
                     Text("создать код пары")
                 }
             } else {
                 Text(code, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("одноразовый код действует 10 минут")
-                FilledTonalButton(onClick = { clipboard.setText(AnnotatedString(code)) }) {
+                Text("одноразовый код действует 10 минут", color = colors.onSurfaceVariant)
+                FilledTonalButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ControlShape,
+                    onClick = { clipboard.setText(AnnotatedString(code)) },
+                ) {
                     Text("скопировать код")
                 }
             }
             if (invitation != null) {
-                FilledTonalButton(onClick = { clipboard.setText(AnnotatedString(invitation.url)) }) {
+                TextButton(shape = ControlShape, onClick = { clipboard.setText(AnnotatedString(invitation.url)) }) {
                     Text("скопировать ссылку для пульта")
                 }
             }
@@ -115,22 +135,14 @@ internal fun AccountSettings(account: Account) {
                 colors = filledInputColors(),
             )
             Button(
+                modifier = Modifier.fillMaxWidth(),
                 enabled = enabled && invitationValue(inviteInput) != null,
+                shape = ControlShape,
                 onClick = { inviteToConfirm = inviteInput },
             ) { Text("принять приглашение") }
         }
         (account.message ?: if (account.busy) "подключаемся…" else null)?.let {
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        }
-    }
-
-    ProfileSection("аккаунт") {
-        account.signedInEmail?.let {
-            Text(if (it.endsWith("@telegram.together.invalid")) "вход через Telegram" else it)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(enabled = enabled, onClick = { scope.launch { account.refresh() } }) { Text("обновить данные") }
-            TextButton(enabled = enabled, onClick = { scope.launch { account.signOut() } }) { Text("выйти") }
         }
     }
 
@@ -141,6 +153,7 @@ internal fun AccountSettings(account: Account) {
         }
         AlertDialog(
             onDismissRequest = dismiss,
+            shape = CardShape,
             title = { Text("принять приглашение?") },
             text = { Text("вы и отправитель свяжете свои аккаунты в пару.") },
             confirmButton = {
@@ -158,16 +171,47 @@ internal fun AccountSettings(account: Account) {
     if (confirmLeave) {
         AlertDialog(
             onDismissRequest = { confirmLeave = false },
+            shape = CardShape,
             title = { Text("выйти из пары?") },
             text = { Text("пара будет завершена для обоих участников.") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmLeave = false
-                    scope.launch { account.leavePair() }
-                }) { Text("выйти") }
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                    onClick = {
+                        confirmLeave = false
+                        scope.launch { account.leavePair() }
+                    },
+                ) { Text("выйти") }
             },
             dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("отмена") } },
         )
+    }
+}
+
+@Composable
+internal fun AccountSettings(account: Account) {
+    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    ProfileSection("аккаунт") {
+        account.signedInEmail?.let {
+            Text(
+                if (it.endsWith("@telegram.together.invalid")) "вход через Telegram" else it,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(
+                enabled = !account.busy,
+                shape = ControlShape,
+                onClick = { scope.launch { account.refresh() } },
+            ) { Text("обновить данные") }
+            TextButton(
+                enabled = !account.busy,
+                shape = ControlShape,
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                onClick = { scope.launch { account.signOut() } },
+            ) { Text("выйти") }
+        }
     }
 }
 

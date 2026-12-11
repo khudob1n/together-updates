@@ -120,7 +120,7 @@ internal fun Ideas(
             if (folder.ideas.isEmpty()) {
                 item { Text("пока нет идей", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            items(folder.ideas) { idea -> ProfileSection(null) { Text(idea) } }
+            items(folder.ideas) { idea -> ProfileSection(null, outlined = true) { Text(idea) } }
         }
     }
 

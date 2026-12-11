@@ -16,7 +16,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.roundToInt
 import together.account.Account
+import together.account.AccountSettings
 import together.account.AccountSignIn
+import together.account.PairSettings
 import together.account.pendingInvitation
 
 import androidx.compose.animation.core.Spring
@@ -414,6 +416,7 @@ internal fun TogetherApp(
                                     Tab.Profile -> Profile(displayName, avatar, topSpace, bottomSpace, save = {
                                         if (!demoMode && onProfileNameChanged != null) onProfileNameChanged(it) else name = it
                                     }, extras = {
+                                        if (!demoMode) PairSettings(account)
                                         AppearanceMenu(appearance) { chosen ->
                                             if (chosen != appearance) {
                                                 if (demoMode) {
@@ -426,11 +429,12 @@ internal fun TogetherApp(
                                         }
                                         if (demoMode) {
                                             ProfileSection("демо-режим") {
-                                                TextButton(onClick = { demoMode = false }) {
+                                                FilledTonalButton(onClick = { demoMode = false }, shape = ControlShape) {
                                                     Text("выйти из демо")
                                                 }
                                             }
                                         } else {
+                                            AccountSettings(account)
                                             profileExtras()
                                         }
                                     })
@@ -552,6 +556,12 @@ internal fun TogetherApp(
 @Composable
 private fun AppearanceMenu(current: Appearance, onSelect: (Appearance) -> Unit) {
     val palette = LocalPalette.current
+    val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = palette.background,
+        labelColor = palette.muted,
+        selectedContainerColor = palette.accentSurface,
+        selectedLabelColor = palette.ink,
+    )
     fun select(dark: Boolean, pink: Boolean) = onSelect(
         when {
             pink && dark -> Appearance.PinkDark
@@ -561,28 +571,43 @@ private fun AppearanceMenu(current: Appearance, onSelect: (Appearance) -> Unit) 
         }
     )
     ProfileSection("оформление") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(false to "синий", true to "розовый").forEach { (pink, label) ->
                 val selected = current.key.startsWith(if (pink) "pink" else "blue")
-                FilterChip(selected = selected, onClick = { select(current.dark, pink) }, label = { Text(label) },
-                    leadingIcon = {
-                        Box(Modifier.size(12.dp).background(
-                            if (pink) Appearance.PinkLight.accent else Appearance.BlueLight.accent,
-                            SquircleShape(5.dp)
-                        ))
+                FilterChip(
+                    modifier = Modifier.weight(1f),
+                    selected = selected,
+                    onClick = { select(current.dark, pink) },
+                    label = {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(12.dp).background(
+                                if (pink) Appearance.PinkLight.accent else Appearance.BlueLight.accent,
+                                SquircleShape(5.dp),
+                            ))
+                            Text(label)
+                        }
                     },
+                    shape = ControlShape,
                     border = null,
-                    colors = FilterChipDefaults.filterChipColors(containerColor = palette.background,
-                        selectedContainerColor = palette.accentSurface, selectedLabelColor = palette.ink))
+                    colors = chipColors,
+                )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(false to "светлая", true to "тёмная").forEach { (dark, label) ->
-                FilterChip(selected = current.dark == dark,
-                    onClick = { select(dark, current.key.startsWith("pink")) }, label = { Text(label) },
+                FilterChip(
+                    modifier = Modifier.weight(1f),
+                    selected = current.dark == dark,
+                    onClick = { select(dark, current.key.startsWith("pink")) },
+                    label = { Text(label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
+                    shape = ControlShape,
                     border = null,
-                    colors = FilterChipDefaults.filterChipColors(containerColor = palette.background,
-                        selectedContainerColor = palette.accentSurface, selectedLabelColor = palette.ink))
+                    colors = chipColors,
+                )
             }
         }
     }
@@ -858,16 +883,23 @@ private fun Tasks(
 }
 
 @Composable
-internal fun ProfileSection(title: String?, content: @Composable ColumnScope.() -> Unit) {
+internal fun ProfileSection(
+    title: String?,
+    outlined: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val palette = LocalPalette.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = CardShape,
         color = palette.panel,
-        border = BorderStroke(1.dp, palette.border),
+        border = if (outlined) BorderStroke(1.dp, palette.border) else null,
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            title?.let { Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+            title?.let {
+                Text(it, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold)
+            }
             content()
         }
     }
@@ -886,21 +918,33 @@ private fun Profile(
     var draft by remember(name) { mutableStateOf(name) }
     Column(
         modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
-            .padding(start = 24.dp, end = 24.dp, top = topSpace, bottom = bottomSpace + 8.dp),
+            .padding(start = 20.dp, end = 20.dp, top = topSpace, bottom = bottomSpace + 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ProfileSection(title = null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Avatar(name, avatar, Modifier.size(56.dp))
-                Text(
-                    name, Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                )
-                if (!editing) {
-                    TextButton(onClick = {
-                        draft = name
-                        editing = true
-                    }) { Text("изменить") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                ProvideTextStyle(MaterialTheme.typography.headlineSmall) {
+                    Avatar(name, avatar, Modifier.size(68.dp).clearAndSetSemantics {})
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        name, Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!editing) {
+                        FilledTonalButton(
+                            shape = ControlShape,
+                            onClick = {
+                                draft = name
+                                editing = true
+                            },
+                        ) { Text("изменить имя") }
+                    }
                 }
             }
             if (editing) {
@@ -913,17 +957,16 @@ private fun Profile(
                     shape = ControlShape,
                     colors = filledInputColors(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { editing = false }) { Text("отмена") }
                     Button(
                         enabled = draft.isNotBlank() && draft.trim() != name,
                         shape = ControlShape,
                         onClick = { save(draft.trim()) },
                     ) { Text("сохранить") }
-                    TextButton(onClick = { editing = false }) { Text("отмена") }
                 }
             }
         }
         extras()
-        Spacer(Modifier.height(8.dp))
     }
 }

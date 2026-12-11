@@ -9,7 +9,6 @@ import androidx.compose.ui.window.ComposeUIViewController
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.launch
 import platform.UIKit.UIViewController
-import together.account.AccountSettings
 import together.account.rememberAccount
 import together.account.PartnerMapPoint
 import together.chat.ChatMediaIos
@@ -54,6 +53,5 @@ fun MainViewController(
         onProfileNameChanged = if (account.signedInEmail != null) {
             { name -> accountScope.launch { account.saveName(name) } }
         } else null,
-        profileExtras = { AccountSettings(account) },
     )
 }
