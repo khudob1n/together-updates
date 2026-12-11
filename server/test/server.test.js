@@ -87,6 +87,64 @@ test('read receipts advance only for incoming messages in the current pair', { t
   assert.equal((await api('GET', '/pair/content', undefined, sender)).partner_read_through, 0)
 })
 
+test('paired tasks preserve authorship, deadlines and completion across edits and retries', { timeout: 5000 }, async t => {
+  const { api, login, advance, utc } = await fixture(t)
+  const author = await login('task-author@example.test')
+  const partner = await login('task-partner@example.test')
+  const outsider = await login('task-outsider@example.test')
+  await api('PATCH', '/me', { name: 'Женя' }, author)
+  await api('PATCH', '/me', { name: 'Саша' }, partner)
+  const { token } = await api('POST', '/pair/invites', undefined, author)
+  const { pair_id } = await api('POST', '/pair/invites/accept', { token }, partner)
+  const change = (account, action, fields, status) =>
+    api('POST', '/pair/content', { pair_id, action, ...fields }, account, status)
+  const create = { request_id: 'pair-task-create-0001', text: 'забрать заказ', note: 'после работы',
+    due_day: '2026-01-02', assignee: 'partner' }
+  const createdAt = Date.parse(utc())
+  const [task] = (await change(author, 'task.add', create)).tasks
+  assert.equal(task.created_at_ms, createdAt)
+  assert.equal(task.author, 'Женя')
+  assert.equal(task.assignee, 'partner')
+  const [incoming] = (await api('GET', '/pair/content', undefined, partner)).tasks
+  assert.equal(incoming.author, task.author)
+  assert.equal(incoming.assignee, 'me')
+  assert.equal(incoming.note, 'после работы')
+  assert.equal(incoming.due_day, '2026-01-02')
+  await change(outsider, 'task.edit', { id: task.id }, 409)
+  await change(author, 'task.add', { ...create, due_day: '2026-02-31' }, 400)
+  await change(author, 'task.add', { ...create, assignee: 'unknown' }, 400)
+  await change(author, 'task.add', { ...create, due_at_ms: createdAt }, 400)
+
+  const deadline = createdAt + 3_600_000
+  const edit = { id: task.id, revision: task.revision, text: 'забрать продукты', due_at_ms: deadline, assignee: 'me' }
+  await change(partner, 'task.edit', edit)
+  await change(partner, 'task.edit', edit) // Retrying a successful update keeps the same revision.
+  await change(author, 'task.edit', { ...edit, text: 'другая задача' }, 409)
+  const [edited] = (await change(author, 'task.add', create)).tasks
+  assert.equal(edited.author, task.author)
+  assert.equal(edited.created_at_ms, createdAt)
+  assert.equal(edited.text, edit.text)
+  assert.equal(edited.due_day, null)
+  assert.equal(edited.due_at_ms, deadline)
+  assert.equal(edited.revision, 1)
+
+  advance(5_000)
+  await change(partner, 'task.set', { id: task.id, done: true })
+  const [done] = (await change(author, 'task.set', { id: task.id, done: true })).tasks
+  assert.equal(done.completed_at_ms, Date.parse(utc()))
+  assert.equal(done.completed_by, 'Саша')
+  const [reopened] = (await change(author, 'task.set', { id: task.id, done: false })).tasks
+  assert.equal(reopened.completed_at_ms, null)
+  assert.equal(reopened.completed_by, null)
+  assert.deepEqual((await change(partner, 'task.delete', { id: task.id })).tasks, [])
+  assert.deepEqual((await change(author, 'task.add', create)).tasks, [])
+  const [legacy] = (await change(author, 'task.add', { request_id: 'pair-task-create-0002', text: 'позвонить' })).tasks
+  assert.equal(legacy.assignee, 'any')
+  assert.equal(legacy.due_at_ms, null)
+  assert.equal(legacy.created_at_ms, Date.parse(utc()))
+  await api('DELETE', '/pair/membership', undefined, partner)
+})
+
 test('a photo album is received once with one caption and ordered downloads', { timeout: 5000 }, async t => {
   const { address, api, login } = await fixture(t)
   const author = await login('author@example.test')

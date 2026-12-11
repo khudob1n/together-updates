@@ -36,7 +36,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -94,6 +93,9 @@ import together.account.rememberPairPresence
 import together.account.statusLabel
 import together.account.text
 import together.account.MapTracking
+import together.account.SharedTask
+import together.account.TaskAssignee
+import together.account.TaskDraft
 import together.account.rememberMapPartner
 import together.chat.ChatComposer
 import together.chat.ChatSendResult
@@ -239,9 +241,15 @@ internal fun TogetherApp(
     }
     var lastLocalMessageId by remember(messages) { mutableLongStateOf(messages.lastOrNull()?.id ?: 0L) }
     val localAttachments = remember(demoMode, account.signedInEmail) { mutableMapOf<Long, List<ChatDraft>>() }
-    val tasks = remember(demoMode, account.signedInEmail) {
-        mutableStateListOf<Pair<String, Boolean>>().apply {
-            if (demoMode) addAll(listOf("подтвердить место встречи" to true, "собрать корзину для пикника" to false))
+    val demoTasks = remember(demoMode) {
+        mutableStateListOf<SharedTask>().apply {
+            if (demoMode) {
+                val now = chatNowMillis()
+                add(SharedTask(1, TaskDraft("подтвердить место встречи"), "Саша", now,
+                    done = true, completedBy = name, completedAt = now))
+                add(SharedTask(2, TaskDraft("собрать корзину для пикника", dueAt = now + 3_600_000,
+                    assignee = TaskAssignee.Me), "Саша", now))
+            }
         }
     }
 
@@ -264,6 +272,13 @@ internal fun TogetherApp(
                 val presence = rememberPairPresence(account, !demoMode, tab == Tab.Chat)
                 val snapshot = content.data.takeUnless { demoMode }
                 val sharedPair = snapshot?.pairId
+                val canUseTasks = demoMode || sharedPair != null
+                var taskEditor by remember(ideasAccountKey, sharedPair) { mutableStateOf<TaskEditorState?>(null) }
+                val editingTask = tab == Tab.Tasks && taskEditor != null
+                val taskSaving = content.saving && !demoMode
+                val taskPartner = if (demoMode) "Саша" else
+                    (account.pair?.get("partner") as? JsonObject)?.text("name")?.takeIf(String::isNotBlank) ?: "партнёр"
+                ScreenBackHandler(enabled = editingTask && !taskSaving) { taskEditor = null }
                 val chatComposer = remember(ideasAccountKey, sharedPair) { ChatComposer() }
                 val scope = rememberCoroutineScope()
                 val snackbar = remember { SnackbarHostState() }
@@ -303,7 +318,7 @@ internal fun TogetherApp(
                     val topSpace = if (headerHeight == 0) 96.dp else with(density) { headerHeight.toDp() }
                     val keyboard = WindowInsets.ime.getBottom(density) > 0
                     val bottomSpace = when {
-                        keyboard -> 0.dp
+                        keyboard || editingTask -> 0.dp
                         tabBarHeight == 0 -> 82.dp
                         else -> with(density) { tabBarHeight.toDp() }
                     }
@@ -399,17 +414,42 @@ internal fun TogetherApp(
                                             },
                                         )
                                     }
-                                    Tab.Tasks -> Tasks(if (sharedPair != null) snapshot.tasks.map { it.text to it.done } else tasks,
-                                        topSpace, bottomSpace, add = { text ->
-                                            if (sharedPair != null) content.edit(sharedPair, "task.add", text)
-                                            else tasks.add(text to false)
-                                        }) { index ->
-                                        if (sharedPair != null) {
-                                            val item = snapshot.tasks[index]
-                                            scope.launch { content.edit(sharedPair, "task.set", id = item.id, done = !item.done) }
+                                    Tab.Tasks -> {
+                                        val editor = taskEditor
+                                        if (!canUseTasks) {
+                                            Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = topSpace)) {
+                                                ProfileSection("общие задачи") {
+                                                    Text("создай пару, чтобы ставить задачи друг другу")
+                                                    FilledTonalButton(onClick = { tab = Tab.Profile }, shape = ControlShape) {
+                                                        Text("перейти в профиль")
+                                                    }
+                                                }
+                                            }
+                                        } else if (editor != null) {
+                                            key(editor) {
+                                                TaskEditor(editor, taskPartner, topSpace, taskSaving) {
+                                                    val id = editor.original?.id ?: return@TaskEditor false
+                                                    val removed = if (sharedPair != null) content.edit(sharedPair, "task.delete", id = id)
+                                                    else demoTasks.removeAll { it.id == id }
+                                                    if (removed) taskEditor = null
+                                                    removed
+                                                }
+                                            }
                                         } else {
-                                            val (title, checked) = tasks[index]
-                                            tasks[index] = title to !checked
+                                            TasksScreen(
+                                                snapshot?.tasks ?: demoTasks, taskPartner, topSpace, bottomSpace, taskSaving,
+                                                onOpen = { taskEditor = TaskEditorState(it) },
+                                                onToggle = { item ->
+                                                    if (sharedPair != null) {
+                                                        content.edit(sharedPair, "task.set", id = item.id, done = !item.done)
+                                                    } else {
+                                                        val index = demoTasks.indexOfFirst { it.id == item.id }
+                                                        if (index >= 0) demoTasks[index] = item.copy(done = !item.done,
+                                                            completedBy = displayName.takeUnless { item.done },
+                                                            completedAt = if (item.done) null else chatNowMillis())
+                                                    }
+                                                },
+                                            )
                                         }
                                     }
                                     Tab.Ideas -> Ideas(
@@ -453,7 +493,7 @@ internal fun TogetherApp(
                             }
                         }
                     }
-                    if (!keyboard) {
+                    if (!keyboard && !editingTask) {
                         Box(
                             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                                 .background(screenEdgeFade(palette.background, fromBottom = true))
@@ -548,11 +588,15 @@ internal fun TogetherApp(
                                     }
                                 } else {
                                     Text(
-                                        screen.title,
+                                        if (screen == Tab.Tasks && editingTask) {
+                                            if (taskEditor?.original == null) "новая задача" else "задача"
+                                        } else screen.title,
                                         modifier = Modifier.fillMaxWidth()
-                                            .padding(horizontal = if (screen == Tab.Ideas) 76.dp else 0.dp),
+                                            .padding(horizontal = if (screen in listOf(Tab.Ideas, Tab.Tasks)) 76.dp else 0.dp)
+                                            .semantics { heading() },
                                         color = palette.ink,
-                                        style = MaterialTheme.typography.displaySmall,
+                                        style = if (screen == Tab.Tasks && editingTask) MaterialTheme.typography.headlineSmall
+                                            else MaterialTheme.typography.displaySmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         textAlign = TextAlign.Center,
                                     )
@@ -571,6 +615,42 @@ internal fun TogetherApp(
                                             if (back) openIdeaFolder = null else creatingIdeaFolder = true
                                         },
                                     )
+                                }
+                                if (screen == Tab.Tasks && tab == Tab.Tasks && canUseTasks) {
+                                    val editor = taskEditor
+                                    val insets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+                                    if (editor != null) {
+                                        HeaderActionButton(
+                                            Modifier.align(Alignment.CenterStart).windowInsetsPadding(insets).padding(start = 20.dp),
+                                            HeaderGlyph.Back, "назад к задачам", appearance.dark, enabled = !taskSaving,
+                                        ) { taskEditor = null }
+                                    }
+                                    HeaderActionButton(
+                                        Modifier.align(Alignment.CenterEnd).windowInsetsPadding(insets).padding(end = 20.dp),
+                                        if (editor == null) HeaderGlyph.Add else HeaderGlyph.Confirm,
+                                        if (editor == null) "новая задача" else "сохранить задачу",
+                                        appearance.dark,
+                                        enabled = !taskSaving && (editor == null || editor.canSave),
+                                    ) {
+                                        if (editor == null) {
+                                            taskEditor = TaskEditorState(null)
+                                        } else scope.launch {
+                                            val original = editor.original
+                                            val draft = editor.draft()
+                                            val saved = if (sharedPair != null) {
+                                                content.edit(sharedPair, if (original == null) "task.add" else "task.edit",
+                                                    id = original?.id, task = draft, revision = original?.revision)
+                                            } else if (original == null) {
+                                                val id = (demoTasks.maxOfOrNull { it.id } ?: 0L) + 1
+                                                demoTasks.add(SharedTask(id, draft, displayName, chatNowMillis()))
+                                            } else {
+                                                val index = demoTasks.indexOfFirst { it.id == original.id }
+                                                if (index >= 0) demoTasks[index] = demoTasks[index].copy(draft = draft)
+                                                index >= 0
+                                            }
+                                            if (saved && taskEditor === editor) taskEditor = null
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -875,39 +955,6 @@ internal fun ListWithEntry(
                 .onSizeChanged { entryHeight = it.height }.padding(horizontal = 24.dp),
             add,
         )
-    }
-}
-
-@Composable
-private fun Tasks(
-    tasks: List<Pair<String, Boolean>>,
-    topSpace: Dp,
-    bottomSpace: Dp,
-    add: suspend (String) -> Boolean,
-    toggle: (Int) -> Unit,
-) {
-    val palette = LocalPalette.current
-    ListWithEntry(topSpace, bottomSpace, "новая задача", add) {
-        item {
-            val status = if (tasks.isEmpty()) "пока нет задач"
-            else "выполнено ${tasks.count { it.second }} из ${tasks.size}"
-            Text(status, Modifier.padding(bottom = 4.dp), color = palette.label)
-        }
-        items(tasks.withIndex().sortedBy { it.value.second }) { (index, task) ->
-            val (title, checked) = task
-            Surface(color = palette.panel, shape = ControlShape, border = BorderStroke(1.dp, palette.border)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .toggleable(value = checked, role = Role.Checkbox, onValueChange = { toggle(index) })
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Checkbox(checked, onCheckedChange = null)
-                    Text(title, color = if (checked) palette.muted else palette.ink)
-                }
-            }
-        }
     }
 }
 

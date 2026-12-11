@@ -55,6 +55,13 @@ export const schema = `
       deleted INTEGER NOT NULL DEFAULT 0, UNIQUE(pair_id, author_id, request_id)
     );
     CREATE INDEX IF NOT EXISTS pair_entries_visible ON pair_entries(pair_id, deleted, id);
+    CREATE TABLE IF NOT EXISTS task_details (
+      entry_id INTEGER PRIMARY KEY REFERENCES pair_entries(id) ON DELETE CASCADE,
+      created_at_ms INTEGER, creation_hash TEXT, note TEXT NOT NULL DEFAULT '',
+      due_day TEXT, due_at_ms INTEGER, assignee_id TEXT REFERENCES users(id),
+      completed_at_ms INTEGER, completed_by TEXT REFERENCES users(id),
+      revision INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS chat_message_times (
       entry_id INTEGER PRIMARY KEY REFERENCES pair_entries(id) ON DELETE CASCADE,
       sent_at_ms INTEGER NOT NULL

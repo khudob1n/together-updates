@@ -23,6 +23,7 @@ kotlin {
             implementation(compose.components.resources)
             implementation(compose.ui)
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+            implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.7.1")
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
             implementation("io.ktor:ktor-client-core:3.3.3")
         }
@@ -53,8 +54,8 @@ android {
         applicationId = "app.together.mobile"
         minSdk = 24
         targetSdk = 35
-        versionCode = providers.gradleProperty("togetherVersionCode").map(String::toInt).orElse(42).get()
-        versionName = providers.gradleProperty("togetherVersionName").orElse("1.3.38").get()
+        versionCode = providers.gradleProperty("togetherVersionCode").map(String::toInt).orElse(43).get()
+        versionName = providers.gradleProperty("togetherVersionName").orElse("1.3.39").get()
         resValue("string", "update_manifest_url", providers.gradleProperty("togetherUpdateManifestUrl").orElse("").get())
         val mapboxToken = providers.environmentVariable("MAPBOX_PUBLIC_TOKEN").orNull
             ?: rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use {

@@ -462,6 +462,8 @@ export function createApi({
       read_through: 0, partner_read_through: 0
     }
     if (!pairId) return content
+    const taskNames = new Map(all(`SELECT u.id, u.name FROM pair_members m JOIN users u ON u.id = m.user_id
+      WHERE m.pair_id = ? AND m.left_at IS NULL`, pairId).map(user => [user.id, user.name]))
     for (const receipt of all('SELECT user_id, through_id FROM chat_read_receipts WHERE pair_id = ?', pairId)) {
       if (receipt.user_id === userId) content.read_through = receipt.through_id
       else content.partner_read_through = receipt.through_id
@@ -484,10 +486,12 @@ export function createApi({
       albumPhotos.get(entry_id).push(photo)
     }
     const rows = all(`SELECT e.*, a.kind AS attachment_kind, a.name, a.mime, a.size, t.sent_at_ms,
-      d.reply_to, d.edited_at_ms
+      d.reply_to, d.edited_at_ms, q.created_at_ms, q.note AS task_note, q.due_day, q.due_at_ms,
+      q.assignee_id, q.completed_at_ms, q.completed_by, q.revision AS task_revision
       FROM pair_entries e LEFT JOIN chat_attachments a ON a.entry_id = e.id
       LEFT JOIN chat_message_times t ON t.entry_id = e.id
       LEFT JOIN chat_message_details d ON d.entry_id = e.id
+      LEFT JOIN task_details q ON q.entry_id = e.id
       WHERE e.pair_id = ? AND e.deleted = 0 AND NOT EXISTS (
         SELECT 1 FROM chat_message_hidden h WHERE h.entry_id = e.id AND h.user_id = ?
       ) ORDER BY e.id`, pairId, userId)
@@ -508,7 +512,16 @@ export function createApi({
           break
         }
         case 'task':
-          content.tasks.push({ id: row.id, text: row.text, done: Boolean(row.done) })
+          content.tasks.push({
+            id: row.id, text: row.text, done: Boolean(row.done), note: row.task_note ?? '',
+            author: taskNames.get(row.author_id) || (row.author_id === userId ? 'вы' : 'партнёр'),
+            created_at_ms: row.created_at_ms, due_day: row.due_day, due_at_ms: row.due_at_ms,
+            assignee: row.assignee_id == null ? 'any' : row.assignee_id === userId ? 'me' : 'partner',
+            completed_at_ms: row.completed_at_ms,
+            completed_by: row.completed_by == null ? null : taskNames.get(row.completed_by) ||
+              (row.completed_by === userId ? 'вы' : 'партнёр'),
+            revision: row.task_revision ?? 0
+          })
           break
         case 'folder': {
           const folder = { id: row.id, name: row.text, ideas: [] }
@@ -535,6 +548,58 @@ export function createApi({
     if (replyTo === null) return
     requireThat(Number.isSafeInteger(replyTo) && replyTo > 0, 400, 'invalid_action')
     requireThat(visibleMessage(pairId, userId, replyTo), 404, 'entry_missing')
+  }
+
+  function taskFields(userId, input) {
+    const text = shortText(input.text, 500)
+    const { note = '', due_day = null, due_at_ms = null, assignee = 'any' } = input
+    requireThat(typeof note === 'string' && note.length <= 1000, 400, 'invalid_text')
+    if (due_day !== null) {
+      requireThat(due_at_ms === null && typeof due_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(due_day) &&
+        due_day >= '1900-01-01' && due_day <= '2200-12-31', 400, 'invalid_task_due')
+      const stamp = Date.parse(due_day)
+      requireThat(Number.isFinite(stamp) && iso(stamp).slice(0, 10) === due_day, 400, 'invalid_task_due')
+    }
+    if (due_at_ms !== null) {
+      requireThat(Number.isSafeInteger(due_at_ms) && due_at_ms >= Date.UTC(1899, 0, 1) &&
+        due_at_ms < Date.UTC(2202, 0, 1), 400, 'invalid_task_due')
+    }
+    requireThat(['any', 'me', 'partner'].includes(assignee), 400, 'invalid_task_assignee')
+    const assigneeId = assignee === 'any' ? null : assignee === 'me' ? userId : requirePair(userId).partner_id
+    return [text, note.trim(), due_day, due_at_ms, assigneeId]
+  }
+
+  function changeTask(pairId, userId, input) {
+    const { action, id } = input
+    requireThat(Number.isSafeInteger(id) && id > 0, 400, 'invalid_action')
+    const task = get(`SELECT e.text, e.done, e.deleted, q.note, q.due_day, q.due_at_ms, q.assignee_id, q.revision
+      FROM pair_entries e LEFT JOIN task_details q ON q.entry_id = e.id
+      WHERE e.pair_id = ? AND e.id = ? AND e.kind = 'task'`, pairId, id)
+    requireThat(task && (!task.deleted || action === 'task.delete'), 404, 'entry_missing')
+    if (action === 'task.delete') {
+      if (!task.deleted) {
+        run("UPDATE pair_entries SET deleted=1, text='' WHERE id=?", id)
+        run("UPDATE task_details SET note='', due_day=NULL, due_at_ms=NULL, assignee_id=NULL, completed_at_ms=NULL, completed_by=NULL WHERE entry_id=?", id)
+      }
+      return
+    }
+    if (action === 'task.set') {
+      requireThat(typeof input.done === 'boolean', 400, 'invalid_action')
+      if (Boolean(task.done) === input.done) return
+      run('UPDATE pair_entries SET done=? WHERE id=?', Number(input.done), id)
+      run(`INSERT INTO task_details (entry_id, completed_at_ms, completed_by) VALUES (?,?,?)
+        ON CONFLICT(entry_id) DO UPDATE SET completed_at_ms=excluded.completed_at_ms, completed_by=excluded.completed_by`,
+        id, input.done ? now() : null, input.done ? userId : null)
+      return
+    }
+    const fields = taskFields(userId, input)
+    const [text, note, dueDay, dueAt, assigneeId] = fields
+    if ([task.text, task.note ?? '', task.due_day, task.due_at_ms, task.assignee_id].every((field, i) => field === fields[i])) return
+    requireThat(input.revision === (task.revision ?? 0), 409, 'task_changed')
+    run('UPDATE pair_entries SET text=? WHERE id=?', text, id)
+    run(`INSERT INTO task_details (entry_id, note, due_day, due_at_ms, assignee_id, revision) VALUES (?,?,?,?,?,1)
+      ON CONFLICT(entry_id) DO UPDATE SET note=excluded.note, due_day=excluded.due_day, due_at_ms=excluded.due_at_ms,
+      assignee_id=excluded.assignee_id, revision=task_details.revision+1`, id, note, dueDay, dueAt, assigneeId)
   }
 
   function editContent(pairId, userId, input) {
@@ -590,11 +655,8 @@ export function createApi({
         }
         return
       }
-      if (action === 'task.set') {
-        requireThat(typeof input.done === 'boolean' && Number.isSafeInteger(id), 400, 'invalid_action')
-        requireThat(get("SELECT id FROM pair_entries WHERE pair_id=? AND id=? AND kind='task' AND deleted=0", pairId, id),
-          404, 'entry_missing')
-        run('UPDATE pair_entries SET done=? WHERE pair_id=? AND id=?', Number(input.done), pairId, id)
+      if (action === 'task.set' || action === 'task.edit' || action === 'task.delete') {
+        changeTask(pairId, userId, input)
         return
       }
       if (action === 'folder.remove') {
@@ -606,15 +668,22 @@ export function createApi({
       const kinds = { 'message.add': 'message', 'task.add': 'task', 'folder.add': 'folder', 'idea.add': 'idea' }
       requireThat(Object.hasOwn(kinds, action), 400, 'invalid_action')
       const kind = kinds[action]
-      const text = shortText(input.text, kind === 'folder' ? 64 : 500)
+      const task = kind === 'task' ? taskFields(userId, input) : null
+      const text = task?.[0] ?? shortText(input.text, kind === 'folder' ? 64 : 500)
       requireThat(typeof input.request_id === 'string' && /^[a-zA-Z0-9-]{16,64}$/.test(input.request_id), 400, 'invalid_request_id')
       const folderId = kind === 'idea' ? id : null
       const replyTo = kind === 'message' ? input.reply_to ?? null : null
-      const previous = get(`SELECT e.kind,e.text,e.folder_id,d.reply_to
+      const creationHash = task === null ? null : hash(JSON.stringify(task))
+      const previous = get(`SELECT e.kind,e.text,e.folder_id,d.reply_to,q.creation_hash
         FROM pair_entries e LEFT JOIN chat_message_details d ON d.entry_id=e.id
+        LEFT JOIN task_details q ON q.entry_id=e.id
         WHERE e.pair_id=? AND e.author_id=? AND e.request_id=?`,
         pairId, userId, input.request_id)
       if (previous) {
+        if (previous.kind === 'task' && task !== null && previous.creation_hash != null) {
+          requireThat(previous.creation_hash === creationHash, 409, 'request_conflict')
+          return
+        }
         requireThat(previous.kind === kind && previous.text === text && previous.folder_id === folderId &&
           previous.reply_to === replyTo &&
           !get(`SELECT a.entry_id FROM chat_attachments a JOIN pair_entries e ON e.id=a.entry_id
@@ -631,6 +700,11 @@ export function createApi({
       const { id: entryId } = get(`INSERT INTO pair_entries (pair_id,author_id,request_id,kind,text,folder_id)
         VALUES (?,?,?,?,?,?) RETURNING id`, pairId, userId, input.request_id, kind, text, folderId)
       if (kind === 'message') run('INSERT INTO chat_message_times VALUES (?,?)', entryId, now())
+      if (task !== null) {
+        const [, note, dueDay, dueAt, assigneeId] = task
+        run(`INSERT INTO task_details (entry_id, created_at_ms, creation_hash, note, due_day, due_at_ms, assignee_id)
+          VALUES (?,?,?,?,?,?,?)`, entryId, now(), creationHash, note, dueDay, dueAt, assigneeId)
+      }
       if (replyTo != null) run('INSERT INTO chat_message_details (entry_id, reply_to) VALUES (?,?)', entryId, replyTo)
     })
   }

@@ -157,7 +157,7 @@ internal fun Ideas(
     }
 }
 
-internal enum class HeaderGlyph { Back, AddFolder, Confirm }
+internal enum class HeaderGlyph { Back, Add, AddFolder, Confirm }
 
 @Composable
 internal fun HeaderActionButton(
@@ -193,6 +193,12 @@ internal fun HeaderActionButton(
                                     lineTo(11f, 19f)
                                     moveTo(4f, 12f)
                                     lineTo(20f, 12f)
+                                }
+                                HeaderGlyph.Add -> {
+                                    moveTo(12f, 5f)
+                                    lineTo(12f, 19f)
+                                    moveTo(5f, 12f)
+                                    lineTo(19f, 12f)
                                 }
                                 HeaderGlyph.AddFolder -> {
                                     moveTo(4f, 5f)

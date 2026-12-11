@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.*
 import kotlin.uuid.Uuid
 import kotlin.uuid.ExperimentalUuidApi
@@ -26,7 +27,28 @@ import together.chat.ChatTimelineStorage
 import together.chat.chatNowMillis
 import together.chat.rememberChatTimelineStorage
 
-internal data class SharedTask(val id: Long, val text: String, val done: Boolean)
+internal enum class TaskAssignee(val key: String) {
+    Anyone("any"), Me("me"), Partner("partner"),
+}
+
+internal data class TaskDraft(
+    val title: String,
+    val note: String = "",
+    val dueDay: LocalDate? = null,
+    val dueAt: Long? = null,
+    val assignee: TaskAssignee = TaskAssignee.Anyone,
+)
+
+internal data class SharedTask(
+    val id: Long,
+    val draft: TaskDraft,
+    val author: String,
+    val createdAt: Long?,
+    val done: Boolean = false,
+    val completedBy: String? = null,
+    val completedAt: Long? = null,
+    val revision: Int = 0,
+)
 internal data class PairContent(
     val pairId: String?,
     val messages: List<ChatMessage>,
@@ -41,8 +63,24 @@ private fun JsonObject.content(): PairContent {
     fun items(key: String) = getValue(key).jsonArray.map { it.jsonObject }
     return PairContent(text("pair_id"),
         items("messages").map { it.chatMessage() },
-        items("tasks").map { SharedTask(it.getValue("id").jsonPrimitive.long,
-            it.getValue("text").jsonPrimitive.content, it.getValue("done").jsonPrimitive.boolean) },
+        items("tasks").map { task ->
+            SharedTask(
+                id = task.getValue("id").jsonPrimitive.long,
+                draft = TaskDraft(
+                    title = task.getValue("text").jsonPrimitive.content,
+                    note = task.text("note").orEmpty(),
+                    dueDay = LocalDate.Formats.ISO.parseOrNull(task.text("due_day").orEmpty()),
+                    dueAt = (task["due_at_ms"] as? JsonPrimitive)?.longOrNull,
+                    assignee = TaskAssignee.entries.firstOrNull { it.key == task.text("assignee") } ?: TaskAssignee.Anyone,
+                ),
+                author = task.text("author").orEmpty(),
+                createdAt = (task["created_at_ms"] as? JsonPrimitive)?.longOrNull,
+                done = task.getValue("done").jsonPrimitive.boolean,
+                completedBy = task.text("completed_by"),
+                completedAt = (task["completed_at_ms"] as? JsonPrimitive)?.longOrNull,
+                revision = (task["revision"] as? JsonPrimitive)?.intOrNull ?: 0,
+            )
+        },
         items("folders").map {
             // Local folder IDs are positive. Keep both lists addressable without copying private ideas into the pair.
             IdeaFolder(-it.getValue("id").jsonPrimitive.long, it.getValue("name").jsonPrimitive.content,
@@ -160,7 +198,7 @@ internal class PairContentStore(private val account: Account, private val timeli
     @OptIn(ExperimentalUuidApi::class)
     suspend fun edit(
         pairId: String, action: String, text: String? = null, id: Long? = null, done: Boolean? = null, emoji: String? = null,
-        replyTo: Long? = null,
+        replyTo: Long? = null, task: TaskDraft? = null, revision: Int? = null,
     ): Boolean =
         lock.withLock {
             if (data?.pairId != pairId) return@withLock false
@@ -171,6 +209,14 @@ internal class PairContentStore(private val account: Account, private val timeli
                 done?.let { put("done", it) }
                 if (action == "message.react") put("emoji", emoji)
                 replyTo?.let { put("reply_to", it) }
+                task?.let {
+                    put("text", it.title)
+                    put("note", it.note)
+                    put("due_day", it.dueDay?.toString())
+                    put("due_at_ms", it.dueAt)
+                    put("assignee", it.assignee.key)
+                }
+                revision?.let { put("revision", it) }
             }
             if (pendingCommand != command) {
                 pendingCommand = command
@@ -194,6 +240,7 @@ internal class PairContentStore(private val account: Account, private val timeli
                     "entry_missing" -> "Этот элемент уже удалён."
                     "not_message_author" -> "Это сообщение может изменить только его автор."
                     "not_text_message" -> "Редактировать можно только текстовые сообщения."
+                    "task_changed" -> "Задача уже изменилась. Откройте её заново."
                     "pair_changed", "no_active_pair" -> "Пара изменилась. Обновляем данные."
                     else -> "Не удалось сохранить. Попробуйте ещё раз."
                 }
