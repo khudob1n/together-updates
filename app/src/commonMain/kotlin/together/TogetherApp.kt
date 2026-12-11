@@ -1,8 +1,10 @@
 package together
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -36,6 +38,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -164,11 +168,21 @@ internal fun TogetherApp(
                     AccountSignIn(account, openTelegram) { demoMode = true }
                     return@Surface
                 }
-                val mapActive = tab == Tab.Map
+                val tabTransition = updateTransition(tab, label = "Tab change")
+                val mapCover by tabTransition.animateFloat(
+                    transitionSpec = { tween(180) },
+                    label = "Map background",
+                ) { if (it == Tab.Map) 0f else 1f }
+                val mapActive by remember(tabTransition) {
+                    derivedStateOf { tabTransition.targetState == Tab.Map || mapCover < 1f }
+                }
                 Box(Modifier.fillMaxSize()) {
                     // Keep the native map mounted so its camera and loaded tiles survive tab changes.
                     val accentHex = if (appearance.key.startsWith("pink")) "E52352" else "2352E5"
                     mapContent(Modifier.matchParentSize(), appearance.dark, mapActive, accentHex, demoMode, displayName, avatar)
+                    Box(Modifier.matchParentSize().drawBehind {
+                        drawRect(palette.background, alpha = mapCover)
+                    })
                     var headerHeight by remember { mutableIntStateOf(0) }
                     val density = LocalDensity.current
                     val topSpace = if (headerHeight == 0) 96.dp else with(density) { headerHeight.toDp() }
@@ -177,20 +191,18 @@ internal fun TogetherApp(
                             WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
                         ),
                     ) {
-                        AnimatedContent(
-                            targetState = tab,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        tabTransition.AnimatedContent(
+                            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
                             transitionSpec = {
                                 val forward = targetState.ordinal > initialState.ordinal
                                 val leftToRight = layoutDirection == LayoutDirection.Ltr
                                 val direction = if (forward == leftToRight) 1 else -1
-                                val enter = fadeIn(tween(220)) +
-                                    slideInHorizontally(tween(220)) { width -> direction * width / 14 }
-                                val exit = fadeOut(tween(160)) +
-                                    slideOutHorizontally(tween(160)) { width -> -direction * width / 14 }
+                                val enter = fadeIn(tween(180)) +
+                                    slideInHorizontally(tween(180)) { width -> direction * width / 16 }
+                                val exit = fadeOut(tween(120)) +
+                                    slideOutHorizontally(tween(120)) { width -> -direction * width / 16 }
                                 enter togetherWith exit
                             },
-                            label = "Tab transition",
                         ) { screen ->
                             Box(Modifier.fillMaxSize()) {
                                 when (screen) {
@@ -241,14 +253,18 @@ internal fun TogetherApp(
                             )
                             .statusBarsPadding(),
                     ) {
-                        Text(
-                            tab.title,
-                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 22.dp),
-                            color = palette.ink,
-                            style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center,
-                        )
+                        tabTransition.AnimatedContent(
+                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                        ) { screen ->
+                            Text(
+                                screen.title,
+                                modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 22.dp),
+                                color = palette.ink,
+                                style = MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
             }
@@ -304,11 +320,12 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
     val inactiveIconTint = remember(inactiveIconColor) { accentIconTint(inactiveIconColor) }
     var draggedIndex by remember { mutableStateOf<Float?>(null) }
     val selectTab by rememberUpdatedState(onSelect)
-    val indicatorIndex by animateFloatAsState(
+    val animatedIndex by animateFloatAsState(
         targetValue = draggedIndex ?: selectedTab.ordinal.toFloat(),
         animationSpec = if (draggedIndex == null) TabMotion else snap(),
         label = "Active tab indicator",
     )
+    val indicatorIndex = draggedIndex ?: animatedIndex
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         shape = SquircleShape(32.dp),
@@ -336,18 +353,18 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
             Row(
                 modifier = Modifier.fillMaxWidth().selectableGroup()
                     .pointerInput(tabWidth, stride, isRtl) {
-                        fun indexAt(x: Float): Float {
+                        fun dragTo(x: Float) {
                             val distanceFromStart = if (isRtl) size.width - x else x
-                            return ((distanceFromStart - tabWidth.toPx() / 2f) / stride.toPx())
+                            val index = ((distanceFromStart - tabWidth.toPx() / 2f) / stride.toPx())
                                 .coerceIn(0f, tabs.lastIndex.toFloat())
+                            val nearest = index.roundToInt()
+                            if (draggedIndex?.roundToInt() != nearest) selectTab(tabs[nearest])
+                            draggedIndex = index
                         }
                         detectHorizontalDragGestures(
-                            onDragStart = { draggedIndex = indexAt(it.x) },
-                            onHorizontalDrag = { change, _ -> draggedIndex = indexAt(change.position.x) },
-                            onDragEnd = {
-                                draggedIndex?.let { selectTab(tabs[it.roundToInt()]) }
-                                draggedIndex = null
-                            },
+                            onDragStart = { dragTo(it.x) },
+                            onHorizontalDrag = { change, _ -> dragTo(change.position.x) },
+                            onDragEnd = { draggedIndex = null },
                             onDragCancel = { draggedIndex = null },
                         )
                     },
