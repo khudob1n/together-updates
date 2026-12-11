@@ -2,24 +2,44 @@
 
 package together
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -28,10 +48,12 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -39,6 +61,7 @@ import kotlin.time.Instant
 import together.account.SharedTask
 import together.account.TaskAssignee
 import together.account.TaskDraft
+import together.ui.SquircleShape
 
 private val months = listOf("янв.", "фев.", "мар.", "апр.", "мая", "июня", "июля", "авг.", "сент.", "окт.", "нояб.", "дек.")
 
@@ -48,9 +71,16 @@ private fun LocalTime.label() = "${hour.toString().padStart(2, '0')}:${minute.to
 
 private fun Long.localDateTime(zone: TimeZone) = Instant.fromEpochMilliseconds(this).toLocalDateTime(zone)
 
-private fun Long.timestampLabel(zone: TimeZone): String {
+private fun LocalDate.relativeLabel(today: LocalDate): String = when {
+    this == today -> "сегодня"
+    this == today.plus(1, DateTimeUnit.DAY) -> "завтра"
+    year == today.year -> "$day ${months[month.ordinal]}"
+    else -> label()
+}
+
+private fun Long.timestampLabel(zone: TimeZone, today: LocalDate): String {
     val local = localDateTime(zone)
-    return "${local.date.label()} · ${local.time.label()}"
+    return "${local.date.relativeLabel(today)}, ${local.time.label()}"
 }
 
 private fun TaskAssignee.label(partner: String) = when (this) {
@@ -147,41 +177,54 @@ internal fun TasksScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topSpace, bottom = bottomSpace + 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (tasks.isNotEmpty()) item {
-            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((value, label) in listOf(null to "все", TaskAssignee.Me to "мои", TaskAssignee.Partner to "партнёра")) {
-                    FilterChip(
-                        selected = filter == value,
-                        onClick = { filter = value },
-                        label = { Text(label) },
-                        shape = ControlShape,
-                        border = null,
-                    )
-                }
-            }
+            TaskSegments(
+                options = listOf(null to "все", TaskAssignee.Me to "мои", TaskAssignee.Partner to "партнёра"),
+                selected = filter,
+                onSelect = { filter = it },
+                modifier = Modifier.padding(bottom = 2.dp),
+            )
         }
         if (sections.isEmpty()) item {
-            val heading = if (tasks.isEmpty()) "пока нет задач" else "здесь пока пусто"
-            ProfileSection(heading) {
-                Text(if (tasks.isEmpty()) "нажми плюс, чтобы добавить первую" else "выбери «все», чтобы увидеть общий список",
-                    color = colors.onSurfaceVariant)
+            Column(
+                Modifier.fillMaxWidth().padding(top = 42.dp, start = 16.dp, end = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    Modifier.size(52.dp).background(colors.secondaryContainer, ControlShape),
+                    contentAlignment = Alignment.Center,
+                ) { TaskIcon(TaskGlyph.Check, inactiveTabIconColor(), Modifier.size(25.dp)) }
+                Text(if (tasks.isEmpty()) "пока нет задач" else "нет задач по этому фильтру",
+                    Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                if (tasks.isEmpty()) {
+                    Text("нажми +, чтобы добавить первую", style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+                }
             }
         }
         for (section in TaskSection.entries) {
             val entries = sections[section] ?: continue
             item(key = section.name) {
-                Text(
-                    section.title,
-                    Modifier.padding(top = 8.dp).semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (section == TaskSection.Overdue) colors.error else colors.onBackground,
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(section.title, Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold,
+                        color = if (section == TaskSection.Overdue) colors.error else colors.onBackground)
+                    Text(entries.size.toString(), style = MaterialTheme.typography.labelLarge,
+                        color = colors.onSurfaceVariant)
+                }
             }
             items(entries, key = { it.id }) { task ->
-                TaskCard(task, partner, section == TaskSection.Overdue, zone, saving,
+                TaskCard(
+                    task, partner, section == TaskSection.Overdue, zone, today, saving,
+                    modifier = Modifier.animateItem(),
                     onOpen = { onOpen(task) },
                     onToggle = { scope.launch { onToggle(task) } },
                 )
@@ -190,36 +233,33 @@ internal fun TasksScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TaskCard(
     task: SharedTask,
     partner: String,
     overdue: Boolean,
     zone: TimeZone,
+    today: LocalDate,
     saving: Boolean,
+    modifier: Modifier,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val due = task.draft.dueDay?.label() ?: task.draft.dueAt?.timestampLabel(zone)
-    Surface(shape = CardShape, color = colors.surface, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth()) {
-            Checkbox(
-                checked = task.done,
-                onCheckedChange = { onToggle() },
-                enabled = !saving,
-                modifier = Modifier.padding(top = 7.dp).semantics {
-                    contentDescription = if (task.done) "вернуть в работу" else "отметить выполненной"
-                },
-            )
+    val due = task.draft.dueDay?.relativeLabel(today) ?: task.draft.dueAt?.timestampLabel(zone, today)
+    val panel = if (task.done) lerp(colors.background, colors.surface, .64f) else colors.surface
+    Surface(shape = CardShape, color = panel, modifier = modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(start = 5.dp)) {
+            TaskCheck(task.done, enabled = !saving, onToggle = onToggle, modifier = Modifier.padding(top = 5.dp))
             Column(
                 Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "открыть задачу", onClick = onOpen)
-                    .padding(end = 16.dp, top = 19.dp, bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                    .padding(start = 3.dp, end = 15.dp, top = 16.dp, bottom = 13.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     task.draft.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Bold,
                     color = if (task.done) colors.onSurfaceVariant else colors.onSurface,
                     textDecoration = if (task.done) TextDecoration.LineThrough else null,
@@ -227,22 +267,26 @@ private fun TaskCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (task.draft.note.isNotBlank()) {
-                    Text(task.draft.note, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                    Text(task.draft.note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                if (due != null) {
-                    Text("до $due", color = if (overdue) colors.error else colors.onSurface,
-                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                if (due != null || task.draft.assignee != TaskAssignee.Anyone) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (due != null) TaskBadge(TaskGlyph.Clock, due, overdue = overdue, subdued = task.done)
+                        if (task.draft.assignee != TaskAssignee.Anyone) {
+                            TaskBadge(TaskGlyph.Person, task.draft.assignee.label(partner), subdued = true)
+                        }
+                    }
                 }
-                if (task.draft.assignee != TaskAssignee.Anyone) {
-                    TaskMetadata("исполнитель · ${task.draft.assignee.label(partner)}")
-                }
-                val created = task.createdAt?.timestampLabel(zone)
-                if (task.author.isNotBlank()) {
-                    TaskMetadata(listOfNotNull("автор", task.author, created).joinToString(" · "))
-                }
-                if (task.done && task.completedBy != null) {
-                    TaskMetadata(listOfNotNull("готово", task.completedBy, task.completedAt?.timestampLabel(zone)).joinToString(" · "))
+                if (task.author.isNotBlank() || (task.done && task.completedBy != null)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (task.author.isNotBlank()) {
+                            TaskMetadata("автор", task.author, task.createdAt?.timestampLabel(zone, today))
+                        }
+                        if (task.done && task.completedBy != null) {
+                            TaskMetadata("готово", task.completedBy, task.completedAt?.timestampLabel(zone, today))
+                        }
+                    }
                 }
             }
         }
@@ -250,11 +294,201 @@ private fun TaskCard(
 }
 
 @Composable
-private fun TaskMetadata(value: String) {
-    Text(value, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun TaskMetadata(label: String, name: String, timestamp: String?) {
+    Text(listOfNotNull(label, name, timestamp).joinToString(" · "),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> TaskSegments(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val colors = MaterialTheme.colorScheme
+    val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    BoxWithConstraints(
+        modifier.fillMaxWidth().background(lerp(colors.surface, colors.secondaryContainer, .35f), ControlShape)
+            .padding(4.dp).height(44.dp).selectableGroup(),
+    ) {
+        val width = maxWidth / options.size
+        val offset by animateDpAsState(width * selectedIndex, animationSpec = tween(220), label = "Task selection")
+        Box(
+            Modifier.offset(x = offset).width(width).fillMaxHeight()
+                .background(colors.secondaryContainer, SquircleShape(14.dp)),
+        )
+        Row(Modifier.fillMaxSize()) {
+            for ((option, label) in options) {
+                val active = option == selected
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .selectable(active, onClick = { onSelect(option) }, enabled = enabled, role = Role.Tab)
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label, style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskCheck(done: Boolean, enabled: Boolean, onToggle: () -> Unit, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier.size(44.dp)
+            .toggleable(done, enabled = enabled, role = Role.Checkbox, onValueChange = { onToggle() })
+            .semantics { contentDescription = if (done) "вернуть в работу" else "отметить выполненной" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(24.dp).background(
+                if (done) colors.primary else colors.secondaryContainer,
+                SquircleShape(8.dp),
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (done) TaskIcon(TaskGlyph.Check, colors.onPrimary, Modifier.size(17.dp))
+        }
+    }
+}
+
+@Composable
+private fun TaskBadge(glyph: TaskGlyph, value: String, overdue: Boolean = false, subdued: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val color = when {
+        overdue -> colors.onErrorContainer
+        subdued -> colors.onSurfaceVariant
+        else -> colors.onSecondaryContainer
+    }
+    val fill = when {
+        overdue -> colors.errorContainer
+        subdued -> lerp(colors.background, colors.secondaryContainer, .42f)
+        else -> colors.secondaryContainer
+    }
+    val label = if (glyph == TaskGlyph.Clock) "срок" else "исполнитель"
+    Row(
+        Modifier.background(fill, SquircleShape(9.dp)).clearAndSetSemantics { text = AnnotatedString("$label $value") }
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        TaskIcon(glyph, color, Modifier.size(14.dp))
+        Text(value, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private enum class TaskGlyph { Check, Clock, Calendar, Person, Chevron, Close, Trash }
+
+@Composable
+private fun TaskIcon(glyph: TaskGlyph, ink: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val stroke = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
+            val path = Path()
+            when (glyph) {
+                TaskGlyph.Check -> {
+                    path.moveTo(5.5f, 12f)
+                    path.lineTo(10f, 16.5f)
+                    path.lineTo(18.5f, 8f)
+                }
+                TaskGlyph.Clock -> {
+                    drawCircle(ink, 8.5f, Offset(12f, 12f), style = stroke)
+                    path.moveTo(12f, 7.5f)
+                    path.lineTo(12f, 12f)
+                    path.lineTo(15f, 14f)
+                }
+                TaskGlyph.Calendar -> {
+                    drawRoundRect(ink, topLeft = Offset(3.5f, 5f), size = Size(17f, 15.5f),
+                        cornerRadius = CornerRadius(3f), style = stroke)
+                    path.moveTo(8f, 3f)
+                    path.lineTo(8f, 7f)
+                    path.moveTo(16f, 3f)
+                    path.lineTo(16f, 7f)
+                    path.moveTo(4f, 10f)
+                    path.lineTo(20f, 10f)
+                }
+                TaskGlyph.Person -> {
+                    drawCircle(ink, 3.4f, Offset(12f, 7.5f), style = stroke)
+                    path.moveTo(5f, 20f)
+                    path.cubicTo(5f, 12f, 19f, 12f, 19f, 20f)
+                }
+                TaskGlyph.Chevron -> {
+                    path.moveTo(9f, 6f)
+                    path.lineTo(15f, 12f)
+                    path.lineTo(9f, 18f)
+                }
+                TaskGlyph.Close -> {
+                    path.moveTo(6f, 6f)
+                    path.lineTo(18f, 18f)
+                    path.moveTo(18f, 6f)
+                    path.lineTo(6f, 18f)
+                }
+                TaskGlyph.Trash -> {
+                    path.moveTo(4f, 6.5f)
+                    path.lineTo(20f, 6.5f)
+                    path.moveTo(9f, 6.5f)
+                    path.lineTo(9f, 4f)
+                    path.lineTo(15f, 4f)
+                    path.lineTo(15f, 6.5f)
+                    path.moveTo(6.5f, 6.5f)
+                    path.lineTo(7.5f, 20f)
+                    path.lineTo(16.5f, 20f)
+                    path.lineTo(17.5f, 6.5f)
+                }
+            }
+            drawPath(path, ink, style = stroke)
+        }
+    }
+}
+
+@Composable
+private fun TaskSetting(
+    glyph: TaskGlyph,
+    title: String,
+    value: String,
+    enabled: Boolean,
+    onClear: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).heightIn(min = 60.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .padding(start = 13.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(34.dp).background(colors.secondaryContainer, SquircleShape(11.dp)), contentAlignment = Alignment.Center) {
+                TaskIcon(glyph, inactiveTabIconColor(), Modifier.size(19.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            }
+            if (enabled && onClear == null) {
+                TaskIcon(TaskGlyph.Chevron, colors.onSurfaceVariant, Modifier.size(15.dp))
+            }
+        }
+        if (onClear != null) {
+            IconButton(onClick = onClear, enabled = enabled, modifier = Modifier.semantics {
+                contentDescription = if (glyph == TaskGlyph.Calendar) "убрать дату" else "убрать время"
+            }) {
+                TaskIcon(TaskGlyph.Close, colors.onSurfaceVariant, Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
 @Composable
 internal fun TaskEditor(
     editor: TaskEditorState,
@@ -268,46 +502,78 @@ internal fun TaskEditor(
     var confirmingDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
+    val fieldColors = TextFieldDefaults.colors(
+        focusedContainerColor = Color.Transparent,
+        unfocusedContainerColor = Color.Transparent,
+        disabledContainerColor = Color.Transparent,
+        focusedIndicatorColor = Color.Transparent,
+        unfocusedIndicatorColor = Color.Transparent,
+        disabledIndicatorColor = Color.Transparent,
+    )
+    val divider = lerp(colors.background, colors.onSurface, .11f)
     Column(
         Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = topSpace, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        TextField(editor.title, { editor.title = it.take(500) }, Modifier.fillMaxWidth(), enabled = !saving,
-            label = { Text("что нужно сделать") }, maxLines = 3, shape = ControlShape, colors = filledInputColors())
-        TextField(editor.note, { editor.note = it.take(1000) }, Modifier.fillMaxWidth(), enabled = !saving,
-            label = { Text("заметка") }, minLines = 2, maxLines = 6, shape = ControlShape, colors = filledInputColors())
-        ProfileSection("срок") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { pickingDay = true }, enabled = !saving, shape = ControlShape) {
-                    Text(editor.day?.label() ?: "выбрать дату")
-                }
-                if (editor.day != null) {
-                    FilledTonalButton(onClick = { pickingTime = true }, enabled = !saving, shape = ControlShape) {
-                        Text(editor.time?.label() ?: "выбрать время")
+        Surface(shape = CardShape, color = colors.surface) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 4.dp)) {
+                TextField(
+                    editor.title, { editor.title = it.take(500) },
+                    Modifier.fillMaxWidth().semantics { contentDescription = editor.title.fieldLabel("название задачи") },
+                    enabled = !saving, label = { Text("что нужно сделать") }, maxLines = 3,
+                    textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    colors = fieldColors,
+                )
+                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = divider)
+                TextField(
+                    editor.note, { editor.note = it.take(1000) },
+                    Modifier.fillMaxWidth().semantics { contentDescription = editor.note.fieldLabel("заметка") },
+                    enabled = !saving, label = { Text("заметка") }, maxLines = 6,
+                    textStyle = MaterialTheme.typography.bodyMedium, colors = fieldColors,
+                )
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TaskSettingsHeading("срок")
+            Surface(shape = CardShape, color = colors.surface) {
+                Column(Modifier.fillMaxWidth()) {
+                    TaskSetting(
+                        TaskGlyph.Calendar, "дата", editor.day?.label() ?: "без срока", !saving,
+                        onClear = if (editor.day == null) null else ({
+                            editor.time = null
+                            editor.day = null
+                        }),
+                        onClick = { pickingDay = true },
+                    )
+                    if (editor.day != null) {
+                        HorizontalDivider(Modifier.padding(start = 58.dp, end = 14.dp), color = divider)
+                        TaskSetting(
+                            TaskGlyph.Clock, "время", editor.time?.label() ?: "весь день", !saving,
+                            onClear = if (editor.time == null) null else ({ editor.time = null }),
+                            onClick = { pickingTime = true },
+                        )
                     }
                 }
             }
-            if (editor.day != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (editor.time != null) TextButton(onClick = { editor.time = null }, enabled = !saving) { Text("убрать время") }
-                    TextButton(onClick = { editor.time = null; editor.day = null }, enabled = !saving) { Text("без срока") }
-                }
-            }
-            if (editor.invalidTime) Text("в это время часы переводятся. выбери другое время", color = colors.error)
+            if (editor.invalidTime) Text(
+                "в это время часы переводятся. выбери другое время",
+                Modifier.padding(horizontal = 4.dp), color = colors.error, style = MaterialTheme.typography.bodySmall,
+            )
         }
-        ProfileSection("исполнитель") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup()) {
-                for (choice in TaskAssignee.entries) {
-                    FilterChip(editor.assignee == choice, { editor.assignee = choice }, enabled = !saving,
-                        label = { Text(choice.label(partner), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        shape = ControlShape, border = null)
-                }
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TaskSettingsHeading("исполнитель")
+            TaskSegments(
+                options = TaskAssignee.entries.map { it to it.label(partner) },
+                selected = editor.assignee,
+                onSelect = { editor.assignee = it },
+                enabled = !saving,
+            )
         }
         if (editor.original != null) {
-            TextButton(onClick = { confirmingDelete = true }, enabled = !saving, modifier = Modifier.align(Alignment.End)) {
-                Text("удалить задачу", color = colors.error)
+            TextButton(onClick = { confirmingDelete = true }, enabled = !saving) {
+                TaskIcon(TaskGlyph.Trash, colors.error, Modifier.size(18.dp))
+                Text("удалить задачу", Modifier.padding(start = 7.dp), color = colors.error)
             }
         }
     }
@@ -361,4 +627,12 @@ internal fun TaskEditor(
             dismissButton = { TextButton(enabled = !saving, onClick = { confirmingDelete = false }) { Text("отмена") } },
         )
     }
+}
+
+private fun String.fieldLabel(label: String) = if (isBlank()) label else "$label, $this"
+
+@Composable
+private fun TaskSettingsHeading(title: String) {
+    Text(title, Modifier.padding(start = 4.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
 }

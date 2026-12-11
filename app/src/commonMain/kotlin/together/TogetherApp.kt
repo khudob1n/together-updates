@@ -38,6 +38,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -274,6 +275,7 @@ internal fun TogetherApp(
                 val sharedPair = snapshot?.pairId
                 val canUseTasks = demoMode || sharedPair != null
                 var taskEditor by remember(ideasAccountKey, sharedPair) { mutableStateOf<TaskEditorState?>(null) }
+                val taskListState = rememberSaveableStateHolder()
                 val editingTask = tab == Tab.Tasks && taskEditor != null
                 val taskSaving = content.saving && !demoMode
                 val taskPartner = if (demoMode) "Саша" else
@@ -436,20 +438,23 @@ internal fun TogetherApp(
                                                 }
                                             }
                                         } else {
-                                            TasksScreen(
-                                                snapshot?.tasks ?: demoTasks, taskPartner, topSpace, bottomSpace, taskSaving,
-                                                onOpen = { taskEditor = TaskEditorState(it) },
-                                                onToggle = { item ->
-                                                    if (sharedPair != null) {
-                                                        content.edit(sharedPair, "task.set", id = item.id, done = !item.done)
-                                                    } else {
-                                                        val index = demoTasks.indexOfFirst { it.id == item.id }
-                                                        if (index >= 0) demoTasks[index] = item.copy(done = !item.done,
-                                                            completedBy = displayName.takeUnless { item.done },
-                                                            completedAt = if (item.done) null else chatNowMillis())
-                                                    }
-                                                },
-                                            )
+                                            taskListState.SaveableStateProvider(sharedPair ?: "demo") {
+                                                TasksScreen(
+                                                    snapshot?.tasks ?: demoTasks.toList(), taskPartner, topSpace, bottomSpace,
+                                                    taskSaving,
+                                                    onOpen = { taskEditor = TaskEditorState(it) },
+                                                    onToggle = { item ->
+                                                        if (sharedPair != null) {
+                                                            content.edit(sharedPair, "task.set", id = item.id, done = !item.done)
+                                                        } else {
+                                                            val index = demoTasks.indexOfFirst { it.id == item.id }
+                                                            if (index >= 0) demoTasks[index] = item.copy(done = !item.done,
+                                                                completedBy = displayName.takeUnless { item.done },
+                                                                completedAt = if (item.done) null else chatNowMillis())
+                                                        }
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                     Tab.Ideas -> Ideas(
@@ -631,6 +636,7 @@ internal fun TogetherApp(
                                         if (editor == null) "новая задача" else "сохранить задачу",
                                         appearance.dark,
                                         enabled = !taskSaving && (editor == null || editor.canSave),
+                                        prominent = true,
                                     ) {
                                         if (editor == null) {
                                             taskEditor = TaskEditorState(null)

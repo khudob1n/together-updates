@@ -166,10 +166,16 @@ internal fun HeaderActionButton(
     label: String,
     dark: Boolean,
     enabled: Boolean = true,
+    prominent: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val tint = if (dark) lerp(colors.primary, colors.onPrimary, .38f) else colors.primary
+    val filled = prominent && enabled
+    val tint = when {
+        filled -> colors.onPrimary
+        dark -> lerp(colors.primary, colors.onPrimary, .38f)
+        else -> colors.primary
+    }
     val mirrorArrow = glyph == HeaderGlyph.Back && LocalLayoutDirection.current == LayoutDirection.Rtl
     Surface(
         onClick = onClick,
@@ -179,7 +185,7 @@ internal fun HeaderActionButton(
             role = Role.Button
         },
         shape = SquircleShape(16.dp),
-        color = colors.secondaryContainer,
+        color = if (filled) colors.primary else colors.secondaryContainer,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Canvas(Modifier.size(24.dp)) {
