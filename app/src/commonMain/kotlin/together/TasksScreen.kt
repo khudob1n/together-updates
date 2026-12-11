@@ -3,6 +3,7 @@
 package together
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -20,6 +21,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -35,6 +38,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -152,6 +156,7 @@ internal fun TasksScreen(
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var filter by rememberSaveable { mutableStateOf<TaskAssignee?>(null) }
+    var completedExpanded by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val now by produceState(Clock.System.now()) {
         while (true) {
             value = Clock.System.now()
@@ -174,6 +179,7 @@ internal fun TasksScreen(
                 }
             }
     }
+    val showCompleted = completedExpanded ?: (sections.keys == setOf(TaskSection.Done))
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topSpace, bottom = bottomSpace + 20.dp),
@@ -209,18 +215,16 @@ internal fun TasksScreen(
         for (section in TaskSection.entries) {
             val entries = sections[section] ?: continue
             item(key = section.name) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(section.title, Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold,
-                        color = if (section == TaskSection.Overdue) colors.error else colors.onBackground)
-                    Text(entries.size.toString(), style = MaterialTheme.typography.labelLarge,
-                        color = colors.onSurfaceVariant)
+                if (section == TaskSection.Done) {
+                    CompletedHeading(entries.size, showCompleted) { completedExpanded = !showCompleted }
+                } else {
+                    TaskSectionTitle(
+                        section, entries.size,
+                        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 2.dp),
+                    )
                 }
             }
+            if (section == TaskSection.Done && !showCompleted) continue
             items(entries, key = { it.id }) { task ->
                 TaskCard(
                     task, partner, section == TaskSection.Overdue, zone, today, saving,
@@ -230,6 +234,33 @@ internal fun TasksScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun CompletedHeading(count: Int, expanded: Boolean, onToggle: () -> Unit) {
+    val rotation by animateFloatAsState(if (expanded) -90f else 90f, tween(180), label = "Completed tasks")
+    val nextAction = if (expanded) "свернуть выполненные задачи" else "показать выполненные задачи"
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp).clip(ControlShape)
+            .clickable(role = Role.Button, onClickLabel = nextAction, onClick = onToggle)
+            .semantics { stateDescription = if (expanded) "развёрнуто" else "свёрнуто" }
+            .heightIn(min = 44.dp).padding(start = 4.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TaskSectionTitle(TaskSection.Done, count, Modifier.weight(1f))
+        TaskIcon(TaskGlyph.Chevron, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp).rotate(rotation))
+    }
+}
+
+@Composable
+private fun TaskSectionTitle(section: TaskSection, count: Int, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(section.title, Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold,
+            color = if (section == TaskSection.Overdue) colors.error else colors.onBackground)
+        Text(count.toString(), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
     }
 }
 
@@ -538,6 +569,32 @@ internal fun TaskEditor(
             TaskSettingsHeading("срок")
             Surface(shape = CardShape, color = colors.surface) {
                 Column(Modifier.fillMaxWidth()) {
+                    val today = Clock.System.now().toLocalDateTime(editor.zone).date
+                    val shortcutColors = FilterChipDefaults.filterChipColors(
+                        containerColor = lerp(colors.background, colors.secondaryContainer, .45f),
+                        labelColor = colors.onSurfaceVariant,
+                        selectedContainerColor = colors.secondaryContainer,
+                        selectedLabelColor = colors.onSecondaryContainer,
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 13.dp, end = 13.dp, top = 4.dp).selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for ((days, label) in listOf(0 to "сегодня", 1 to "завтра")) {
+                            FilterChip(
+                                selected = editor.day == today.plus(days, DateTimeUnit.DAY),
+                                onClick = {
+                                    editor.day = Clock.System.now().toLocalDateTime(editor.zone).date
+                                        .plus(days, DateTimeUnit.DAY)
+                                },
+                                label = { Text(label) },
+                                enabled = !saving,
+                                shape = SquircleShape(11.dp),
+                                border = null,
+                                colors = shortcutColors,
+                            )
+                        }
+                    }
                     TaskSetting(
                         TaskGlyph.Calendar, "дата", editor.day?.label() ?: "без срока", !saving,
                         onClear = if (editor.day == null) null else ({
