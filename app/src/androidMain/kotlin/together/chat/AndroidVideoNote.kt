@@ -1,5 +1,6 @@
 package together.chat
 
+import android.os.Build
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Matrix
@@ -356,6 +357,7 @@ internal fun AndroidVideoNotePlayer(
     position: (Long) -> Unit,
     finished: (Boolean) -> Unit,
     fill: Boolean,
+    seek: NoteSeekRequest?,
 ) {
     val context = LocalContext.current
     val callback by rememberUpdatedState(finished)
@@ -385,6 +387,10 @@ internal fun AndroidVideoNotePlayer(
             onRelease = { it.close(); playerView = null },
         )
     }
+    LaunchedEffect(playerView, seek) {
+        val view = playerView ?: return@LaunchedEffect
+        seek?.let { view.seek(it.positionMillis) }
+    }
     LaunchedEffect(playerView, paused) {
         val view = playerView ?: return@LaunchedEffect
         reportPosition(view.position())
@@ -406,6 +412,7 @@ private class VideoNoteTexture(
     private var ready = false
     private var paused = false
     private var speed = 1f
+    private val seek = MediaPlayerSeek()
 
     init {
         surfaceTextureListener = this
@@ -423,8 +430,10 @@ private class VideoNoteTexture(
             audioVideo.setOnPreparedListener {
                 ready = true
                 scaleVideo()
+                seek.apply(it)
                 if (!paused) it.playNoteAt(speed)
             }
+            audioVideo.setOnSeekCompleteListener(seek::complete)
             audioVideo.setOnCompletionListener { finished(true) }
             audioVideo.setOnErrorListener { _, _, _ -> finished(false); true }
             audioVideo.prepareAsync()
@@ -443,6 +452,7 @@ private class VideoNoteTexture(
 
     fun close() {
         ready = false
+        seek.releasePlayer()
         player?.release()
         player = null
         surface?.release()
@@ -456,7 +466,9 @@ private class VideoNoteTexture(
         if (ready) player?.let { if (paused) it.pause() else it.playNoteAt(speed) }
     }
 
-    fun position(): Long = if (ready) player?.currentPosition?.toLong() ?: 0 else 0
+    fun seek(positionMillis: Long) = seek.request(positionMillis, player.takeIf { ready })
+
+    fun position(): Long = seek.position(player.takeIf { ready })
 
     private fun scaleVideo() {
         val video = player ?: return
@@ -467,4 +479,41 @@ private class VideoNoteTexture(
         val scaleY = if (fill) inverseRatio.coerceAtLeast(1f) else inverseRatio.coerceAtMost(1f)
         setTransform(Matrix().apply { setScale(scaleX, scaleY, width / 2f, height / 2f) })
     }
+}
+
+internal class MediaPlayerSeek {
+    private var target: Long? = null
+    private var inFlight: Long? = null
+
+    fun request(positionMillis: Long, player: MediaPlayer?) {
+        target = positionMillis
+        player?.let(::apply)
+    }
+
+    fun apply(player: MediaPlayer) {
+        val position = target ?: return
+        if (inFlight != null) return
+        val time = position.coerceIn(0, (player.duration.toLong() - 1).coerceAtLeast(0))
+        inFlight = position
+        if (Build.VERSION.SDK_INT >= 26) player.seekTo(time, MediaPlayer.SEEK_CLOSEST)
+        else {
+            @Suppress("DEPRECATION")
+            player.seekTo(time.toInt())
+        }
+    }
+
+    fun complete(player: MediaPlayer) {
+        if (target == inFlight) target = null
+        inFlight = null
+        apply(player)
+    }
+
+    fun position(player: MediaPlayer?): Long = target ?: player?.currentPosition?.toLong() ?: 0L
+
+    fun reset() {
+        target = null
+        releasePlayer()
+    }
+
+    fun releasePlayer() { inFlight = null }
 }

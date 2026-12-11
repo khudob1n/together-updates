@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -136,6 +135,7 @@ internal fun ChatVisualViewer(
     var paused by remember(draft) { mutableStateOf(false) }
     var ended by remember(draft) { mutableStateOf(false) }
     var position by remember(draft) { mutableLongStateOf(0) }
+    var seek by remember(draft) { mutableStateOf<NoteSeekRequest?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { paused = true }
     LaunchedEffect(draft) {
         if (video && initialPreview != null) return@LaunchedEffect
@@ -165,6 +165,7 @@ internal fun ChatVisualViewer(
                         position = { position = it },
                         finished = { if (it) ended = true else failed = true },
                         circle = false,
+                        seek = seek,
                     )
                 }
                 if (loadingPhoto) CircularProgressIndicator(color = Color.White)
@@ -180,6 +181,7 @@ internal fun ChatVisualViewer(
                     IconButton(onClick = {
                         if (ended) {
                             position = 0
+                            seek = null
                             paused = false
                             ended = false
                         } else paused = !paused
@@ -189,11 +191,17 @@ internal fun ChatVisualViewer(
                             if (playing) "приостановить видео" else "воспроизвести видео", Color.White)
                     }
                     if (duration > 0) {
-                        LinearProgressIndicator(
-                            progress = { if (ended) 1f else (position.toFloat() / duration).coerceIn(0f, 1f) },
+                        NoteSeekBar(
+                            position = if (ended) duration else position,
+                            duration = duration,
+                            tint = Color.White,
+                            onSeek = { point ->
+                                if (ended) paused = true
+                                position = point
+                                seek = NoteSeekRequest(point)
+                                ended = false
+                            },
                             modifier = Modifier.weight(1f),
-                            color = Color.White,
-                            trackColor = Color.White.copy(alpha = .25f),
                         )
                         Text(noteTime(duration), color = Color.White, style = MaterialTheme.typography.labelMedium)
                     }

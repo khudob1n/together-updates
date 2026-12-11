@@ -255,7 +255,8 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
         finished: (Boolean) -> Unit,
         circle: Boolean,
         fill: Boolean,
-    ) = AndroidVideoNotePlayer(draft, modifier, paused, speed, position, finished, fill)
+        seek: NoteSeekRequest?,
+    ) = AndroidVideoNotePlayer(draft, modifier, paused, speed, position, finished, fill, seek)
 
     override suspend fun startVoice() {
         val allowed = hasPermission(Manifest.permission.RECORD_AUDIO) ||
@@ -301,6 +302,9 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
         }
     }
 
+    override fun voiceRecordingLevel(): Float =
+        runCatching { (recorder?.maxAmplitude ?: 0) / 32767f }.getOrDefault(0f).coerceIn(0f, 1f)
+
     override fun cancelVoice() {
         recorder?.release()
         recorder = null
@@ -308,10 +312,13 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
         voiceFile = null
     }
 
-    override suspend fun playVoice(draft: ChatDraft, speed: Float, finished: () -> Unit) {
+    private val voiceSeek = MediaPlayerSeek()
+
+    override suspend fun playVoice(draft: ChatDraft, speed: Float, startAtMillis: Long, finished: () -> Unit) {
         val file = File.createTempFile("play-", ".m4a", activity.cacheDir)
         playerFile = file
         voiceSpeed = speed
+        if (startAtMillis > 0) voiceSeek.request(startAtMillis, null)
         try {
             withContext(Dispatchers.IO) { file.writeBytes(draft.bytes) }
             if (playerFile != file) return
@@ -322,8 +329,10 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
             audio.setDataSource(file.absolutePath)
             audio.setOnPreparedListener {
                 voiceReady = true
+                voiceSeek.apply(it)
                 if (!voicePaused) it.playNoteAt(voiceSpeed)
             }
+            audio.setOnSeekCompleteListener(voiceSeek::complete)
             audio.setOnCompletionListener {
                 stopVoice()
                 finished()
@@ -346,6 +355,7 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
         voiceReady = false
         voicePaused = false
         voiceSpeed = 1f
+        voiceSeek.reset()
         playerFile?.delete()
         playerFile = null
     }
@@ -360,10 +370,10 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
         if (voiceReady && !voicePaused) player?.playNoteAt(speed)
     }
 
-    override fun voicePosition(): Long = if (voiceReady) player?.currentPosition?.toLong() ?: 0 else 0
+    override fun voicePosition(): Long = voiceSeek.position(player.takeIf { voiceReady })
 
     override fun seekVoice(positionMillis: Long) {
-        if (voiceReady) player?.seekTo(positionMillis.toInt())
+        voiceSeek.request(positionMillis, player.takeIf { voiceReady })
     }
 
     override suspend fun preview(draft: ChatDraft) {

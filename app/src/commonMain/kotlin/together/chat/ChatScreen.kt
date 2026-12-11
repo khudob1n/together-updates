@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
@@ -34,6 +35,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -130,6 +135,7 @@ internal fun ChatScreen(
     shared: Boolean,
     chatVisible: Boolean,
     hasUnreadMessages: Boolean,
+    partnerReadThrough: Long?,
     onViewLatest: (Long) -> Unit,
     send: suspend (String, List<ChatDraft>, String, Long?) -> ChatSendResult,
     load: suspend (ChatMessage, Int) -> ChatDraft,
@@ -155,6 +161,7 @@ internal fun ChatScreen(
     var sendingNote by remember { mutableStateOf<NoteSendTransition?>(null) }
     var recordedSeconds by remember { mutableIntStateOf(0) }
     var videoPlayback by remember { mutableStateOf<Pair<Long, ChatDraft>?>(null) }
+    var videoSeek by remember { mutableStateOf<NoteSeekRequest?>(null) }
     var paused by remember { mutableStateOf(false) }
     var positionMillis by remember { mutableLongStateOf(0) }
     var visualViewer by remember { mutableStateOf<VisualViewerItem?>(null) }
@@ -171,6 +178,7 @@ internal fun ChatScreen(
         media.stopVoice()
         playing = null
         videoPlayback = null
+        videoSeek = null
         paused = false
         positionMillis = 0
     }
@@ -180,13 +188,18 @@ internal fun ChatScreen(
         positionMillis = position
     }
 
+    fun seekVideo(position: Long) {
+        positionMillis = position
+        videoSeek = NoteSeekRequest(position)
+    }
+
     fun changeRate(rate: NotePlaybackRate) {
         composer.playbackRate = rate
         if (playing != null) media.setVoiceSpeed(rate.multiplier)
     }
 
-    LaunchedEffect(playing, paused) {
-        if (playing != null) {
+    LaunchedEffect(playing, paused, opening) {
+        if (playing != null && playing != opening) {
             positionMillis = media.voicePosition()
             while (!paused && isActive) {
                 delay(NotePositionIntervalMillis)
@@ -478,24 +491,36 @@ internal fun ChatScreen(
     val latest = messages.lastOrNull()
     val atLatest by remember(scroll) { derivedStateOf { !scroll.canScrollBackward } }
     val followLatest = remember(latest?.id) { atLatest }
-    val currentLatestId by rememberUpdatedState(latest?.id)
+    val incomingIds by rememberUpdatedState(remember(messages) {
+        messages.filterNot { it.mine }.mapTo(mutableSetOf()) { it.id }
+    })
     val onRead by rememberUpdatedState(onViewLatest)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val visibleReceiptHeight = with(LocalDensity.current) { 24.dp.roundToPx() }
     LaunchedEffect(latest?.id) {
         if (latest != null && (followLatest || latest.mine)) scroll.scrollToItem(0)
     }
-    LaunchedEffect(lifecycle, scroll, chatVisible) {
+    LaunchedEffect(lifecycle, scroll, chatVisible, visibleReceiptHeight) {
         if (chatVisible) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             snapshotFlow {
-                val newest = currentLatestId
-                newest?.takeIf { id ->
-                    atLatest && scroll.layoutInfo.visibleItemsInfo.any { it.index == 0 && it.key == id }
+                if (sources || visualViewer != null) return@snapshotFlow null
+                val info = scroll.layoutInfo
+                val start = info.viewportStartOffset + info.beforeContentPadding
+                val end = info.viewportEndOffset - info.afterContentPadding
+                info.visibleItemsInfo.mapNotNull { item ->
+                    val id = item.key as? Long ?: return@mapNotNull null
+                    val visible = minOf(end, item.offset + item.size) - maxOf(start, item.offset)
+                    id.takeIf { it in incomingIds && visible >= minOf(item.size, visibleReceiptHeight) }
                 }
+                    .maxOrNull()
             }.filterNotNull().collect { onRead(it) }
         }
     }
 
-    fun open(draftId: Long, asFile: Boolean = false, position: Int = 0, getDraft: suspend () -> ChatDraft) {
+    fun open(
+        draftId: Long, asFile: Boolean = false, position: Int = 0, startAt: Long = 0,
+        getDraft: suspend () -> ChatDraft,
+    ) {
         if (opening != null || capture != null || operation != null) return
         if (playing == draftId || videoPlayback?.first == draftId) {
             paused = !paused
@@ -511,8 +536,9 @@ internal fun ChatScreen(
                 if (draft.attachment.isVideoNote) {
                     videoPlayback = draftId to draft
                 } else if (draft.attachment.kind == ChatMediaKind.Voice) {
+                    positionMillis = startAt
                     playing = draftId
-                    media.playVoice(draft, composer.playbackRate.multiplier) { if (playing == draftId) stopPlayback() }
+                    media.playVoice(draft, composer.playbackRate.multiplier, startAt) { if (playing == draftId) stopPlayback() }
                 } else if (draft.attachment.isVisualMedia && !asFile) {
                     visualViewer = VisualViewerItem(draftId, draft, mediaStore.preview(draftId, position))
                 } else media.preview(draft)
@@ -564,7 +590,7 @@ internal fun ChatScreen(
                 LazyColumn(
                     Modifier.fillMaxSize(), state = scroll, reverseLayout = true,
                     contentPadding = PaddingValues(
-                        start = 16.dp, end = 16.dp, top = topSpace, bottom = controlsSpace + 4.dp,
+                        top = topSpace, bottom = controlsSpace + 4.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
                 ) {
@@ -585,6 +611,11 @@ internal fun ChatScreen(
                         }
                         val video = videoPlayback?.takeIf { it.first == message.id }?.second
                         val voiceActive = playing == message.id
+                        val seekVoiceMessage: ((Long) -> Unit)? = if (pending || message.attachment?.kind != ChatMediaKind.Voice) null
+                        else { position ->
+                            if (voiceActive) seekVoice(position)
+                            else open(message.id, startAt = position) { mediaStore.file(message.id) { load(message, 0) } }
+                        }
                         val preview = movingNote?.preview ?: mediaStore.preview(message.id)
                         ChatBubble(
                             message = message,
@@ -600,12 +631,16 @@ internal fun ChatScreen(
                             loading = opening == message.id || (pending && preview?.frame == null),
                             preview = preview,
                             positionMillis = if (voiceActive || video != null) positionMillis else 0,
-                            onSeek = if (voiceActive) ::seekVoice else null,
+                            onSeekVoice = seekVoiceMessage,
+                            onSeekVideo = if (video != null) ::seekVideo else null,
+                            readByPartner = partnerReadThrough?.takeIf { message.mine && !pending }?.let { message.id <= it },
                             rate = composer.playbackRate,
                             onRateChange = if (voiceActive || video != null) ::changeRate else null,
                             onOpen = {
                                 open(message.id) {
-                                    if (hasPreview) mediaStore.file(message.id) { load(message, 0) } else load(message, 0)
+                                    if (hasPreview || message.photos.isNotEmpty()) {
+                                        mediaStore.file(message.id) { load(message, 0) }
+                                    } else load(message, 0)
                                 }
                             },
                             album = {
@@ -647,6 +682,7 @@ internal fun ChatScreen(
                                         position = { if (videoPlayback?.first == message.id) positionMillis = it },
                                         finished = { videoFinished(message.id, it) },
                                         circle = !video.attachment.isDualVideoNote, fill = true,
+                                        seek = videoSeek,
                                     )
                                 }
                             },
@@ -747,8 +783,9 @@ internal fun ChatScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (draft.attachment.isVideoNote) {
                         VideoNoteWidget(
-                            preview, videoActive, paused, opening == DraftNoteId, position, openDraft, onReaction = null,
+                            preview, videoActive, paused, opening == DraftNoteId, position, openDraft,
                             rate = composer.playbackRate, onRateChange = if (videoActive) ::changeRate else null,
+                            onSeek = if (videoActive) ::seekVideo else null,
                             dual = draft.attachment.isDualVideoNote,
                             legacyDual = draft.attachment.isLegacyDualVideoNote,
                         ) {
@@ -757,6 +794,7 @@ internal fun ChatScreen(
                                     position = { if (videoPlayback?.first == DraftNoteId) positionMillis = it },
                                     finished = { videoFinished(DraftNoteId, it) },
                                     circle = !draft.attachment.isDualVideoNote, fill = true,
+                                    seek = videoSeek,
                                 )
                             }
                         }
@@ -767,7 +805,10 @@ internal fun ChatScreen(
                         ) {
                             if (draft.attachment.kind == ChatMediaKind.Voice) {
                                 VoiceNoteWidget(preview, voiceActive && !paused, opening == DraftNoteId, position,
-                                    if (voiceActive) ::seekVoice else null, composer.playbackRate,
+                                    { point ->
+                                        if (voiceActive) seekVoice(point)
+                                        else open(DraftNoteId, startAt = point) { draft }
+                                    }, composer.playbackRate,
                                     if (voiceActive) ::changeRate else null)
                             } else if (draft.attachment.isVisualMedia) {
                                 ChatVisualCard(draft.attachment, preview, opening == DraftNoteId)
@@ -818,15 +859,17 @@ internal fun ChatScreen(
             ) {
                 if (active != null) {
                     ComposerButton(ChatGlyph.Close, "отменить запись", enabled = true, onClick = ::cancelRecording)
-                    Column(
+                    if (!active.video) {
+                        VoiceRecordingWave(media, active.started != null, recordedSeconds, Modifier.weight(1f))
+                    } else Column(
                         Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = 4.dp),
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
                             when {
-                                active.started == null -> if (active.video) "включаем камеру…" else "включаем микрофон…"
+                                active.started == null -> "включаем камеру…"
                                 active.dual && active.locked -> "запись с двух камер"
-                                active.locked -> if (active.video) "запись видео" else "запись голоса"
+                                active.locked -> "запись видео"
                                 else -> "влево — отменить, вверх — закрепить"
                             },
                             style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
@@ -1054,7 +1097,9 @@ private fun ChatBubble(
     loading: Boolean,
     preview: ChatAttachmentPreview?,
     positionMillis: Long,
-    onSeek: ((Long) -> Unit)?,
+    onSeekVoice: ((Long) -> Unit)?,
+    onSeekVideo: ((Long) -> Unit)?,
+    readByPartner: Boolean?,
     rate: NotePlaybackRate,
     onRateChange: ((NotePlaybackRate) -> Unit)?,
     onOpen: () -> Unit,
@@ -1081,21 +1126,37 @@ private fun ChatBubble(
         Box(Modifier.fillMaxWidth()) {
             val attachment = message.attachment
             val videoNote = attachment?.isVideoNote == true
+            val voice = attachment?.kind == ChatMediaKind.Voice
             val hasReactions = message.reactions.isNotEmpty()
             val inlineReactions = hasReactions && attachment == null && message.photos.isEmpty()
             val overlayReactions = hasReactions && !videoNote && !inlineReactions
+            val rowActions = if (pending) Modifier else Modifier.combinedClickable(
+                interactionSource = null,
+                indication = null,
+                onClickLabel = when {
+                    voice -> if (playingVoice) "приостановить голосовое" else "воспроизвести голосовое"
+                    videoNote -> if (videoActive && !paused) "приостановить видеосообщение" else "воспроизвести видеосообщение"
+                    message.photos.isNotEmpty() -> "открыть фотоальбом"
+                    attachment == null -> "действия с сообщением"
+                    attachment.isVisualMedia -> "открыть ${attachment.kind.label}"
+                    else -> "открыть вложение"
+                },
+                onLongClickLabel = "действия с сообщением",
+                onClick = if (attachment == null && message.photos.isEmpty()) onSelect else onOpen,
+                onLongClick = onSelect,
+            )
             SwipeToReply(
                 enabled = replyEnabled && !pending && !selected,
                 onReply = onReply,
-                modifier = Modifier.align(if (message.mine) Alignment.CenterEnd else Alignment.CenterStart),
+                modifier = Modifier.fillMaxWidth().then(rowActions),
             ) {
-                Column(Modifier.widthIn(max = if (videoNote) 328.dp else 295.dp)
+                Column(Modifier.align(if (message.mine) Alignment.CenterEnd else Alignment.CenterStart)
+                    .padding(horizontal = 16.dp).widthIn(max = if (videoNote) 328.dp else 295.dp)
                     .then(if (videoNote) Modifier else modifier)) {
-                    val voice = attachment?.kind == ChatMediaKind.Voice
                     if (videoNote) {
                         VideoNoteWidget(preview, videoActive, paused, loading, positionMillis,
-                            onOpen.takeUnless { pending }, onSelect.takeUnless { pending },
-                            rate, onRateChange, dual = attachment?.isDualVideoNote == true,
+                            open = null, rate = rate, onRateChange = onRateChange, onSeek = onSeekVideo,
+                            dual = attachment?.isDualVideoNote == true,
                             legacyDual = attachment?.isLegacyDualVideoNote == true,
                             visualModifier = modifier, video = video)
                     }
@@ -1106,17 +1167,7 @@ private fun ChatBubble(
                             shape = ControlShape,
                             color = if (message.mine) colors.secondaryContainer else colors.surface,
                         ) {
-                            Column((if (pending) Modifier else Modifier.combinedClickable(
-                                onClickLabel = when {
-                                    voice -> if (playingVoice) "приостановить голосовое" else "воспроизвести голосовое"
-                                    attachment == null -> "действия с сообщением"
-                                    attachment.isVisualMedia -> "открыть ${attachment.kind.label}"
-                                    else -> "открыть вложение"
-                                },
-                                onLongClickLabel = "действия с сообщением",
-                                onClick = if (attachment == null) onSelect else onOpen,
-                                onLongClick = onSelect,
-                            )).padding(bottom = when {
+                            Column(Modifier.padding(bottom = when {
                                 overlayReactions -> 12.dp
                                 videoNote && message.text.isEmpty() -> 6.dp
                                 else -> 0.dp
@@ -1125,7 +1176,7 @@ private fun ChatBubble(
                                     ReplyQuote(reply, Modifier.padding(start = 8.dp, end = 8.dp, top = 7.dp),
                                         onClick = if (reply == null) null else { { onReplyJump(replyId) } })
                                 }
-                                if (voice) VoiceNoteWidget(preview, playingVoice, loading, positionMillis, onSeek, rate, onRateChange)
+                                if (voice) VoiceNoteWidget(preview, playingVoice, loading, positionMillis, onSeekVoice, rate, onRateChange)
                                 else if (message.photos.isNotEmpty()) album()
                                 else if (attachment?.isVisualMedia == true) {
                                     val inset = if (attachment.kind == ChatMediaKind.Photo) {
@@ -1135,7 +1186,7 @@ private fun ChatBubble(
                                 }
                                 else if (!videoNote && attachment != null) AttachmentLabel(attachment, loading)
                                 if (message.text.isNotEmpty()) {
-                                    val hasTime = message.sentAtMillis != null || message.receivedAtMillis != null
+                                    val hasTime = message.sentAtMillis != null || message.receivedAtMillis != null || readByPartner != null
                                     val bottom = if (!videoNote && (hasTime || inlineReactions)) 3.dp else 10.dp
                                     Text(message.text, Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp,
                                         bottom = bottom))
@@ -1147,10 +1198,10 @@ private fun ChatBubble(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         ChatReactionPills(message.reactions, Modifier, react, overlay = true, compact = true)
-                                        MessageTime(message, pending, Modifier)
+                                        MessageTime(message, pending, readByPartner, Modifier)
                                     }
                                 } else if (!videoNote) {
-                                    MessageTime(message, pending,
+                                    MessageTime(message, pending, readByPartner,
                                         Modifier.align(Alignment.End).padding(start = 12.dp, end = 12.dp, bottom = 6.dp))
                                 }
                             }
@@ -1164,7 +1215,7 @@ private fun ChatBubble(
                         if (hasReactions) {
                             ChatReactionPills(message.reactions, Modifier.align(if (message.mine) Alignment.End else Alignment.Start), react)
                         }
-                        MessageTime(message, pending, Modifier.align(Alignment.End).padding(end = 4.dp, top = 1.dp))
+                        MessageTime(message, pending, readByPartner, Modifier.align(Alignment.End).padding(end = 4.dp, top = 1.dp))
                     }
                     if (!pending && selected) {
                         ChatReactionPicker(message.mine, message.reactions.firstOrNull { it.mine }?.emoji, onDismiss, react) {
@@ -1203,18 +1254,39 @@ private fun ReplyQuote(message: ChatMessage?, modifier: Modifier, title: String 
 }
 
 @Composable
-private fun MessageTime(message: ChatMessage, pending: Boolean, modifier: Modifier) {
-    val text = if (pending) "отправляется…" else {
-        val millis = message.sentAtMillis ?: message.receivedAtMillis ?: return
+private fun MessageTime(message: ChatMessage, pending: Boolean, readByPartner: Boolean?, modifier: Modifier) {
+    val time = message.sentAtMillis ?: message.receivedAtMillis
+    val text = if (pending) "отправляется…" else time?.let { millis ->
         val clock = remember(millis) { formatChatTime(millis) }
         if (message.sentAtMillis != null) clock else "получено $clock"
     }
-    Text(
-        if (message.edited && !pending) "изменено · $text" else text,
-        modifier = if (pending) modifier.semantics { liveRegion = LiveRegionMode.Polite } else modifier,
-        color = MaterialTheme.colorScheme.outline,
-        style = MaterialTheme.typography.labelSmall,
-    )
+    if (text == null && readByPartner == null) return
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (text != null) Text(
+            if (message.edited && !pending) "изменено · $text" else text,
+            modifier = if (pending) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
+            color = MaterialTheme.colorScheme.outline,
+            style = MaterialTheme.typography.labelSmall,
+        )
+        if (readByPartner != null) {
+            val tint = if (readByPartner) composerAccent() else MaterialTheme.colorScheme.outline
+            Canvas(Modifier.size(17.dp, 13.dp).semantics {
+                contentDescription = if (readByPartner) "прочитано" else "отправлено"
+            }) {
+                val mark = Path().apply {
+                    moveTo(size.width * .11f, size.height * .55f)
+                    lineTo(size.width * .30f, size.height * .75f)
+                    lineTo(size.width * .69f, size.height * .28f)
+                    if (readByPartner) {
+                        moveTo(size.width * .51f, size.height * .69f)
+                        lineTo(size.width * .57f, size.height * .75f)
+                        lineTo(size.width * .94f, size.height * .28f)
+                    }
+                }
+                drawPath(mark, tint, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
+    }
 }
 
 @Composable

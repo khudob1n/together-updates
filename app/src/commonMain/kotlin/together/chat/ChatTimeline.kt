@@ -69,10 +69,9 @@ internal class ChatTimeline(val pairId: String, private val storage: ChatTimelin
         }
     }
 
-    fun markRead(messages: List<ChatMessage>, throughId: Long) {
-        val latest = messages.lastOrNull { !it.mine && it.id <= throughId }?.id ?: return
-        if (latest > readThrough) {
-            readThrough = latest
+    fun markRead(throughId: Long) {
+        if (throughId > readThrough) {
+            readThrough = throughId
             persist()
         }
     }

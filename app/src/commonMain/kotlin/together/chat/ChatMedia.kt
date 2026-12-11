@@ -60,6 +60,7 @@ internal data class ChatMessage(
     val edited: Boolean = false,
 )
 internal data class ChatSendResult(val accepted: Boolean, val messageId: Long? = null)
+internal class NoteSeekRequest(val positionMillis: Long)
 internal data class VideoNoteCameras(
     val canSwitch: Boolean,
     val canRecordBoth: Boolean,
@@ -127,6 +128,7 @@ internal interface ChatMedia {
     suspend fun pickGalleryItem(item: ChatGalleryItem): ChatDraft
     fun attachmentCamera(): ChatAttachmentCamera
     suspend fun startVoice()
+    fun voiceRecordingLevel(): Float
     suspend fun finishVoice(): ChatDraft
     fun cancelVoice()
     val videoNoteCameras: VideoNoteCameras
@@ -150,8 +152,9 @@ internal interface ChatMedia {
         finished: (Boolean) -> Unit,
         circle: Boolean = true,
         fill: Boolean = circle,
+        seek: NoteSeekRequest? = null,
     )
-    suspend fun playVoice(draft: ChatDraft, speed: Float, finished: () -> Unit)
+    suspend fun playVoice(draft: ChatDraft, speed: Float, startAtMillis: Long, finished: () -> Unit)
     fun setVoiceSpeed(speed: Float)
     fun pauseVoice(paused: Boolean)
     fun voicePosition(): Long

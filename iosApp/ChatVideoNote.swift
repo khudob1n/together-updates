@@ -605,6 +605,8 @@ final class VideoNotePlaybackView: UIView {
     private let shapeMask = CAShapeLayer()
     private var paused = false
     private var speed: Float = 1
+    private var seekRevision = 0
+    private var seekTarget: Int64?
 
     init(path: String, circle: Bool, fill: Bool, legacyDual: Bool, finished: @escaping (String?) -> Void) {
         self.circle = circle
@@ -650,8 +652,23 @@ final class VideoNotePlaybackView: UIView {
     }
 
     var positionMillis: Int64 {
+        if let seekTarget { return seekTarget }
         let time = player?.currentTime().seconds ?? 0
         return time.isFinite ? Int64(time * 1_000) : 0
+    }
+
+    func seek(positionMillis: Int64) {
+        guard let player else { return }
+        seekRevision += 1
+        let revision = seekRevision
+        seekTarget = max(0, positionMillis)
+        player.seek(to: CMTime(value: seekTarget ?? 0, timescale: 1_000), toleranceBefore: .zero, toleranceAfter: .zero) {
+            [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.seekRevision == revision else { return }
+                self.seekTarget = nil
+            }
+        }
     }
 
     func stop() {

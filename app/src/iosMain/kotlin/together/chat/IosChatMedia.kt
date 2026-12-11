@@ -59,6 +59,7 @@ interface ChatMediaIos {
     fun pickGalleryItem(id: String, limit: Int, result: (ChatPickedFile?, String?) -> Unit)
     fun makeAttachmentCamera(): AttachmentCameraIos
     fun startVoice(limitSeconds: Int, result: (String?) -> Unit)
+    fun voiceRecordingLevel(): Float
     fun finishVoice(): ChatPickedFile?
     fun cancelVoice()
     fun supportsVideoNoteCameraSwitch(): Boolean
@@ -78,8 +79,9 @@ interface ChatMediaIos {
     fun makeVideoNotePlayer(path: String, circle: Boolean, fill: Boolean, legacyDual: Boolean, finished: (String?) -> Unit): UIView
     fun updateVideoNotePlayer(view: UIView, paused: Boolean, speed: Float)
     fun videoNotePosition(view: UIView): Long
+    fun seekVideoNote(view: UIView, positionMillis: Long)
     fun stopVideoNotePlayer(view: UIView)
-    fun playVoice(path: String, speed: Float, finished: () -> Unit): Boolean
+    fun playVoice(path: String, speed: Float, startAtMillis: Long, finished: () -> Unit): Boolean
     fun setVoiceSpeed(speed: Float)
     fun pauseVoice(paused: Boolean)
     fun voicePosition(): Long
@@ -192,6 +194,8 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
             else continuation.resumeWithException(ChatMediaFailure(error))
         }
     }
+
+    override fun voiceRecordingLevel(): Float = native.voiceRecordingLevel()
 
     override suspend fun finishVoice(): ChatDraft {
         val file = native.finishVoice() ?: throw ChatMediaFailure("не удалось сохранить запись")
@@ -325,6 +329,7 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
         finished: (Boolean) -> Unit,
         circle: Boolean,
         fill: Boolean,
+        seek: NoteSeekRequest?,
     ) {
         val callback by rememberUpdatedState(finished)
         val reportPosition by rememberUpdatedState(position)
@@ -360,6 +365,10 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
                 properties = UIKitInteropProperties(interactionMode = null),
             )
         }
+        LaunchedEffect(playerView, seek) {
+            val view = playerView ?: return@LaunchedEffect
+            seek?.let { native.seekVideoNote(view, it.positionMillis) }
+        }
         LaunchedEffect(playerView, paused) {
             val view = playerView ?: return@LaunchedEffect
             reportPosition(native.videoNotePosition(view))
@@ -370,13 +379,13 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
         }
     }
 
-    override suspend fun playVoice(draft: ChatDraft, speed: Float, finished: () -> Unit) {
+    override suspend fun playVoice(draft: ChatDraft, speed: Float, startAtMillis: Long, finished: () -> Unit) {
         val folder = newFolder()
         playingFolder = folder
         try {
             val path = writeFile(draft, folder)
             if (playingFolder != folder) return
-            if (!native.playVoice(path, speed) {
+            if (!native.playVoice(path, speed, startAtMillis) {
                 stopVoice()
                 finished()
             }) {

@@ -374,6 +374,7 @@ export function createApi({
       const time = now()
       run('DELETE FROM pair_entries WHERE pair_id = ?', pairId)
       run('DELETE FROM pair_presence WHERE pair_id = ?', pairId)
+      run('DELETE FROM chat_read_receipts WHERE pair_id = ?', pairId)
       run('DELETE FROM latest_locations WHERE pair_id = ?', pairId)
       run('DELETE FROM location_settings WHERE pair_id = ?', pairId)
       const demo = get('SELECT user_id FROM demo_sessions WHERE pair_id = ?', pairId)
@@ -413,8 +414,15 @@ export function createApi({
   }
 
   function contentState(pairId, userId) {
-    const content = { pair_id: pairId, messages: [], tasks: [], folders: [], message_actions: true }
+    const content = {
+      pair_id: pairId, messages: [], tasks: [], folders: [], message_actions: true,
+      read_through: 0, partner_read_through: 0
+    }
     if (!pairId) return content
+    for (const receipt of all('SELECT user_id, through_id FROM chat_read_receipts WHERE pair_id = ?', pairId)) {
+      if (receipt.user_id === userId) content.read_through = receipt.through_id
+      else content.partner_read_through = receipt.through_id
+    }
     const folders = new Map()
     const reactions = new Map()
     const albumPhotos = new Map()
@@ -491,6 +499,15 @@ export function createApi({
     limit('content:' + userId, 120, minute)
     const { action, id } = input
     transaction(() => {
+      if (action === 'message.read') {
+        requireThat(Number.isSafeInteger(id) && id > 0, 400, 'invalid_action')
+        requireThat(get(`SELECT 1 FROM pair_entries WHERE pair_id = ? AND id = ?
+          AND kind = 'message' AND author_id <> ?`, pairId, id, userId), 404, 'entry_missing')
+        run(`INSERT INTO chat_read_receipts (pair_id, user_id, through_id) VALUES (?, ?, ?)
+          ON CONFLICT(pair_id, user_id) DO UPDATE SET through_id = excluded.through_id
+          WHERE excluded.through_id > chat_read_receipts.through_id`, pairId, userId, id)
+        return
+      }
       if (action === 'message.react') {
         const { emoji } = input
         requireThat(Number.isSafeInteger(id) && (emoji === null || reactionEmojis.has(emoji)), 400, 'invalid_action')

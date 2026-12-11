@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -87,7 +88,7 @@ internal fun SwipeToReply(enabled: Boolean, onReply: () -> Unit, modifier: Modif
             val colors = MaterialTheme.colorScheme
             val ink = composerAccent()
             Canvas(
-                Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).size(34.dp)
+                Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).size(34.dp)
                     .graphicsLayer {
                         alpha = (displacement / threshold).coerceIn(0f, 1f)
                         scaleX = if (rtl) -1f else 1f
@@ -105,6 +106,6 @@ internal fun SwipeToReply(enabled: Boolean, onReply: () -> Unit, modifier: Modif
                 }, ink, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
-        Box(Modifier.graphicsLayer { translationX = displacement * direction }, content = content)
+        Box(Modifier.fillMaxWidth().graphicsLayer { translationX = displacement * direction }, content = content)
     }
 }

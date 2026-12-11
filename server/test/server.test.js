@@ -62,6 +62,31 @@ async function fixture(t) {
   return { address, api, login, connect, advance: amount => { time += amount }, utc: () => new Date(time).toISOString() }
 }
 
+test('read receipts advance only for incoming messages in the current pair', { timeout: 5000 }, async t => {
+  const { api, login } = await fixture(t)
+  const sender = await login('sender@example.test')
+  const reader = await login('reader@example.test')
+  const outsider = await login('outsider@example.test')
+  const { token } = await api('POST', '/pair/invites', undefined, sender)
+  const { pair_id } = await api('POST', '/pair/invites/accept', { token }, reader)
+  const send = (text, request_id) => api('POST', '/pair/content', { pair_id, action: 'message.add', text, request_id }, sender)
+  await send('Первое', 'read-receipt-entry-1')
+  const { messages } = await send('Второе', 'read-receipt-entry-2')
+  const read = (account, id, status = 200) =>
+    api('POST', '/pair/content', { pair_id, action: 'message.read', id }, account, status)
+  assert.equal((await api('GET', '/pair/content', undefined, sender)).partner_read_through, 0)
+  await read(outsider, messages[1].id, 409)
+  await read(sender, messages[1].id, 404)
+  await read(reader, messages[1].id + 1, 404)
+  assert.equal((await read(reader, messages[1].id)).read_through, messages[1].id)
+  assert.equal((await read(reader, messages[0].id)).read_through, messages[1].id)
+  const sent = await api('GET', '/pair/content', undefined, sender)
+  assert.equal(sent.partner_read_through, messages[1].id)
+  assert.equal(sent.read_through, 0)
+  await api('DELETE', '/pair/membership', undefined, reader)
+  assert.equal((await api('GET', '/pair/content', undefined, sender)).partner_read_through, 0)
+})
+
 test('a photo album is received once with one caption and ordered downloads', { timeout: 5000 }, async t => {
   const { address, api, login } = await fixture(t)
   const author = await login('author@example.test')

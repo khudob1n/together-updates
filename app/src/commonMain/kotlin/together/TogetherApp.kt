@@ -153,12 +153,13 @@ internal fun filledInputColors(): TextFieldColors {
     )
 }
 
-internal fun screenEdgeFade(background: Color, fromBottom: Boolean = false): Brush {
+internal fun screenEdgeFade(background: Color, fromBottom: Boolean = false, horizontal: Boolean = false): Brush {
     val edge = background.copy(alpha = .94f)
     val middle = background.copy(alpha = .80f)
     val clear = background.copy(alpha = 0f)
-    return if (fromBottom) Brush.verticalGradient(0f to clear, .38f to middle, 1f to edge)
-    else Brush.verticalGradient(0f to edge, .62f to middle, 1f to clear)
+    val stops = if (fromBottom) arrayOf(0f to clear, .38f to middle, 1f to edge)
+    else arrayOf(0f to edge, .62f to middle, 1f to clear)
+    return if (horizontal) Brush.horizontalGradient(*stops) else Brush.verticalGradient(*stops)
 }
 
 private val TabMotion = spring<Float>(
@@ -331,6 +332,7 @@ internal fun TogetherApp(
                                             shared = sharedPair != null || demoMode,
                                             chatVisible = tab == Tab.Chat,
                                             hasUnreadMessages = sharedPair != null && content.hasUnreadMessages,
+                                            partnerReadThrough = snapshot?.partnerReadThrough?.takeIf { sharedPair != null },
                                             onViewLatest = { id ->
                                                 if (sharedPair != null) content.markChatRead(sharedPair, id)
                                             },

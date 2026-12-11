@@ -33,6 +33,8 @@ internal data class PairContent(
     val tasks: List<SharedTask>,
     val folders: List<IdeaFolder>,
     val messageActions: Boolean,
+    val readThrough: Long?,
+    val partnerReadThrough: Long?,
 )
 
 private fun JsonObject.content(): PairContent {
@@ -47,6 +49,8 @@ private fun JsonObject.content(): PairContent {
                 it.getValue("ideas").jsonArray.map { idea -> idea.jsonPrimitive.content })
         },
         messageActions = (get("message_actions") as? JsonPrimitive)?.booleanOrNull == true,
+        readThrough = (get("read_through") as? JsonPrimitive)?.longOrNull,
+        partnerReadThrough = (get("partner_read_through") as? JsonPrimitive)?.longOrNull,
     )
 }
 
@@ -88,6 +92,7 @@ internal class PairContentStore(private val account: Account, private val timeli
     private var pendingCommand: JsonObject? = null
     private var requestId = ""
     private var timeline by mutableStateOf<ChatTimeline?>(null)
+    private var pendingRead: Pair<String, Long>? = null
 
     val hasUnreadMessages: Boolean
         get() {
@@ -96,8 +101,12 @@ internal class PairContentStore(private val account: Account, private val timeli
         }
 
     fun markChatRead(pairId: String, throughId: Long) {
-        val messages = data?.takeIf { it.pairId == pairId }?.messages ?: return
-        timeline?.takeIf { it.pairId == pairId }?.markRead(messages, throughId)
+        val snapshot = data?.takeIf { it.pairId == pairId } ?: return
+        val incoming = snapshot.messages.lastOrNull { !it.mine && it.id <= throughId }?.id ?: return
+        timeline?.takeIf { it.pairId == pairId }?.markRead(incoming)
+        val confirmed = snapshot.readThrough ?: return
+        val queued = pendingRead?.takeIf { it.first == pairId }?.second ?: 0L
+        if (incoming > maxOf(confirmed, queued)) pendingRead = pairId to incoming
     }
 
     private fun applySnapshot(
@@ -106,6 +115,9 @@ internal class PairContentStore(private val account: Account, private val timeli
         matchesSent: (ChatMessage) -> Boolean = { false },
     ): Long? {
         val pairId = snapshot.pairId
+        pendingRead?.let { (queuedPair, id) ->
+            if (queuedPair != pairId || id <= (snapshot.readThrough ?: 0L)) pendingRead = null
+        }
         if (pairId == null) {
             timeline = null
             data = snapshot
@@ -117,13 +129,27 @@ internal class PairContentStore(private val account: Account, private val timeli
             it.id > previousId && it.mine && matchesSent(it)
         }
         data = snapshot.copy(messages = tracker.observe(snapshot.messages, sent?.id, sentAt))
+        snapshot.readThrough?.let(tracker::markRead)
         timeline = tracker
         return sent?.id
     }
 
     suspend fun refresh(reportError: Boolean): Unit = lock.withLock {
         try {
-            applySnapshot(account.requestContent().content())
+            val receipt = pendingRead
+            val response = if (receipt == null) account.requestContent()
+            else try {
+                account.requestContent(buildJsonObject {
+                    put("pair_id", receipt.first)
+                    put("action", "message.read")
+                    put("id", receipt.second)
+                })
+            } catch (failure: ApiFailure) {
+                if (failure.code !in listOf("entry_missing", "pair_changed", "no_active_pair", "invalid_action")) throw failure
+                if (pendingRead == receipt) pendingRead = null
+                account.requestContent()
+            }
+            applySnapshot(response.content())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

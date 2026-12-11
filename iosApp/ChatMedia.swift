@@ -180,6 +180,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
                         AVNumberOfChannelsKey: 1,
                         AVEncoderBitRateKey: 64_000,
                     ])
+                    recorder.isMeteringEnabled = true
                     guard recorder.record(forDuration: Double(limitSeconds)) else { throw FileError.unavailable }
                     self.recorder = recorder
                     result(nil)
@@ -195,6 +196,12 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
         } else {
             session.requestRecordPermission(onPermission)
         }
+    }
+
+    func voiceRecordingLevel() -> Float {
+        guard let recorder, recorder.isRecording else { return 0 }
+        recorder.updateMeters()
+        return pow(10, recorder.peakPower(forChannel: 0) / 20)
     }
 
     func finishVoice() -> ChatPickedFile? {
@@ -327,11 +334,15 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
         (view as? VideoNotePlaybackView)?.positionMillis ?? 0
     }
 
+    func seekVideoNote(view: UIView, positionMillis: Int64) {
+        (view as? VideoNotePlaybackView)?.seek(positionMillis: positionMillis)
+    }
+
     func stopVideoNotePlayer(view: UIView) {
         (view as? VideoNotePlaybackView)?.stop()
     }
 
-    func playVoice(path: String, speed: Float, finished: @escaping () -> Void) -> Bool {
+    func playVoice(path: String, speed: Float, startAtMillis: Int64, finished: @escaping () -> Void) -> Bool {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .spokenAudio)
@@ -340,6 +351,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
             player.delegate = self
             player.enableRate = true
             player.rate = speed
+            player.currentTime = min(max(0, player.duration - 0.001), max(0, Double(startAtMillis) / 1_000))
             guard player.play() else { throw FileError.unavailable }
             self.player = player
             playbackFinished = finished
@@ -368,7 +380,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
     func voicePosition() -> Int64 { Int64((player?.currentTime ?? 0) * 1_000) }
 
     func seekVoice(positionMillis: Int64) {
-        if let player { player.currentTime = min(player.duration, max(0, Double(positionMillis) / 1_000)) }
+        if let player { player.currentTime = min(max(0, player.duration - 0.001), max(0, Double(positionMillis) / 1_000)) }
     }
 
     func inspectNote(path: String, video: Bool, waveformBars: Int32, result: @escaping (String?) -> Void) {

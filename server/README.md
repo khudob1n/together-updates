@@ -56,6 +56,7 @@ pnpm test
 | `POST /v1/pair/presence` | | Отмечает активность текущего участника и возвращает имя партнёра, секунды с последнего появления и оставшееся время статуса «онлайн». Без пары возвращает `{"partner":null}` |
 | `GET /v1/pair/content` | | Сообщения, задачи и папки идей текущей пары. У новых сообщений есть `sent_at_ms`, время отправки в миллисекундах Unix |
 | `POST /v1/pair/content` | Для реакции `pair_id`, `action: "message.react"`, `id` сообщения, `emoji` или `null` | Обновлённое состояние. На сообщение у каждого участника может быть одна реакция |
+| `POST /v1/pair/content` | Для прочтения `pair_id`, `action: "message.read"`, `id` входящего сообщения | Продвигает отметку прочтения. Состояние содержит `read_through` и `partner_read_through` |
 | `PUT /v1/pair/chat/attachment` | Байты файла. В заголовке `X-Together-Attachment` параметры `pair_id`, `request_id`, `kind`, `name`, `mime`, `size` и необязательный `caption` в формате URL-encoded | Создаёт сообщение с вложением и возвращает обновлённое состояние |
 | `GET /v1/pair/chat/attachment?pair_id=…&id=…` | | Байты файла из указанного сообщения |
 

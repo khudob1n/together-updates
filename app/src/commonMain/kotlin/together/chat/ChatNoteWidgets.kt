@@ -1,6 +1,5 @@
 package together.chat
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
@@ -17,7 +16,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,8 +27,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,13 +43,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.sqrt
@@ -70,11 +64,10 @@ internal fun VoiceNoteWidget(
     val colors = MaterialTheme.colorScheme
     val accent = composerAccent()
     val duration = preview?.durationMillis ?: 0L
-    val progress = positionMillis.fractionOf(duration)
     val animatedProgress = rememberPlaybackProgress(positionMillis, duration, playing && !loading, rate)
     val wave = preview?.waveform.orEmpty()
-    val canSeek = duration > 0 && onSeek != null
-    val seek by rememberUpdatedState(onSeek)
+    var scrubPosition by remember(duration) { mutableStateOf<Long?>(null) }
+    val shownPosition = scrubPosition ?: positionMillis
 
     Row(
         Modifier.widthIn(max = 246.dp).fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
@@ -97,29 +90,12 @@ internal fun VoiceNoteWidget(
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            var waveformModifier = Modifier.fillMaxWidth().height(26.dp)
-            if (canSeek) {
-                waveformModifier = waveformModifier
-                    .pointerInput(duration) {
-                        detectTapGestures { point ->
-                            val percent = (point.x / size.width).coerceIn(0f, 1f)
-                            seek?.invoke((duration * percent).toLong())
-                        }
-                    }
-                    .semantics {
-                        contentDescription = "позиция воспроизведения"
-                        progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
-                        setProgress {
-                            seek?.invoke((duration * it.coerceIn(0f, 1f)).toLong())
-                            true
-                        }
-                    }
-            }
-            Canvas(waveformModifier) {
+            Canvas(Modifier.fillMaxWidth().height(30.dp)
+                .noteScrubbing(shownPosition, duration, { scrubPosition = it }, onSeek)) {
                 val count = wave.size.takeIf { it > 0 } ?: VoiceWaveformBars
                 val step = size.width / count
                 val stroke = (step * .56f).coerceAtMost(3.dp.toPx())
-                val filled = animatedProgress.value * count
+                val filled = (scrubPosition?.fractionOf(duration) ?: animatedProgress.value) * count
                 val track = colors.onSurface.copy(alpha = .31f)
                 for (bar in 0 until count) {
                     val peak = wave.getOrNull(bar)?.coerceIn(0f, 1f) ?: 0f
@@ -133,7 +109,7 @@ internal fun VoiceNoteWidget(
             Text(
                 when {
                     duration <= 0 -> "голосовое сообщение"
-                    positionMillis > 0 -> "${noteTime(positionMillis)} / ${noteTime(duration)}"
+                    shownPosition > 0 -> "${noteTime(shownPosition)} / ${noteTime(duration)}"
                     else -> noteTime(duration)
                 },
                 style = MaterialTheme.typography.labelSmall,
@@ -153,9 +129,9 @@ internal fun VideoNoteWidget(
     loading: Boolean,
     positionMillis: Long,
     open: (() -> Unit)?,
-    onReaction: (() -> Unit)?,
     rate: NotePlaybackRate,
     onRateChange: ((NotePlaybackRate) -> Unit)?,
+    onSeek: ((Long) -> Unit)? = null,
     dual: Boolean = false,
     legacyDual: Boolean = false,
     visualModifier: Modifier = Modifier,
@@ -178,8 +154,6 @@ internal fun VideoNoteWidget(
         interactionSource = null,
         indication = null,
         onClickLabel = if (active && !paused) "приостановить видеосообщение" else "воспроизвести видеосообщение",
-        onLongClickLabel = "действия с сообщением",
-        onLongClick = onReaction,
         onClick = open,
     )
     val shape = when {
@@ -187,86 +161,91 @@ internal fun VideoNoteWidget(
         dual -> DualVideoNoteShape
         else -> VideoNoteSquircleShape
     }
-    Box(
-        Modifier.size(noteSize).then(playbackActions).semantics { contentDescription = "видеосообщение" },
-        contentAlignment = Alignment.Center,
-    ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.size(noteSize - 12.dp).then(visualModifier).clip(shape).background(colors.secondaryContainer),
+            Modifier.size(noteSize).then(playbackActions).semantics { contentDescription = "видеосообщение" },
             contentAlignment = Alignment.Center,
         ) {
-            if (frame != null) {
-                Image(
-                    frame,
-                    contentDescription = null,
-                    modifier = Modifier.matchParentSize().graphicsLayer { alpha = coverAlpha.value },
-                    contentScale = ContentScale.Crop,
-                )
-            }
-            video()
-            if (active && !paused) {
-                Box(Modifier.matchParentSize().drawWithCache {
-                    val width = 2.5.dp.toPx()
-                    val inset = width / 2f + 1.dp.toPx()
-                    val frameBounds = if (dual) MainVideoNoteCircle.bounds(size) else Rect(Offset.Zero, size)
-                    val bounds = frameBounds.deflate(inset)
-                    val path = Path().apply {
-                        if (legacyDual) {
-                            addArc(bounds, -90f, 360f)
-                            close()
-                        } else {
-                            addNoteSquircle(bounds)
-                        }
-                    }
-                    val measure = PathMeasure().apply { setPath(path, forceClosed = false) }
-                    val progressPath = Path()
-                    onDrawBehind {
-                        progressPath.reset()
-                        if (measure.getSegment(0f, animatedProgress.value * measure.length, progressPath)) {
-                            drawPath(progressPath, accent, style = Stroke(width, cap = StrokeCap.Round))
-                        }
-                    }
-                })
-            }
-            AnimatedVisibility(
-                visible = !active || paused || loading,
-                enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = .9f),
-                exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = .9f),
+            Box(
+                Modifier.size(noteSize - 12.dp).then(visualModifier).clip(shape).background(colors.secondaryContainer),
+                contentAlignment = Alignment.Center,
             ) {
-                Surface(
-                    Modifier.size(46.dp),
-                    shape = ControlShape,
-                    color = if (frame != null || active) Color.Black.copy(alpha = .55f) else colors.primary,
-                    contentColor = Color.White,
+                if (frame != null) {
+                    Image(
+                        frame,
+                        contentDescription = null,
+                        modifier = Modifier.matchParentSize().graphicsLayer { alpha = coverAlpha.value },
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+                video()
+                if (active && !paused) {
+                    Box(Modifier.matchParentSize().drawWithCache {
+                        val width = 2.5.dp.toPx()
+                        val inset = width / 2f + 1.dp.toPx()
+                        val frameBounds = if (dual) MainVideoNoteCircle.bounds(size) else Rect(Offset.Zero, size)
+                        val bounds = frameBounds.deflate(inset)
+                        val path = Path().apply {
+                            if (legacyDual) {
+                                addArc(bounds, -90f, 360f)
+                                close()
+                            } else {
+                                addNoteSquircle(bounds)
+                            }
+                        }
+                        val measure = PathMeasure().apply { setPath(path, forceClosed = false) }
+                        val progressPath = Path()
+                        onDrawBehind {
+                            progressPath.reset()
+                            if (measure.getSegment(0f, animatedProgress.value * measure.length, progressPath)) {
+                                drawPath(progressPath, accent, style = Stroke(width, cap = StrokeCap.Round))
+                            }
+                        }
+                    })
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !active || paused || loading,
+                    enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = .9f),
+                    exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = .9f),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Crossfade(loading, animationSpec = tween(140), label = "Video playback action") { waiting ->
-                            Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                                if (waiting) {
-                                    CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                                } else ChatIcon(ChatGlyph.Play, null)
+                    Surface(
+                        Modifier.size(46.dp),
+                        shape = ControlShape,
+                        color = if (frame != null || active) Color.Black.copy(alpha = .55f) else colors.primary,
+                        contentColor = Color.White,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Crossfade(loading, animationSpec = tween(140), label = "Video playback action") { waiting ->
+                                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                                    if (waiting) {
+                                        CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                    } else ChatIcon(ChatGlyph.Play, null)
+                                }
                             }
                         }
                     }
                 }
-            }
-            if (duration > 0) {
-                Surface(
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
-                    shape = CircleShape,
-                    color = if (frame != null || active) Color.Black.copy(alpha = .66f) else colors.surface,
-                    contentColor = if (frame != null || active) Color.White else colors.onSurface,
-                ) {
-                    Text(
-                        noteTime(if (active) (duration - positionMillis).coerceAtLeast(0) else duration),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
+                if (duration > 0) {
+                    Surface(
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
+                        shape = CircleShape,
+                        color = if (frame != null || active) Color.Black.copy(alpha = .66f) else colors.surface,
+                        contentColor = if (frame != null || active) Color.White else colors.onSurface,
+                    ) {
+                        Text(
+                            noteTime(if (active) (duration - positionMillis).coerceAtLeast(0) else duration),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
                 }
             }
+            if (onRateChange != null) {
+                NoteSpeedButton(rate, onRateChange, Modifier.align(Alignment.TopEnd))
+            }
         }
-        if (onRateChange != null) {
-            NoteSpeedButton(rate, onRateChange, Modifier.align(Alignment.TopEnd))
+        if (active && duration > 0 && onSeek != null) {
+            NoteSeekBar(positionMillis, duration, accent, onSeek, Modifier.width(noteSize - 28.dp))
         }
     }
 }
@@ -306,9 +285,6 @@ private fun NoteSpeedButton(rate: NotePlaybackRate, select: (NotePlaybackRate) -
         }
     }
 }
-
-private fun Long.fractionOf(duration: Long): Float =
-    if (duration > 0) (toFloat() / duration).coerceIn(0f, 1f) else 0f
 
 internal fun noteTime(millis: Long): String {
     val seconds = ((millis + 500) / 1_000).coerceAtLeast(0)
