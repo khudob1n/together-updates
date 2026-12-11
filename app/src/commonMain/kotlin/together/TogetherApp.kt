@@ -36,7 +36,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -103,12 +106,14 @@ private val TabMotion = spring<Float>(
     visibilityThreshold = .005f,
 )
 
-private enum class Tab(val title: String, val icon: DrawableResource) {
-    Chat("чат", Res.drawable.tab_chat),
-    Tasks("задачи", Res.drawable.tab_tasks),
-    Map("карта", Res.drawable.tab_map),
-    Ideas("идеи", Res.drawable.tab_ideas),
-    Profile("профиль", Res.drawable.tab_profile),
+private enum class Tab(val title: String, val icon: DrawableResource, colors: List<Color>) {
+    Chat("чат", Res.drawable.tab_chat, listOf(Color(0xFFFFDF59), Color(0xFFFF8563), Color(0xFFF579DB))),
+    Tasks("задачи", Res.drawable.tab_tasks, listOf(Color(0xFFB5F34E), Color(0xFF48EDAA), Color(0xFF54C9FF))),
+    Map("карта", Res.drawable.tab_map, listOf(Color(0xFF59EF8A), Color(0xFF63DFFF), Color(0xFFFFCD63))),
+    Ideas("идеи", Res.drawable.tab_ideas, listOf(Color(0xFFFFEC66), Color(0xFFFFBD48), Color(0xFFFF698B))),
+    Profile("профиль", Res.drawable.tab_profile, listOf(Color(0xFF63EFF0), Color(0xFFC9A3FF), Color(0xFFFF90BD)));
+
+    val selectedBrush = Brush.horizontalGradient(.22f to colors[0], .5f to colors[1], .78f to colors[2])
 }
 
 @Composable
@@ -296,6 +301,7 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val palette = LocalPalette.current
     val inactiveIconColor = if (palette.appearance.dark) Color(0xFFA8A8A8) else Color(0xFF707070)
+    val inactiveIconTint = remember(inactiveIconColor) { accentIconTint(inactiveIconColor) }
     var draggedIndex by remember { mutableStateOf<Float?>(null) }
     val selectTab by rememberUpdatedState(onSelect)
     val indicatorIndex by animateFloatAsState(
@@ -353,8 +359,6 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                     val emphasis = if (selected) {
                         (1f - abs(indicatorIndex - item.ordinal)).coerceIn(0f, 1f)
                     } else 0f
-                    val iconColor = lerp(inactiveIconColor, Color.White, emphasis)
-                    val iconTint = remember(iconColor) { accentIconTint(iconColor) }
                     val iconSelection by animateFloatAsState(
                         targetValue = if (selected) 1f else 0f,
                         animationSpec = TabMotion,
@@ -386,8 +390,15 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                                     scaleX = scale
                                     scaleY = scale
                                     translationY = -6.dp.toPx() * progress
+                                    compositingStrategy = if (selected) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    if (selected) {
+                                        drawRect(item.selectedBrush, alpha = .76f, blendMode = BlendMode.SrcAtop)
+                                    }
                                 },
-                            colorFilter = iconTint,
+                            colorFilter = if (selected) null else inactiveIconTint,
                         )
                         Text(
                             item.title,
