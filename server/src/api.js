@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 
 const minute = 60_000
+const onlineWindow = 45_000
+const presenceWriteInterval = 10_000
 const attachmentLimit = 20 * 1024 * 1024
 const attachmentBudget = 512 * 1024 * 1024
 const attachmentChunk = 512 * 1024
@@ -104,6 +106,28 @@ export function createApi({
     requireThat(pair, 409, 'no_active_pair')
     return pair
   }
+
+  function markPresent(pairId, userId) {
+    const time = now()
+    run(`INSERT INTO pair_presence (pair_id, user_id, last_seen_at) VALUES (?, ?, ?)
+      ON CONFLICT(pair_id, user_id) DO UPDATE SET last_seen_at=excluded.last_seen_at
+      WHERE pair_presence.last_seen_at <= excluded.last_seen_at - ?`, pairId, userId, time, presenceWriteInterval)
+  }
+
+  route('POST', '/v1/pair/presence', request => {
+    const { user_id } = authenticate(request)
+    const pair = activePair(user_id)
+    if (!pair) return { partner: null }
+    markPresent(pair.pair_id, user_id)
+    const partner = get(`SELECT u.name, p.last_seen_at FROM users u LEFT JOIN pair_presence p
+      ON p.user_id=u.id AND p.pair_id=? WHERE u.id=?`, pair.pair_id, pair.partner_id)
+    const age = partner.last_seen_at == null ? null : Math.max(0, now() - partner.last_seen_at)
+    return { partner: {
+      name: partner.name,
+      last_seen_seconds_ago: age == null ? null : Math.floor(age / 1_000),
+      online_for_seconds: age == null ? 0 : Math.max(0, Math.ceil((onlineWindow - age) / 1_000)),
+    } }
+  })
 
   function send(socket, payload) {
     if (socket.readyState !== 1) return
@@ -271,6 +295,7 @@ export function createApi({
     transaction(() => {
       const time = now()
       run('DELETE FROM pair_entries WHERE pair_id = ?', pairId)
+      run('DELETE FROM pair_presence WHERE pair_id = ?', pairId)
       run('DELETE FROM latest_locations WHERE pair_id = ?', pairId)
       run('DELETE FROM location_settings WHERE pair_id = ?', pairId)
       const demo = get('SELECT user_id FROM demo_sessions WHERE pair_id = ?', pairId)
@@ -408,7 +433,9 @@ export function createApi({
 
   route('GET', '/v1/pair/content', request => {
     const { user_id } = authenticate(request)
-    return contentState(activePair(user_id)?.pair_id ?? null, user_id)
+    const pairId = activePair(user_id)?.pair_id ?? null
+    if (pairId) markPresent(pairId, user_id)
+    return contentState(pairId, user_id)
   })
   route('POST', '/v1/pair/content', async (request, read) => {
     const input = await read()
@@ -503,6 +530,7 @@ export function createApi({
   })
 
   function demoState(demo) {
+    markPresent(demo.pair_id, demo.user_id)
     return {
       name: get('SELECT name FROM users WHERE id = ?', demo.user_id).name,
       expires_at: iso(demo.expires_at),
@@ -561,6 +589,7 @@ export function createApi({
     const { user_id } = authenticate(request)
     const pair = activePair(user_id)
     if (!pair) return { pair: null }
+    markPresent(pair.pair_id, user_id)
     return {
       pair: {
         id: pair.pair_id,

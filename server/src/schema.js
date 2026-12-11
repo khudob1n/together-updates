@@ -21,6 +21,10 @@ export const schema = `
       left_at INTEGER, PRIMARY KEY (pair_id, user_id)
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_active_pair ON pair_members(user_id) WHERE left_at IS NULL;
+    CREATE TABLE IF NOT EXISTS pair_presence (
+      pair_id TEXT NOT NULL, user_id TEXT NOT NULL, last_seen_at INTEGER NOT NULL,
+      PRIMARY KEY (pair_id, user_id), FOREIGN KEY (pair_id, user_id) REFERENCES pair_members(pair_id, user_id)
+    );
     CREATE TABLE IF NOT EXISTS invites (
       token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL
     );

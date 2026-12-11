@@ -59,9 +59,11 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -80,7 +82,11 @@ import together.ui.rememberAvatar
 import together.ui.accentIconTint
 import together.ui.togetherTypography
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import together.account.rememberPairContent
+import together.account.rememberPairPresence
+import together.account.statusLabel
+import together.account.text
 import together.account.MapPartner
 import together.account.PartnerMapPoint
 import together.account.rememberMapPartner
@@ -217,6 +223,7 @@ internal fun TogetherApp(
                 var openIdeaFolder by rememberSaveable(ideasAccountKey) { mutableStateOf<Long?>(null) }
                 var creatingIdeaFolder by rememberSaveable(ideasAccountKey) { mutableStateOf(false) }
                 val content = rememberPairContent(account, !demoMode && tab in listOf(Tab.Chat, Tab.Tasks, Tab.Ideas))
+                val presence = rememberPairPresence(account, !demoMode, tab == Tab.Chat)
                 val snapshot = content.data.takeUnless { demoMode }
                 val sharedPair = snapshot?.pairId
                 val chatComposer = remember(ideasAccountKey, sharedPair) { ChatComposer() }
@@ -390,15 +397,42 @@ internal fun TogetherApp(
                             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
                         ) { screen ->
                             Box(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 22.dp)) {
-                                Text(
-                                    screen.title,
-                                    modifier = Modifier.fillMaxWidth()
-                                        .padding(horizontal = if (screen == Tab.Ideas) 76.dp else 0.dp),
-                                    color = palette.ink,
-                                    style = MaterialTheme.typography.displaySmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    textAlign = TextAlign.Center,
-                                )
+                                val chatPartner = presence?.partner
+                                val chatName = when {
+                                    demoMode -> "Саша"
+                                    presence != null -> chatPartner?.name
+                                    else -> (account.pair?.get("partner") as? JsonObject)?.let {
+                                        it.text("name")?.takeIf(String::isNotBlank) ?: "партнёр"
+                                    }
+                                }
+                                if (screen == Tab.Chat && chatName != null) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                                            .padding(horizontal = 24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(chatName, Modifier.semantics { heading() }, color = palette.ink,
+                                            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                        val status = if (demoMode) "демо-партнёр" else chatPartner?.statusLabel()
+                                        status?.let {
+                                            Text(it, color = palette.muted, style = MaterialTheme.typography.labelMedium,
+                                                textAlign = TextAlign.Center)
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        screen.title,
+                                        modifier = Modifier.fillMaxWidth()
+                                            .padding(horizontal = if (screen == Tab.Ideas) 76.dp else 0.dp),
+                                        color = palette.ink,
+                                        style = MaterialTheme.typography.displaySmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
                                 if (screen == Tab.Ideas && tab == Tab.Ideas) {
                                     val back = openIdeaFolder != null
                                     IdeaHeaderButton(

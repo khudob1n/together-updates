@@ -1,0 +1,75 @@
+package together.account
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.serialization.json.JsonObject
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+internal data class PairPresence(val partner: ChatPartner?)
+
+internal data class ChatPartner(
+    val name: String,
+    val lastSeenSecondsAgo: Long?,
+    val onlineForSeconds: Long,
+    val receivedAt: TimeMark,
+)
+
+@Composable
+internal fun rememberPairPresence(account: Account, enabled: Boolean, chatVisible: Boolean): PairPresence? {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var presence by remember(account, account.signedInEmail) { mutableStateOf<PairPresence?>(null) }
+    LaunchedEffect(account, account.signedInEmail, account.pair?.text("id"), lifecycle, enabled, chatVisible) {
+        if (enabled) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                try {
+                    val partner = account.reportPresence()["partner"] as? JsonObject
+                    presence = PairPresence(partner?.let {
+                        ChatPartner(
+                            it.text("name")?.takeIf(String::isNotBlank) ?: "партнёр",
+                            it.text("last_seen_seconds_ago")?.toLongOrNull(),
+                            it.text("online_for_seconds")?.toLongOrNull() ?: 0,
+                            TimeSource.Monotonic.markNow(),
+                        )
+                    })
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The last snapshot can still age while the connection recovers.
+                }
+                delay(if (chatVisible) 5_000 else 20_000)
+            }
+        }
+    }
+    return presence
+}
+
+@Composable
+internal fun ChatPartner.statusLabel(): String {
+    var elapsed by remember(receivedAt) { mutableLongStateOf(receivedAt.elapsedNow().inWholeSeconds) }
+    LaunchedEffect(receivedAt) {
+        while (isActive) {
+            elapsed = receivedAt.elapsedNow().inWholeSeconds
+            delay(1_000)
+        }
+    }
+    val age = lastSeenSecondsAgo?.plus(elapsed) ?: return "статус неизвестен"
+    return when {
+        elapsed < onlineForSeconds -> "онлайн"
+        age < 60 -> "в сети недавно"
+        age < 3_600 -> "в сети ${age / 60} мин назад"
+        age < 86_400 -> "в сети ${age / 3_600} ч назад"
+        else -> "в сети ${age / 86_400} дн назад"
+    }
+}

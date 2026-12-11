@@ -162,6 +162,10 @@ internal class Account(
         api.request("pair/content", if (command == null) HttpMethod.Get else HttpMethod.Post, token, command)
     }
 
+    suspend fun reportPresence(): JsonObject = contentRequest { token ->
+        api.request("pair/presence", HttpMethod.Post, token)
+    }
+
     suspend fun uploadAttachment(pairId: String, requestId: String, caption: String, draft: ChatDraft): JsonObject =
         contentRequest { api.uploadAttachment(it, pairId, requestId, caption, draft) }
 
