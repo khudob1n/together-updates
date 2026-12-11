@@ -458,7 +458,7 @@ export function createApi({
     return demo
   }
 
-  function contentState(pairId, userId) {
+  function contentState(pairId, userId, chatCursor) {
     const content = {
       pair_id: pairId, messages: [], tasks: [], folders: [], message_actions: true, task_quick_actions: true, task_planning: true,
       read_through: 0, partner_read_through: 0
@@ -545,6 +545,20 @@ export function createApi({
         case 'idea':
           folders.get(row.folder_id)?.ideas.push(row.text)
           break
+      }
+    }
+    const versionOf = messages => hash(JSON.stringify([pairId, userId, messages]))
+    content.chat_version = versionOf(content.messages)
+    const cursor = /^([0-9]{1,16}):([a-f0-9]{64})$/.exec(chatCursor ?? '')
+    if (cursor && cursor[2] === content.chat_version) {
+      delete content.messages
+    } else if (cursor) {
+      const lastId = Number(cursor[1])
+      const prefixSize = lastId === 0 ? 0 : content.messages.findIndex(message => message.id === lastId) + 1
+      if ((lastId === 0 || prefixSize > 0) && cursor[2] === versionOf(content.messages.slice(0, prefixSize))) {
+        content.messages_append = content.messages.slice(prefixSize)
+        content.chat_base_version = cursor[2]
+        delete content.messages
       }
     }
     return content
@@ -840,7 +854,7 @@ export function createApi({
     const { user_id } = authenticate(request)
     const pairId = activePair(user_id)?.pair_id ?? null
     if (pairId) markPresent(pairId, user_id)
-    return contentState(pairId, user_id)
+    return contentState(pairId, user_id, request.chatCursor)
   })
   route('POST', '/v1/pair/content', async (request, read) => {
     const input = await read()

@@ -47,6 +47,7 @@ internal class Account(
         private set
     private var session by mutableStateOf<String?>(null)
     val hasStoredSession get() = session != null
+    val cacheIdentity get() = deviceId
 
     private var deviceId: String? = null
     private var verifiedAt: Instant? = null
@@ -274,8 +275,8 @@ internal class Account(
         }.toString())
     }
 
-    suspend fun requestContent(command: JsonObject? = null): JsonObject = contentRequest { token ->
-        api.request("pair/content", if (command == null) HttpMethod.Get else HttpMethod.Post, token, command)
+    suspend fun requestContent(command: JsonObject? = null, chatVersion: String? = null): JsonObject = contentRequest { token ->
+        api.request("pair/content", if (command == null) HttpMethod.Get else HttpMethod.Post, token, command, chatVersion)
     }
 
     suspend fun reportPresence(): JsonObject = contentRequest { token ->

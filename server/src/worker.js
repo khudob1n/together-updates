@@ -133,6 +133,7 @@ export class TogetherPair extends DurableObject {
     const path = url.pathname
     const identity = {
       authorization: request.headers.get('Authorization'),
+      chatCursor: request.headers.get('X-Together-Chat-Version'),
       address: request.headers.get('CF-Connecting-IP') ?? 'unknown'
     }
     try {

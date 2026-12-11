@@ -21,8 +21,8 @@ async function fixture(t) {
   await once(app.server, 'listening')
   const address = '127.0.0.1:' + app.server.address().port
 
-  async function api(method, path, input, account, expected = 200) {
-    const headers = {}
+  async function api(method, path, input, account, expected = 200, requestHeaders = {}) {
+    const headers = { ...requestHeaders }
     if (account) headers.Authorization = 'Bearer ' + account.access_token
     if (input !== undefined) headers['Content-Type'] = 'application/json'
     const response = await fetch('http://' + address + '/v1' + path, {
@@ -86,6 +86,52 @@ test('read receipts advance only for incoming messages in the current pair', { t
   assert.equal(sent.read_through, 0)
   await api('DELETE', '/pair/membership', undefined, reader)
   assert.equal((await api('GET', '/pair/content', undefined, sender)).partner_read_through, 0)
+})
+
+test('cached chat polls omit unchanged history and append only when the old prefix still matches', { timeout: 5000 }, async t => {
+  const { api, login } = await fixture(t)
+  const author = await login('cache-author@example.test')
+  const reader = await login('cache-reader@example.test')
+  const { token } = await api('POST', '/pair/invites', undefined, author)
+  const { pair_id } = await api('POST', '/pair/invites/accept', { token }, reader)
+  const list = (account, cursor) =>
+    api('GET', '/pair/content', undefined, account, 200, cursor && { 'X-Together-Chat-Version': cursor })
+  const command = (account, action, fields) => api('POST', '/pair/content', { pair_id, action, ...fields }, account)
+  const empty = await list(reader)
+  assert.deepEqual(empty.messages, [])
+  assert.match(empty.chat_version, /^[a-f0-9]{64}$/)
+  assert.equal((await list(reader, '0:' + empty.chat_version)).messages, undefined)
+
+  await command(author, 'message.add', { text: 'первое', request_id: 'cached-chat-first-message' })
+  const first = await list(reader, '0:' + empty.chat_version)
+  assert.equal(first.messages, undefined)
+  assert.equal(first.chat_base_version, empty.chat_version)
+  assert.equal(first.messages_append.length, 1)
+  const firstId = first.messages_append[0].id
+  const cursor = firstId + ':' + first.chat_version
+  const unchanged = await list(reader, cursor)
+  assert.equal(unchanged.messages, undefined)
+  assert.equal(unchanged.messages_append, undefined)
+  assert(Array.isArray(unchanged.tasks))
+  assert.equal((await list(author, cursor)).messages.length, 1)
+
+  const postReceipt = await command(reader, 'message.read', { id: firstId })
+  assert.equal(postReceipt.messages.length, 1)
+  assert.equal(postReceipt.chat_version, first.chat_version)
+  assert.equal((await list(reader, cursor)).read_through, firstId)
+  await command(author, 'message.add', { text: 'второе', request_id: 'cached-chat-second-message' })
+  const second = await list(reader, cursor)
+  assert.deepEqual(second.messages_append.map(m => m.text), ['второе'])
+  assert.equal(second.chat_base_version, first.chat_version)
+
+  await command(author, 'message.edit', { id: firstId, text: 'изменённое' })
+  const edited = await list(reader, cursor)
+  assert.deepEqual(edited.messages.map(m => m.text), ['изменённое', 'второе'])
+  const currentCursor = edited.messages[1].id + ':' + edited.chat_version
+  await command(author, 'message.delete', { id: firstId })
+  const deleted = await list(reader, currentCursor)
+  assert.deepEqual(deleted.messages.map(m => m.text), ['второе'])
+  assert.equal(deleted.messages_append, undefined)
 })
 
 test('paired tasks preserve authorship, deadlines and completion across edits and retries', { timeout: 5000 }, async t => {

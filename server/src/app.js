@@ -59,7 +59,10 @@ export function createApp({
     db: { run, get, all, transaction }, clients: () => sockets.clients, limit,
     otpSecret, sendCode, inviteUrl, locationTtl, now
   })
-  const identity = request => ({ authorization: request.headers.authorization, address: request.socket.remoteAddress })
+  const identity = request => ({
+    authorization: request.headers.authorization, address: request.socket.remoteAddress,
+    chatCursor: request.headers['x-together-chat-version']
+  })
 
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store')

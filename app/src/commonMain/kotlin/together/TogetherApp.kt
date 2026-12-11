@@ -117,6 +117,7 @@ import together.chat.ChatMessageAction
 import together.chat.ChatReaction
 import together.chat.ChatScreen
 import together.chat.chatNowMillis
+import together.chat.rememberChatDiskCache
 
 private enum class Appearance(val key: String, val accent: Color, val dark: Boolean) {
     BlueLight("blue-light", Color(0xFF2352E5), false),
@@ -280,6 +281,10 @@ internal fun TogetherApp(
     var nextDemoTaskId by remember(demoMode) { mutableLongStateOf(4) }
     val demoTaskRepeats = remember(demoMode) { mutableMapOf<Long, DemoTaskRepeat>() }
     val taskNotifications = rememberTaskNotifications()
+    val chatDiskCache = rememberChatDiskCache()
+    LaunchedEffect(account.hasStoredSession, chatDiskCache) {
+        if (!account.hasStoredSession) chatDiskCache.clear()
+    }
     LaunchedEffect(account.hasStoredSession, taskNotifications) {
         if (!account.hasStoredSession) taskNotifications.synchronize(emptyList())
     }
@@ -297,12 +302,15 @@ internal fun TogetherApp(
                 var creatingIdeaFolder by rememberSaveable(ideasAccountKey) { mutableStateOf(false) }
                 val content = rememberPairContent(
                     account,
+                    chatDiskCache,
                     active = !demoMode,
                     contentVisible = tab == Tab.Chat || tab == Tab.Tasks || tab == Tab.Ideas,
                 )
                 val presence = rememberPairPresence(account, !demoMode, tab == Tab.Chat)
                 val snapshot = content.data.takeUnless { demoMode }
                 val sharedPair = snapshot?.pairId
+                val sharedChat = content.chat.takeUnless { demoMode }
+                val chatPair = sharedChat?.pairId
                 val canUseTasks = demoMode || sharedPair != null
                 val taskPlanning = demoMode || snapshot?.taskPlanning == true
                 val enableTaskNotifications = if (!demoMode && !taskNotifications.allowed) taskNotifications::requestPermission else null
@@ -322,7 +330,7 @@ internal fun TogetherApp(
                 val taskPartner = if (demoMode) "Саша" else
                     (account.pair?.get("partner") as? JsonObject)?.text("name")?.takeIf(String::isNotBlank) ?: "партнёр"
                 ScreenBackHandler(enabled = editingTask && !taskSaving) { taskEditor = null }
-                val chatComposer = remember(ideasAccountKey, sharedPair) { ChatComposer() }
+                val chatComposer = remember(ideasAccountKey, chatPair) { ChatComposer() }
                 val scope = rememberCoroutineScope()
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(content.error) {
@@ -418,31 +426,35 @@ internal fun TogetherApp(
                             },
                         ) { screen ->
                             Box(Modifier.fillMaxSize()) {
-                                val loading = !demoMode && snapshot == null && screen in listOf(Tab.Chat, Tab.Tasks, Tab.Ideas)
+                                val loading = !demoMode && snapshot == null && when (screen) {
+                                    Tab.Chat -> sharedChat == null
+                                    Tab.Tasks, Tab.Ideas -> true
+                                    else -> false
+                                }
                                 if (loading) {
                                     CircularProgressIndicator(Modifier.align(Alignment.Center))
                                 } else when (screen) {
                                     Tab.Chat -> key(chatComposer) {
                                         ChatScreen(
-                                            messages = if (sharedPair != null) snapshot.messages else messages,
+                                            messages = sharedChat?.messages ?: messages,
                                             topSpace = topSpace,
                                             bottomSpace = bottomSpace,
                                             composer = chatComposer,
                                             media = chatMedia,
-                                            shared = sharedPair != null || demoMode,
+                                            shared = chatPair != null || demoMode,
                                             chatVisible = tab == Tab.Chat,
-                                            hasUnreadMessages = sharedPair != null && content.hasUnreadMessages,
-                                            partnerReadThrough = snapshot?.partnerReadThrough?.takeIf { sharedPair != null },
+                                            hasUnreadMessages = chatPair != null && content.hasUnreadMessages,
+                                            partnerReadThrough = sharedChat?.partnerReadThrough,
                                             onViewLatest = { id ->
-                                                if (sharedPair != null) content.markChatRead(sharedPair, id)
+                                                if (chatPair != null) content.markChatRead(chatPair, id)
                                             },
                                             send = { text, drafts, requestId, replyTo ->
-                                                if (sharedPair != null) {
-                                                    if (replyTo != null && !snapshot.messageActions) {
+                                                if (chatPair != null) {
+                                                    if (replyTo != null && !sharedChat.messageActions) {
                                                         throw ChatMediaFailure("для ответов нужно обновить сервер")
                                                     }
-                                                    if (drafts.isEmpty()) ChatSendResult(content.edit(sharedPair, "message.add", text, replyTo = replyTo))
-                                                    else content.sendAttachments(sharedPair, requestId, text, drafts, replyTo)
+                                                    if (drafts.isEmpty()) ChatSendResult(content.edit(chatPair, "message.add", text, replyTo = replyTo))
+                                                    else content.sendAttachments(chatPair, requestId, text, drafts, replyTo)
                                                 } else {
                                                     if (drafts.isNotEmpty() && localAttachments.values.sumOf { files ->
                                                             files.sumOf { it.attachment.size }
@@ -458,12 +470,12 @@ internal fun TogetherApp(
                                                 }
                                             },
                                             load = { message, position ->
-                                                if (sharedPair != null) content.loadAttachment(sharedPair, message, position)
+                                                if (chatPair != null) content.loadAttachment(chatPair, message, position)
                                                 else localAttachments[message.id]?.getOrNull(position)
                                                     ?: throw ChatMediaFailure("вложение недоступно")
                                             },
                                             react = { id, emoji ->
-                                                if (sharedPair != null) content.edit(sharedPair, "message.react", id = id, emoji = emoji)
+                                                if (chatPair != null) content.edit(chatPair, "message.react", id = id, emoji = emoji)
                                                 else {
                                                     val index = messages.indexOfFirst { it.id == id }
                                                     if (index >= 0) messages[index] = messages[index].copy(
@@ -473,9 +485,9 @@ internal fun TogetherApp(
                                                 }
                                             },
                                             changeMessage = { action, id, text ->
-                                                if (sharedPair != null) {
-                                                    if (!snapshot.messageActions) throw ChatMediaFailure("для действий с сообщениями нужно обновить сервер")
-                                                    content.edit(sharedPair, action.apiAction, text = text, id = id)
+                                                if (chatPair != null) {
+                                                    if (!sharedChat.messageActions) throw ChatMediaFailure("для действий с сообщениями нужно обновить сервер")
+                                                    content.edit(chatPair, action.apiAction, text = text, id = id)
                                                 } else {
                                                     val index = messages.indexOfFirst { it.id == id }
                                                     if (index >= 0) {

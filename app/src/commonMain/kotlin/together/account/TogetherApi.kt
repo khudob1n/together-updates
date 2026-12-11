@@ -50,10 +50,12 @@ internal class TogetherApi {
         method: HttpMethod = HttpMethod.Get,
         session: String? = null,
         body: JsonObject? = null,
+        chatVersion: String? = null,
     ): JsonObject {
         val response = http.request("$ApiBaseUrl/$path") {
             this.method = method
             header(HttpHeaders.UserAgent, "Together-Mobile")
+            chatVersion?.let { header("X-Together-Chat-Version", it) }
             session?.let { bearerAuth(it) }
             body?.let {
                 contentType(ContentType.Application.Json)
