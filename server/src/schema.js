@@ -82,6 +82,10 @@ export const schema = `
       entry_id INTEGER PRIMARY KEY REFERENCES pair_entries(id) ON DELETE CASCADE,
       reply_to INTEGER REFERENCES pair_entries(id) ON DELETE SET NULL, edited_at_ms INTEGER
     );
+    CREATE TABLE IF NOT EXISTS chat_requests (
+      entry_id INTEGER PRIMARY KEY REFERENCES pair_entries(id) ON DELETE CASCADE,
+      payload TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS chat_message_hidden (
       entry_id INTEGER NOT NULL REFERENCES pair_entries(id) ON DELETE CASCADE,
       user_id TEXT NOT NULL REFERENCES users(id), PRIMARY KEY (entry_id, user_id)

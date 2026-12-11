@@ -58,6 +58,7 @@ internal data class ChatMessage(
     val photos: List<ChatAttachment> = emptyList(),
     val replyTo: Long? = null,
     val edited: Boolean = false,
+    val request: ChatRequest? = null,
 )
 internal data class ChatSendResult(val accepted: Boolean, val messageId: Long? = null)
 internal class NoteSeekRequest(val positionMillis: Long)

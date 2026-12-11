@@ -86,6 +86,32 @@ function shortText(value, max) {
   return value.trim()
 }
 
+function chatRequest(value) {
+  const { kind, note = '' } = object(value)
+  requireThat(typeof note === 'string' && note.length <= 240, 400, 'invalid_chat_request')
+  if (kind === 'money') {
+    const { amount_minor, currency } = value
+    requireThat(Number.isSafeInteger(amount_minor) && amount_minor > 0 && amount_minor <= 99_999_999_999 &&
+      ['RUB', 'EUR', 'USD'].includes(currency), 400, 'invalid_chat_request')
+    return { kind, amount_minor, currency, note: note.trim() }
+  }
+  requireThat(kind === 'pickup', 400, 'invalid_chat_request')
+  const { address = '', latitude = null, longitude = null } = value
+  const coordinates = Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+    Number.isFinite(longitude) && Math.abs(longitude) <= 180
+  requireThat(typeof address === 'string' && address.length <= 180 &&
+    (coordinates || (latitude === null && longitude === null && address.trim())),
+  400, 'invalid_chat_request')
+  return { kind, address: address.trim(), latitude, longitude, note: note.trim() }
+}
+
+function chatRequestText(request) {
+  const heading = request.kind === 'pickup'
+    ? 'забери меня · ' + (request.address || `${request.latitude}, ${request.longitude}`)
+    : `запрос денег · ${(request.amount_minor / 100).toFixed(2).replace('.', ',')} ${request.currency}`
+  return request.note ? `${heading}\n${request.note}` : heading
+}
+
 function attachmentBody(body) {
   const input = body[Symbol.asyncIterator]()
   let pending = new Uint8Array(0)
@@ -460,7 +486,8 @@ export function createApi({
 
   function contentState(pairId, userId, chatCursor) {
     const content = {
-      pair_id: pairId, messages: [], tasks: [], folders: [], message_actions: true, task_quick_actions: true, task_planning: true,
+      pair_id: pairId, messages: [], tasks: [], folders: [], message_actions: true, chat_requests: true,
+      task_quick_actions: true, task_planning: true,
       read_through: 0, partner_read_through: 0
     }
     if (!pairId) return content
@@ -495,12 +522,13 @@ export function createApi({
       albumPhotos.get(entry_id).push(photo)
     }
     const rows = all(`SELECT e.*, a.kind AS attachment_kind, a.name, a.mime, a.size, t.sent_at_ms,
-      d.reply_to, d.edited_at_ms, q.created_at_ms, q.note AS task_note, q.due_day, q.due_at_ms,
+      d.reply_to, d.edited_at_ms, r.payload AS chat_request, q.created_at_ms, q.note AS task_note, q.due_day, q.due_at_ms,
       q.assignee_id, q.completed_at_ms, q.completed_by, q.revision AS task_revision,
       p.repeat_rule, p.remind_rule, p.time_zone, p.remind_at_ms
       FROM pair_entries e LEFT JOIN chat_attachments a ON a.entry_id = e.id
       LEFT JOIN chat_message_times t ON t.entry_id = e.id
       LEFT JOIN chat_message_details d ON d.entry_id = e.id
+      LEFT JOIN chat_requests r ON r.entry_id = e.id
       LEFT JOIN task_details q ON q.entry_id = e.id
       LEFT JOIN task_planning p ON p.entry_id = e.id
       WHERE e.pair_id = ? AND e.deleted = 0 AND NOT EXISTS (
@@ -513,6 +541,7 @@ export function createApi({
           if (row.sent_at_ms != null) message.sent_at_ms = row.sent_at_ms
           if (row.reply_to != null) message.reply_to = row.reply_to
           if (row.edited_at_ms != null) message.edited_at_ms = row.edited_at_ms
+          if (row.chat_request != null) message.request = JSON.parse(row.chat_request)
           if (row.attachment_kind) {
             message.caption = row.text
             message.attachment = { kind: row.attachment_kind, name: row.name, mime: row.mime, size: row.size }
@@ -565,8 +594,9 @@ export function createApi({
   }
 
   function visibleMessage(pairId, userId, id) {
-    return get(`SELECT e.id, e.author_id, e.text, a.entry_id AS attachment
+    return get(`SELECT e.id, e.author_id, e.text, a.entry_id AS attachment, r.entry_id AS chat_request
       FROM pair_entries e LEFT JOIN chat_attachments a ON a.entry_id = e.id
+      LEFT JOIN chat_requests r ON r.entry_id = e.id
       WHERE e.pair_id = ? AND e.id = ? AND e.kind = 'message' AND e.deleted = 0
       AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.entry_id = e.id AND h.user_id = ?)`, pairId, id, userId)
   }
@@ -781,10 +811,11 @@ export function createApi({
         if (action === 'message.delete') {
           run("UPDATE pair_entries SET deleted=1, text='' WHERE id=?", id)
           run('DELETE FROM chat_attachments WHERE entry_id=?', id)
+          run('DELETE FROM chat_requests WHERE entry_id=?', id)
           run('DELETE FROM chat_reactions WHERE entry_id=?', id)
           return
         }
-        requireThat(message.attachment == null, 400, 'not_text_message')
+        requireThat(message.attachment == null && message.chat_request == null, 400, 'not_text_message')
         const text = shortText(input.text, 500)
         if (text !== message.text) {
           run('UPDATE pair_entries SET text=? WHERE id=?', text, id)
@@ -802,19 +833,26 @@ export function createApi({
         run('UPDATE pair_entries SET deleted=1 WHERE pair_id=? AND (id=? OR folder_id=?)', pairId, id, id)
         return
       }
-      const kinds = { 'message.add': 'message', 'task.add': 'task', 'folder.add': 'folder', 'idea.add': 'idea' }
+      const kinds = {
+        'message.add': 'message', 'message.request.add': 'message', 'task.add': 'task', 'folder.add': 'folder', 'idea.add': 'idea'
+      }
       requireThat(Object.hasOwn(kinds, action), 400, 'invalid_action')
       const kind = kinds[action]
       const task = kind === 'task' ? taskFields(userId, input) : null
-      const text = task?.[0] ?? shortText(input.text, kind === 'folder' ? 64 : 500)
+      const request = action === 'message.request.add' ? chatRequest(input.request) : null
+      const payload = request === null ? null : JSON.stringify(request)
+      const text = request === null
+        ? task?.[0] ?? shortText(input.text, kind === 'folder' ? 64 : 500)
+        : chatRequestText(request)
       requireThat(typeof input.request_id === 'string' && /^[a-zA-Z0-9-]{16,64}$/.test(input.request_id), 400, 'invalid_request_id')
       const folderId = kind === 'idea' ? id : null
       const replyTo = kind === 'message' ? input.reply_to ?? null : null
       const plan = task === null ? null : readTaskPlan(input, task[2], task[3])
       const checklist = task === null ? null : readChecklist(input.checklist)
       const creationHash = task === null ? null : hash(JSON.stringify(plan || checklist?.length ? [...task, plan, checklist ?? []] : task))
-      const previous = get(`SELECT e.kind,e.text,e.folder_id,d.reply_to,q.creation_hash
+      const previous = get(`SELECT e.kind,e.text,e.folder_id,d.reply_to,q.creation_hash,r.payload
         FROM pair_entries e LEFT JOIN chat_message_details d ON d.entry_id=e.id
+        LEFT JOIN chat_requests r ON r.entry_id=e.id
         LEFT JOIN task_details q ON q.entry_id=e.id
         WHERE e.pair_id=? AND e.author_id=? AND e.request_id=?`,
         pairId, userId, input.request_id)
@@ -824,7 +862,7 @@ export function createApi({
           return
         }
         requireThat(previous.kind === kind && previous.text === text && previous.folder_id === folderId &&
-          previous.reply_to === replyTo &&
+          previous.reply_to === replyTo && previous.payload === payload &&
           !get(`SELECT a.entry_id FROM chat_attachments a JOIN pair_entries e ON e.id=a.entry_id
             WHERE e.pair_id=? AND e.author_id=? AND e.request_id=?`, pairId, userId, input.request_id),
           409, 'request_conflict')
@@ -839,6 +877,7 @@ export function createApi({
       const { id: entryId } = get(`INSERT INTO pair_entries (pair_id,author_id,request_id,kind,text,folder_id)
         VALUES (?,?,?,?,?,?) RETURNING id`, pairId, userId, input.request_id, kind, text, folderId)
       if (kind === 'message') run('INSERT INTO chat_message_times VALUES (?,?)', entryId, now())
+      if (payload !== null) run('INSERT INTO chat_requests VALUES (?,?)', entryId, payload)
       if (task !== null) {
         const [, note, dueDay, dueAt, assigneeId] = task
         run(`INSERT INTO task_details (entry_id, created_at_ms, creation_hash, note, due_day, due_at_ms, assignee_id)

@@ -142,6 +142,7 @@ internal fun ChatScreen(
     partnerReadThrough: Long?,
     onViewLatest: (Long) -> Unit,
     send: suspend (String, List<ChatDraft>, String, Long?) -> ChatSendResult,
+    sendRequest: (suspend (ChatRequest) -> Boolean)?,
     load: suspend (ChatMessage, Int) -> ChatDraft,
     react: suspend (Long, String?) -> Boolean,
     changeMessage: suspend (ChatMessageAction, Long, String?) -> Boolean,
@@ -151,6 +152,7 @@ internal fun ChatScreen(
     val scroll = rememberLazyListState()
     val mediaStore = remember(media) { ChatMediaStore(media) }
     var sources by remember { mutableStateOf(false) }
+    var creatingRequest by remember { mutableStateOf<ChatRequestKind?>(null) }
     var selected by remember { mutableStateOf<Long?>(null) }
     var deleting by remember { mutableStateOf<ChatMessage?>(null) }
     var playing by remember { mutableStateOf<Long?>(null) }
@@ -480,6 +482,7 @@ internal fun ChatScreen(
             if (chatVisible) {
                 focus.clearFocus()
                 sources = false
+                creatingRequest = null
                 selected = null
                 deleting = null
                 visualViewer = null
@@ -522,7 +525,7 @@ internal fun ChatScreen(
     LaunchedEffect(lifecycle, scroll, chatVisible, visibleReceiptHeight) {
         if (chatVisible) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             snapshotFlow {
-                if (sources || visualViewer != null) return@snapshotFlow null
+                if (sources || creatingRequest != null || visualViewer != null) return@snapshotFlow null
                 val info = scroll.layoutInfo
                 val start = info.viewportStartOffset + info.beforeContentPadding
                 val end = info.viewportEndOffset - info.afterContentPadding
@@ -937,7 +940,14 @@ internal fun ChatScreen(
             sources = false
             saveMessage()
         },
+        openRequest = if (sendRequest == null) null else { kind ->
+            sources = false
+            creatingRequest = kind
+        },
     )
+    if (chatVisible && sendRequest != null) creatingRequest?.let { kind ->
+        ChatRequestDialog(kind, close = { creatingRequest = null }, send = sendRequest)
+    }
     deleting?.takeIf { chatVisible }?.let { message ->
         val dismiss = { deleting = null }
         TogetherModal(
@@ -1181,7 +1191,10 @@ private fun ChatBubble(
                                     ChatVisualCard(attachment, preview, loading, inset)
                                 }
                                 else if (!videoNote && attachment != null) AttachmentLabel(attachment, loading)
-                                if (message.text.isNotEmpty()) {
+                                val request = message.request
+                                if (request != null) {
+                                    ChatRequestWidget(request)
+                                } else if (message.text.isNotEmpty()) {
                                     val hasTime = message.sentAtMillis != null || message.receivedAtMillis != null || readByPartner != null
                                     val bottom = if (!videoNote && (hasTime || inlineReactions)) 3.dp else 10.dp
                                     Text(message.text, Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp,
@@ -1216,7 +1229,7 @@ private fun ChatBubble(
                     if (!pending && selected) {
                         ChatReactionPicker(message.mine, message.reactions.firstOrNull { it.mine }?.emoji, onDismiss, react) {
                             ChatMessageMenuAction("ответить", onReply)
-                            if (message.mine && message.attachment == null && message.photos.isEmpty()) {
+                            if (message.mine && message.attachment == null && message.photos.isEmpty() && message.request == null) {
                                 ChatMessageMenuAction("редактировать", onEdit)
                             }
                             ChatMessageMenuAction("удалить", onDelete, destructive = true)

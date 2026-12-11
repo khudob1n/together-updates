@@ -23,11 +23,14 @@ import together.chat.ChatMediaFailure
 import together.chat.ChatMediaKind
 import together.chat.ChatMessage
 import together.chat.ChatReaction
+import together.chat.ChatRequest
 import together.chat.ChatSendResult
 import together.chat.ChatTimeline
 import together.chat.ChatTimelineStorage
 import together.chat.chatNowMillis
 import together.chat.rememberChatTimelineStorage
+import together.chat.toChatRequest
+import together.chat.toJson
 
 internal enum class TaskAssignee(val key: String) {
     Anyone("any"), Me("me"), Partner("partner"),
@@ -66,6 +69,7 @@ internal data class PairChat(
     val pairId: String,
     val messages: List<ChatMessage>,
     val messageActions: Boolean,
+    val chatRequests: Boolean,
     val readThrough: Long?,
     val partnerReadThrough: Long?,
 )
@@ -140,6 +144,7 @@ private fun JsonObject.chatMessage(): ChatMessage {
         photos = photos,
         replyTo = (get("reply_to") as? JsonPrimitive)?.longOrNull,
         edited = (get("edited_at_ms") as? JsonPrimitive)?.longOrNull != null,
+        request = (get("request") as? JsonObject)?.toChatRequest(),
     )
 }
 
@@ -231,6 +236,7 @@ internal class PairContentStore(
                 put("messages", requireNotNull(messageRecords))
                 put("chat_version", chatVersion)
                 put("message_actions", chat?.messageActions ?: false)
+                put("chat_requests", chat?.chatRequests ?: false)
                 put("read_through", chat?.readThrough)
                 put("partner_read_through", chat?.partnerReadThrough)
             }
@@ -278,6 +284,7 @@ internal class PairContentStore(
         chat = PairChat(
             pairId, if (unchanged) messages else tracker.observe(messages, sent?.id, sentAt),
             (response["message_actions"] as? JsonPrimitive)?.booleanOrNull == true,
+            (response["chat_requests"] as? JsonPrimitive)?.booleanOrNull == true,
             readThrough, (response["partner_read_through"] as? JsonPrimitive)?.longOrNull,
         )
         readThrough?.let(tracker::markRead)
@@ -351,6 +358,12 @@ internal class PairContentStore(
         })
         return (response?.get("undo_task_revision") as? JsonPrimitive)?.intOrNull
     }
+
+    suspend fun sendRequest(pairId: String, request: ChatRequest): Boolean = mutateContent(pairId, buildJsonObject {
+        put("pair_id", pairId)
+        put("action", "message.request.add")
+        put("request", request.toJson())
+    }) != null
 
     suspend fun checkTaskItem(pairId: String, taskId: Long, itemId: String, done: Boolean): Boolean =
         mutateContent(pairId, buildJsonObject {

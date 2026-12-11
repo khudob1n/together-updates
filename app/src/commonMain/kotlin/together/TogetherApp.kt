@@ -632,6 +632,15 @@ internal fun TogetherApp(
                                             ChatSendResult(true, id)
                                         }
                                     },
+                                    sendRequest = when {
+                                        chatPair != null && sharedChat.chatRequests -> { request -> content.sendRequest(chatPair, request) }
+                                        demoMode -> { request ->
+                                            messages.add(ChatMessage(++lastLocalMessageId, true, request.summary(),
+                                                sentAtMillis = chatNowMillis(), request = request))
+                                            true
+                                        }
+                                        else -> null
+                                    },
                                     load = { message, position ->
                                         if (chatPair != null) content.loadAttachment(chatPair, message, position)
                                         else localAttachments[message.id]?.getOrNull(position)

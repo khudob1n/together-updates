@@ -378,6 +378,45 @@ test('message replies, edits and deletion follow membership and authorship', { t
   await change(partner, 'message.add', { text: 'поздно', request_id: 'text-message-003', reply_to: id }, 404)
 })
 
+test('pickup and money requests are shared chat cards with validated and retry-safe data', { timeout: 5000 }, async t => {
+  const { api, login } = await fixture(t)
+  const sender = await login('requests-sender@example.test')
+  const partner = await login('requests-partner@example.test')
+  const outsider = await login('requests-outsider@example.test')
+  const { token } = await api('POST', '/pair/invites', undefined, sender)
+  const { pair_id } = await api('POST', '/pair/invites/accept', { token }, partner)
+  const change = (account, action, fields, status) =>
+    api('POST', '/pair/content', { pair_id, action, ...fields }, account, status)
+  const send = (request, request_id, status) => change(sender, 'message.request.add', { request, request_id }, status)
+
+  const pickup = {
+    kind: 'pickup', address: 'Главный вход', latitude: 55.75, longitude: 37.63, note: 'жду у выхода'
+  }
+  const sent = await send(pickup, 'request-pickup-0001')
+  const [message] = sent.messages
+  assert.equal(sent.chat_requests, true)
+  assert.deepEqual(message.request, pickup)
+  assert.match(message.text, /Главный вход/)
+  assert.equal((await send(pickup, 'request-pickup-0001')).messages.length, 1)
+  await send({ ...pickup, longitude: 37.65 }, 'request-pickup-0001', 409)
+  await send({ ...pickup, latitude: null }, 'request-pickup-bad1', 400)
+  await send({ kind: 'pickup' }, 'request-pickup-bad2', 400)
+
+  const money = { kind: 'money', amount_minor: 143599, currency: 'RUB', note: 'на продукты' }
+  await send(money, 'request-money-00001')
+  await send({ ...money, amount_minor: -10 }, 'request-money-bad01', 400)
+  await send({ ...money, currency: 'BAD' }, 'request-money-bad02', 400)
+  const received = await api('GET', '/pair/content', undefined, partner)
+  assert.deepEqual(received.messages.map(item => item.request), [pickup, money])
+  assert.match(received.messages[1].text, /1435,99 RUB/)
+  assert.equal(received.messages[0].mine, false)
+  assert.deepEqual((await api('GET', '/pair/content', undefined, outsider)).messages, [])
+  await change(sender, 'message.edit', { id: message.id, text: 'правка карточки' }, 400)
+  await change(partner, 'message.delete', { id: message.id }, 403)
+  await change(sender, 'message.delete', { id: message.id })
+  assert.deepEqual((await api('GET', '/pair/content', undefined, partner)).messages.map(item => item.request), [money])
+})
+
 test('pair lifecycle, sharing consent, REST and WebSocket, TTL and membership revocation', { timeout: 5000 }, async t => {
   const { api, login, connect, advance, utc } = await fixture(t)
   const a = await login('a@example.test')

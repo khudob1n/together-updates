@@ -60,6 +60,7 @@ internal fun ChatAttachmentSheet(
     existingBytes: Int,
     close: () -> Unit,
     sendAttachments: (List<ChatDraft>, String) -> Unit,
+    openRequest: ((ChatRequestKind) -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
     val caption = remember { TextFieldState(initialText = initialCaption) }
@@ -311,6 +312,18 @@ internal fun ChatAttachmentSheet(
                 if (showReview) {
                     Text("предпросмотр", Modifier.align(Alignment.Center).semantics { heading() },
                         style = MaterialTheme.typography.titleMedium)
+                } else if (openRequest != null && choices.isEmpty()) {
+                    Row(
+                        Modifier.align(Alignment.CenterEnd).padding(start = 44.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        for (kind in ChatRequestKind.entries) {
+                            FilledTonalButton(
+                                onClick = { openRequest(kind) }, enabled = !picking, shape = ControlShape,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) { Text(kind.title, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                        }
+                    }
                 } else {
                     Box(
                         Modifier.align(Alignment.TopCenter).padding(top = 9.dp).size(30.dp, 4.dp)
