@@ -9,10 +9,16 @@ import io.ktor.http.HttpMethod
 import together.chat.ChatDraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 internal data class PairInvitation(val url: String, val code: String?, val codeExpiresAt: Instant?)
 
@@ -35,10 +41,49 @@ internal class Account(
         private set
     var message by mutableStateOf<String?>(null)
         private set
-    private var session by mutableStateOf(initialSession)
+    private var session by mutableStateOf<String?>(null)
     val hasStoredSession get() = session != null
 
     private var deviceId: String? = null
+    private var verifiedAt: Instant? = null
+    private var lastRefreshAttempt: TimeMark? = null
+    private var revision = 0L
+
+    init {
+        val saved = initialSession?.takeIf { it.startsWith('{') }?.let {
+            runCatching { Json.parseToJsonElement(it) as JsonObject }.getOrNull()
+        }
+        session = saved?.text("token") ?: initialSession?.takeUnless { it.startsWith('{') }
+        if (saved != null && session != null) {
+            signedInEmail = saved.text("email")
+            name = saved.text("name")
+            avatarUrl = saved.text("avatar")
+            deviceId = saved.text("device_id")
+            pair = saved["pair"] as? JsonObject
+            verifiedAt = saved.text("verified_at")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        }
+    }
+
+    suspend fun refreshIfNeeded() {
+        val token = session ?: return
+        if (busy) return
+        if (signedInEmail == null) {
+            // Older versions only saved the token. Fetch the profile once to populate the cache.
+            refresh()
+            return
+        }
+        val age = verifiedAt?.let { Clock.System.now() - it }
+        if (age != null && !age.isNegative() && age < 24.hours) return
+        if (lastRefreshAttempt?.elapsedNow()?.let { it < 15.minutes } == true) return
+        lastRefreshAttempt = TimeSource.Monotonic.markNow()
+        try {
+            load(token)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep the cached profile when the network is unavailable.
+        }
+    }
 
     suspend fun refresh() = perform {
         val token = session ?: return@perform
@@ -98,8 +143,10 @@ internal class Account(
         val token = requireNotNull(reply.text("access_token"))
         saveSession(token)
         session = token
-        loadPair(token)
         applyProfile(reply)
+        verifiedAt = Clock.System.now()
+        persistProfile()
+        loadPair(token)
         message = null
     }
 
@@ -113,7 +160,10 @@ internal class Account(
     suspend fun saveName(value: String) = perform {
         val token = session ?: return@perform
         val reply = api.request("me", HttpMethod.Patch, token, buildJsonObject { put("name", value) })
-        name = (reply["user"] as? JsonObject)?.text("name")
+        if (session == token) {
+            name = (reply["user"] as? JsonObject)?.text("name")
+            persistProfile()
+        }
     }
 
     suspend fun invite() = perform {
@@ -148,12 +198,17 @@ internal class Account(
         api.request("pair/membership", HttpMethod.Delete, token)
         pair = null
         invitation = null
+        persistProfile()
     }
 
     private suspend fun load(token: String) {
-        val profile = api.request("me", session = token)
-        loadPair(token)
+        val startedAtRevision = revision
+        val profile = contentRequest { api.request("me", session = it) }
+        if (session != token || revision != startedAtRevision) return
         applyProfile(profile)
+        verifiedAt = Clock.System.now()
+        persistProfile()
+        loadPair(token, startedAtRevision)
     }
 
     private fun applyProfile(reply: JsonObject) {
@@ -164,9 +219,30 @@ internal class Account(
         deviceId = reply.text("device_id")
     }
 
-    private suspend fun loadPair(token: String) {
-        pair = api.request("pair/state", session = token)["pair"] as? JsonObject
+    private suspend fun loadPair(token: String, startedAtRevision: Long = revision) {
+        val snapshot = contentRequest { api.request("pair/state", session = it) }
+        if (session == token && revision == startedAtRevision) applyPair(snapshot)
+    }
+
+    private fun applyPair(snapshot: JsonObject) {
+        val current = snapshot["pair"] as? JsonObject
+        if (current == pair) return
+        pair = current
         if (pair != null) invitation = null
+        persistProfile()
+    }
+
+    private fun persistProfile() {
+        val token = session ?: return
+        saveSession(buildJsonObject {
+            put("token", token)
+            put("email", signedInEmail)
+            put("name", name)
+            put("avatar", avatarUrl)
+            put("device_id", deviceId)
+            put("verified_at", verifiedAt?.toString())
+            pair?.let { put("pair", it) }
+        }.toString())
     }
 
     suspend fun requestContent(command: JsonObject? = null): JsonObject = contentRequest { token ->
@@ -177,11 +253,11 @@ internal class Account(
         api.request("pair/presence", HttpMethod.Post, token)
     }
 
-    suspend fun uploadAttachment(pairId: String, requestId: String, caption: String, draft: ChatDraft): JsonObject =
-        contentRequest { api.uploadAttachment(it, pairId, requestId, caption, draft) }
+    suspend fun uploadAttachments(pairId: String, requestId: String, caption: String, drafts: List<ChatDraft>, replyTo: Long?): JsonObject =
+        contentRequest { api.uploadAttachments(it, pairId, requestId, caption, drafts, replyTo) }
 
-    suspend fun downloadAttachment(pairId: String, id: Long): ByteArray =
-        contentRequest { api.downloadAttachment(it, pairId, id) }
+    suspend fun downloadAttachment(pairId: String, id: Long, position: Int): ByteArray =
+        contentRequest { api.downloadAttachment(it, pairId, id, position) }
 
     private suspend fun <T> contentRequest(request: suspend (String) -> T): T {
         val token = session ?: throw ApiFailure(401, "unauthorized")
@@ -197,13 +273,18 @@ internal class Account(
 
     suspend fun readMapPartner(): MapPartner {
         val token = session ?: return MapPartner()
-        val snapshot = api.request("pair/state", session = token)
-        return if (session == token) snapshot.mapPartner() else MapPartner()
+        val startedAtRevision = revision
+        val snapshot = contentRequest { api.request("pair/state", session = it) }
+        if (session != token) return MapPartner()
+        if (!busy && startedAtRevision == revision) applyPair(snapshot)
+        return snapshot.mapPartner()
     }
 
     private fun clearSession() {
         saveSession(null)
         session = null
+        verifiedAt = null
+        lastRefreshAttempt = null
         deviceId = null
         signedInEmail = null
         name = null
@@ -214,6 +295,7 @@ internal class Account(
 
     private suspend fun perform(action: suspend () -> Unit) {
         if (busy) return
+        revision += 1
         busy = true
         message = null
         try {
@@ -240,6 +322,7 @@ internal class Account(
         } catch (_: Exception) {
             message = "Не удалось подключиться к серверу. Попробуйте снова."
         } finally {
+            revision += 1
             busy = false
         }
     }

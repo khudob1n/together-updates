@@ -45,6 +45,18 @@ export const schema = `
       deleted INTEGER NOT NULL DEFAULT 0, UNIQUE(pair_id, author_id, request_id)
     );
     CREATE INDEX IF NOT EXISTS pair_entries_visible ON pair_entries(pair_id, deleted, id);
+    CREATE TABLE IF NOT EXISTS chat_message_times (
+      entry_id INTEGER PRIMARY KEY REFERENCES pair_entries(id) ON DELETE CASCADE,
+      sent_at_ms INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS chat_message_details (
+      entry_id INTEGER PRIMARY KEY REFERENCES pair_entries(id) ON DELETE CASCADE,
+      reply_to INTEGER REFERENCES pair_entries(id) ON DELETE SET NULL, edited_at_ms INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS chat_message_hidden (
+      entry_id INTEGER NOT NULL REFERENCES pair_entries(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id), PRIMARY KEY (entry_id, user_id)
+    );
     CREATE TABLE IF NOT EXISTS chat_reactions (
       entry_id INTEGER NOT NULL REFERENCES pair_entries(id) ON DELETE CASCADE,
       user_id TEXT NOT NULL REFERENCES users(id), emoji TEXT NOT NULL,
@@ -57,6 +69,17 @@ export const schema = `
     CREATE TABLE IF NOT EXISTS chat_attachment_chunks (
       entry_id INTEGER NOT NULL REFERENCES chat_attachments(entry_id) ON DELETE CASCADE,
       part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (entry_id, part)
+    );
+    CREATE TABLE IF NOT EXISTS chat_album_photos (
+      entry_id INTEGER NOT NULL REFERENCES chat_attachments(entry_id) ON DELETE CASCADE,
+      position INTEGER NOT NULL CHECK (position > 0),
+      name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
+      PRIMARY KEY (entry_id, position)
+    );
+    CREATE TABLE IF NOT EXISTS chat_album_chunks (
+      entry_id INTEGER NOT NULL, position INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL,
+      PRIMARY KEY (entry_id, position, part),
+      FOREIGN KEY (entry_id, position) REFERENCES chat_album_photos(entry_id, position) ON DELETE CASCADE
     );
     CREATE TABLE IF NOT EXISTS location_settings (
       pair_id TEXT NOT NULL, user_id TEXT NOT NULL, enabled_at INTEGER NOT NULL,

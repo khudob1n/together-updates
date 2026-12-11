@@ -62,6 +62,80 @@ async function fixture(t) {
   return { address, api, login, connect, advance: amount => { time += amount }, utc: () => new Date(time).toISOString() }
 }
 
+test('a photo album is received once with one caption and ordered downloads', { timeout: 5000 }, async t => {
+  const { address, api, login } = await fixture(t)
+  const author = await login('author@example.test')
+  const partner = await login('partner@example.test')
+  const { token } = await api('POST', '/pair/invites', undefined, author)
+  const { pair_id } = await api('POST', '/pair/invites/accept', { token }, partner)
+  const url = new URL('/v1/pair/chat/attachment', 'http://' + address)
+  const photos = [Buffer.alloc(512 * 1024 + 7, 42), Buffer.from([8, 9, 10])]
+  const manifest = photos.map((photo, position) => ({
+    name: 'фото-' + (position + 1) + '.jpg', mime: 'image/jpeg', size: photo.length,
+  }))
+  const encoded = Buffer.from(JSON.stringify(manifest))
+  const body = Buffer.concat([encoded, ...photos])
+  const caption = 'общая подпись'
+  function upload(requestId, data) {
+    const metadata = new URLSearchParams({
+      pair_id, request_id: requestId, caption, album_manifest_size: encoded.length,
+    })
+    return fetch(url, {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer ' + author.access_token, 'X-Together-Attachment': metadata.toString() },
+      body: data,
+    })
+  }
+  const malformed = await upload('album-incomplete-1', body.subarray(0, -1))
+  assert.equal(malformed.status, 400)
+  assert.deepEqual((await api('GET', '/pair/content', undefined, partner)).messages, [])
+  const first = await upload('album-complete-1', body)
+  assert.equal(first.status, 200)
+  const { uploaded_message_id: id } = await first.json()
+  const retry = await upload('album-complete-1', body)
+  assert.equal(retry.status, 200)
+  assert.equal((await retry.json()).uploaded_message_id, id)
+  const { messages } = await api('GET', '/pair/content', undefined, partner)
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].caption, caption)
+  assert.equal(messages[0].id, id)
+  assert.deepEqual(messages[0].photos, manifest.map(photo => ({ kind: 'photo', ...photo })))
+  for (const [position, photo] of photos.entries()) {
+    url.search = new URLSearchParams({ pair_id, id })
+    if (position) url.searchParams.set('position', position)
+    const response = await fetch(url, { headers: { Authorization: 'Bearer ' + partner.access_token } })
+    assert.equal(response.status, 200)
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), photo)
+  }
+})
+
+test('message replies, edits and deletion follow membership and authorship', { timeout: 5000 }, async t => {
+  const { api, login } = await fixture(t)
+  const author = await login('writer@example.test')
+  const partner = await login('reader@example.test')
+  const { token } = await api('POST', '/pair/invites', undefined, author)
+  const { pair_id } = await api('POST', '/pair/invites/accept', { token }, partner)
+  const change = (account, action, fields, expected) =>
+    api('POST', '/pair/content', { pair_id, action, ...fields }, account, expected)
+  const original = await change(author, 'message.add', { text: 'первое', request_id: 'text-message-001' })
+  const id = original.messages[0].id
+  const reply = await change(partner, 'message.add', { text: 'ответ', request_id: 'text-message-002', reply_to: id })
+  assert.equal(reply.messages[1].reply_to, id)
+  await change(partner, 'message.edit', { id, text: 'чужая правка' }, 403)
+  const edit = await change(author, 'message.edit', { id, text: 'исправлено' })
+  assert.equal(edit.messages[0].text, 'исправлено')
+  assert.equal(typeof edit.messages[0].edited_at_ms, 'number')
+  await change(partner, 'message.delete', { id }, 403)
+  await change(partner, 'message.hide', { id })
+  const hidden = await change(partner, 'message.hide', { id })
+  assert.equal(hidden.messages.length, 1)
+  assert.equal((await api('GET', '/pair/content', undefined, author)).messages.length, 2)
+  const removed = await change(author, 'message.delete', { id })
+  assert.equal(removed.messages.length, 1)
+  assert.equal(removed.messages[0].reply_to, id)
+  await change(partner, 'message.add', { text: 'поздно', request_id: 'text-message-003', reply_to: id }, 404)
+})
+
 test('pair lifecycle, sharing consent, REST and WebSocket, TTL and membership revocation', { timeout: 5000 }, async t => {
   const { api, login, connect, advance, utc } = await fixture(t)
   const a = await login('a@example.test')
@@ -186,7 +260,7 @@ test('invitation-scoped demo can drive only its own test participant', async t =
   assert.equal((await api('GET', '/pair/state', undefined, phone)).pair, null)
   const last = (await api('POST', '/pair/invites', {}, phone)).token
   await api('POST', '/demo/pair', { token: last }, demo)
-  advance(60 * 60_000)
+  advance(24 * 60 * 60_000)
   await api('PATCH', '/demo/profile', { name: 'Поздно' }, demo, 401)
   t.mock.timers.tick(30_000)
   assert.equal((await api('GET', '/pair/state', undefined, phone)).pair, null)

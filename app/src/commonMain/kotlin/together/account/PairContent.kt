@@ -20,6 +20,11 @@ import together.chat.ChatMediaFailure
 import together.chat.ChatMediaKind
 import together.chat.ChatMessage
 import together.chat.ChatReaction
+import together.chat.ChatSendResult
+import together.chat.ChatTimeline
+import together.chat.ChatTimelineStorage
+import together.chat.chatNowMillis
+import together.chat.rememberChatTimelineStorage
 
 internal data class SharedTask(val id: Long, val text: String, val done: Boolean)
 internal data class PairContent(
@@ -27,6 +32,7 @@ internal data class PairContent(
     val messages: List<ChatMessage>,
     val tasks: List<SharedTask>,
     val folders: List<IdeaFolder>,
+    val messageActions: Boolean,
 )
 
 private fun JsonObject.content(): PairContent {
@@ -39,30 +45,39 @@ private fun JsonObject.content(): PairContent {
             // Local folder IDs are positive. Keep both lists addressable without copying private ideas into the pair.
             IdeaFolder(-it.getValue("id").jsonPrimitive.long, it.getValue("name").jsonPrimitive.content,
                 it.getValue("ideas").jsonArray.map { idea -> idea.jsonPrimitive.content })
-        })
+        },
+        messageActions = (get("message_actions") as? JsonPrimitive)?.booleanOrNull == true,
+    )
 }
 
-private fun JsonObject.chatMessage(): ChatMessage {
-    val attachment = (get("attachment") as? JsonObject)?.let { file ->
-        ChatMediaKind.entries.firstOrNull { it.name.equals(file.text("kind"), ignoreCase = true) }?.let { kind ->
-            ChatAttachment(kind, file.getValue("name").jsonPrimitive.content, file.getValue("mime").jsonPrimitive.content,
-                file.getValue("size").jsonPrimitive.int)
-        }
+private fun JsonObject.chatAttachment(): ChatAttachment? =
+    ChatMediaKind.entries.firstOrNull { it.name.equals(text("kind"), ignoreCase = true) }?.let { kind ->
+        ChatAttachment(kind, getValue("name").jsonPrimitive.content, getValue("mime").jsonPrimitive.content,
+            getValue("size").jsonPrimitive.int)
     }
+
+private fun JsonObject.chatMessage(): ChatMessage {
+    val attachment = (get("attachment") as? JsonObject)?.chatAttachment()
+    val photos = (get("photos") as? JsonArray).orEmpty().map { it.jsonObject.chatAttachment() }
+        .takeIf { it.size >= 2 && it.all { photo -> photo?.kind == ChatMediaKind.Photo } }.orEmpty().filterNotNull()
     return ChatMessage(
         getValue("id").jsonPrimitive.long,
         getValue("mine").jsonPrimitive.boolean,
         (if (attachment == null) text("text") else text("caption")).orEmpty(),
-        attachment,
+        attachment.takeIf { photos.isEmpty() },
         (get("reactions") as? JsonArray).orEmpty().map {
             val reaction = it.jsonObject
             ChatReaction(reaction.getValue("emoji").jsonPrimitive.content, reaction.getValue("count").jsonPrimitive.int,
                 reaction.getValue("mine").jsonPrimitive.boolean)
         },
+        sentAtMillis = (get("sent_at_ms") as? JsonPrimitive)?.longOrNull,
+        photos = photos,
+        replyTo = (get("reply_to") as? JsonPrimitive)?.longOrNull,
+        edited = (get("edited_at_ms") as? JsonPrimitive)?.longOrNull != null,
     )
 }
 
-internal class PairContentStore(private val account: Account) {
+internal class PairContentStore(private val account: Account, private val timelineStorage: ChatTimelineStorage) {
     var data by mutableStateOf<PairContent?>(null)
         private set
     var error by mutableStateOf<String?>(null)
@@ -72,20 +87,54 @@ internal class PairContentStore(private val account: Account) {
     private val lock = Mutex()
     private var pendingCommand: JsonObject? = null
     private var requestId = ""
+    private var timeline by mutableStateOf<ChatTimeline?>(null)
 
-    suspend fun refresh() = lock.withLock {
+    val hasUnreadMessages: Boolean
+        get() {
+            val read = timeline?.readThrough ?: return false
+            return data?.messages?.any { !it.mine && it.id > read } == true
+        }
+
+    fun markChatRead(pairId: String, throughId: Long) {
+        val messages = data?.takeIf { it.pairId == pairId }?.messages ?: return
+        timeline?.takeIf { it.pairId == pairId }?.markRead(messages, throughId)
+    }
+
+    private fun applySnapshot(
+        snapshot: PairContent,
+        sentAt: Long? = null,
+        matchesSent: (ChatMessage) -> Boolean = { false },
+    ): Long? {
+        val pairId = snapshot.pairId
+        if (pairId == null) {
+            timeline = null
+            data = snapshot
+            return null
+        }
+        val tracker = timeline?.takeIf { it.pairId == pairId } ?: ChatTimeline(pairId, timelineStorage)
+        val previousId = data?.takeIf { it.pairId == pairId }?.messages?.lastOrNull()?.id ?: 0L
+        val sent = if (sentAt == null) null else snapshot.messages.singleOrNull {
+            it.id > previousId && it.mine && matchesSent(it)
+        }
+        data = snapshot.copy(messages = tracker.observe(snapshot.messages, sent?.id, sentAt))
+        timeline = tracker
+        return sent?.id
+    }
+
+    suspend fun refresh(reportError: Boolean): Unit = lock.withLock {
         try {
-            data = account.requestContent().content()
+            applySnapshot(account.requestContent().content())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            if (data == null) error = "Не удалось загрузить данные пары. Повторяем подключение."
+            if (reportError && data == null) error = "Не удалось загрузить данные пары. Повторяем подключение."
         }
     }
 
     @OptIn(ExperimentalUuidApi::class)
     suspend fun edit(
         pairId: String, action: String, text: String? = null, id: Long? = null, done: Boolean? = null, emoji: String? = null,
+        replyTo: Long? = null,
     ): Boolean =
         lock.withLock {
             if (data?.pairId != pairId) return@withLock false
@@ -95,6 +144,7 @@ internal class PairContentStore(private val account: Account) {
                 id?.let { put("id", it) }
                 done?.let { put("done", it) }
                 if (action == "message.react") put("emoji", emoji)
+                replyTo?.let { put("reply_to", it) }
             }
             if (pendingCommand != command) {
                 pendingCommand = command
@@ -102,10 +152,12 @@ internal class PairContentStore(private val account: Account) {
             }
             saving = true
             try {
-                data = account.requestContent(buildJsonObject {
+                val sentAt = if (action == "message.add") chatNowMillis() else null
+                val snapshot = account.requestContent(buildJsonObject {
                     command.forEach { (key, value) -> put(key, value) }
                     put("request_id", requestId)
                 }).content()
+                applySnapshot(snapshot, sentAt) { it.attachment == null && it.text == text?.trim() && it.replyTo == replyTo }
                 pendingCommand = null
                 error = null
                 true
@@ -114,6 +166,8 @@ internal class PairContentStore(private val account: Account) {
             } catch (failure: Exception) {
                 error = when ((failure as? ApiFailure)?.code) {
                     "entry_missing" -> "Этот элемент уже удалён."
+                    "not_message_author" -> "Это сообщение может изменить только его автор."
+                    "not_text_message" -> "Редактировать можно только текстовые сообщения."
                     "pair_changed", "no_active_pair" -> "Пара изменилась. Обновляем данные."
                     else -> "Не удалось сохранить. Попробуйте ещё раз."
                 }
@@ -121,32 +175,42 @@ internal class PairContentStore(private val account: Account) {
             } finally { saving = false }
         }
 
-    suspend fun sendAttachment(pairId: String, requestId: String, caption: String, draft: ChatDraft): Boolean =
+    suspend fun sendAttachments(pairId: String, requestId: String, caption: String, drafts: List<ChatDraft>, replyTo: Long?): ChatSendResult =
         lock.withLock {
-            if (data?.pairId != pairId) return@withLock false
+            if (data?.pairId != pairId) return@withLock ChatSendResult(false)
             try {
-                data = account.uploadAttachment(pairId, requestId, caption, draft).content()
+                val sentAt = chatNowMillis()
+                val response = account.uploadAttachments(pairId, requestId, caption, drafts, replyTo)
+                val uploadedId = (response["uploaded_message_id"] as? JsonPrimitive)?.longOrNull
+                val snapshot = response.content()
+                val messageId = applySnapshot(snapshot, sentAt) {
+                    if (uploadedId != null) it.id == uploadedId
+                    else it.attachment == drafts.singleOrNull()?.attachment && it.text == caption.trim()
+                }
                 error = null
-                true
+                ChatSendResult(true, uploadedId ?: messageId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 error = when ((failure as? ApiFailure)?.code) {
                     "file_too_large" -> "Максимальный размер файла — 20 МБ."
+                    "album_too_large" -> "Максимальный размер альбома — 60 МБ."
+                    "invalid_text" -> if (drafts.size > 1) "Для отправки альбомов нужен обновлённый сервер."
+                        else "Не удалось отправить вложение. Попробуйте ещё раз."
                     "attachment_storage_full" -> "Хранилище вложений пары заполнено."
                     "pair_changed", "no_active_pair" -> "Пара изменилась. Обновляем данные."
                     else -> "Не удалось отправить вложение. Попробуйте ещё раз."
                 }
-                false
+                ChatSendResult(false)
             }
         }
 
-    suspend fun loadAttachment(pairId: String, message: ChatMessage): ChatDraft {
-        val attachment = requireNotNull(message.attachment)
+    suspend fun loadAttachment(pairId: String, message: ChatMessage, position: Int): ChatDraft {
+        val attachment = if (message.photos.isEmpty()) requireNotNull(message.attachment) else message.photos[position]
         if (data?.pairId != pairId || attachment.size !in 1..ChatFileLimit) {
             throw ChatMediaFailure("вложение недоступно")
         }
-        val bytes = account.downloadAttachment(pairId, message.id)
+        val bytes = account.downloadAttachment(pairId, message.id, position)
         if (data?.pairId != pairId || bytes.size != attachment.size) {
             throw ChatMediaFailure("не удалось загрузить вложение целиком")
         }
@@ -157,14 +221,15 @@ internal class PairContentStore(private val account: Account) {
 }
 
 @Composable
-internal fun rememberPairContent(account: Account, active: Boolean): PairContentStore {
-    val store = remember(account, account.signedInEmail) { PairContentStore(account) }
+internal fun rememberPairContent(account: Account, active: Boolean, contentVisible: Boolean): PairContentStore {
+    val storage = rememberChatTimelineStorage()
+    val store = remember(account, account.signedInEmail, storage) { PairContentStore(account, storage) }
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(store, owner, active, account.pair?.text("id")) {
+    LaunchedEffect(store, owner, active, contentVisible, account.pair?.text("id")) {
         if (active) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
-                store.refresh()
-                delay(3_000)
+                store.refresh(reportError = contentVisible)
+                delay(if (contentVisible) 3_000 else if (store.data?.pairId == null) 15_000 else 7_000)
             }
         }
     }

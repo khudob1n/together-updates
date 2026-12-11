@@ -23,13 +23,14 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -48,7 +49,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
@@ -63,6 +63,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +85,7 @@ import together.ui.rememberAvatar
 import together.ui.accentIconTint
 import together.ui.togetherTypography
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 import together.account.rememberPairContent
 import together.account.rememberPairPresence
@@ -93,12 +95,16 @@ import together.account.MapPartner
 import together.account.PartnerMapPoint
 import together.account.rememberMapPartner
 import together.chat.ChatComposer
+import together.chat.ChatSendResult
 import together.chat.ChatDraft
+import together.chat.ChatDraftBytesLimit
 import together.chat.ChatMedia
 import together.chat.ChatMediaFailure
 import together.chat.ChatMessage
+import together.chat.ChatMessageAction
 import together.chat.ChatReaction
 import together.chat.ChatScreen
+import together.chat.chatNowMillis
 
 private enum class Appearance(val key: String, val accent: Color, val dark: Boolean) {
     BlueLight("blue-light", Color(0xFF2352E5), false),
@@ -130,6 +136,29 @@ private data class Palette(val appearance: Appearance) {
 private val LocalPalette = staticCompositionLocalOf { Palette(Appearance.BlueLight) }
 internal val ControlShape = SquircleShape(18.dp)
 internal val CardShape = SquircleShape(24.dp)
+
+@Composable
+internal fun filledInputColors(): TextFieldColors {
+    val colors = MaterialTheme.colorScheme
+    return TextFieldDefaults.colors(
+        focusedContainerColor = lerp(colors.secondaryContainer, colors.primary, .12f),
+        unfocusedContainerColor = colors.secondaryContainer,
+        disabledContainerColor = colors.surface,
+        focusedIndicatorColor = Color.Transparent,
+        unfocusedIndicatorColor = Color.Transparent,
+        disabledIndicatorColor = Color.Transparent,
+        errorIndicatorColor = Color.Transparent,
+    )
+}
+
+internal fun screenEdgeFade(background: Color, fromBottom: Boolean = false): Brush {
+    val edge = background.copy(alpha = .94f)
+    val middle = background.copy(alpha = .80f)
+    val clear = background.copy(alpha = 0f)
+    return if (fromBottom) Brush.verticalGradient(0f to clear, .38f to middle, 1f to edge)
+    else Brush.verticalGradient(0f to edge, .62f to middle, 1f to clear)
+}
+
 private val TabMotion = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessMedium,
@@ -143,18 +172,18 @@ private class IconPart(color: Color, outline: Path.() -> Unit) {
 }
 
 private enum class Tab(val title: String, val icon: DrawableResource, color: Color, vararg val parts: IconPart) {
-    Chat("чат", Res.drawable.tab_chat, Color.White, IconPart(Color(0xFF2352E5)) {
-        for (x in listOf(46.5f, 72f, 96.5f)) addOval(Rect(x - 7.7f, 59.7f, x + 7.7f, 75.8f))
+    Profile("профиль", Res.drawable.tab_profile, Color(0xFFC08AFF), IconPart(Color(0xFFFFB179)) {
+        addOval(Rect(38.3f, 16f, 101.5f, 81f))
     }),
-    Tasks("задачи", Res.drawable.tab_tasks, Color(0xFF66F446)),
-    Map("карта", Res.drawable.tab_map, Color(0xFFFFD34E),
-        IconPart(Color(0xFF50EE83)) { addRect(Rect(0f, 0f, 43f, 144f)) },
-        IconPart(Color(0xFF45DCFF)) { addRect(Rect(100f, 0f, 144f, 144f)) }),
     Ideas("идеи", Res.drawable.tab_ideas, Color(0xFFFFD323), IconPart(Color(0xFF7FC7F2)) {
         addRect(Rect(0f, 102f, 144f, 144f))
     }),
-    Profile("профиль", Res.drawable.tab_profile, Color(0xFFC08AFF), IconPart(Color(0xFFFFB179)) {
-        addOval(Rect(38.3f, 16f, 101.5f, 81f))
+    Map("карта", Res.drawable.tab_map, Color(0xFFFFD34E),
+        IconPart(Color(0xFF50EE83)) { addRect(Rect(0f, 0f, 43f, 144f)) },
+        IconPart(Color(0xFF45DCFF)) { addRect(Rect(100f, 0f, 144f, 144f)) }),
+    Tasks("задачи", Res.drawable.tab_tasks, Color(0xFF66F446)),
+    Chat("чат", Res.drawable.tab_chat, Color.White, IconPart(Color(0xFF2352E5)) {
+        for (x in listOf(46.5f, 72f, 96.5f)) addOval(Rect(x - 7.7f, 59.7f, x + 7.7f, 75.8f))
     });
 
     val tint = accentIconTint(color, vivid = true)
@@ -206,7 +235,8 @@ internal fun TogetherApp(
             if (demoMode) add(ChatMessage(1, false, "встречаемся в саду у реки в 12:00?"))
         }
     }
-    val localAttachments = remember(demoMode, account.signedInEmail) { mutableMapOf<Long, ChatDraft>() }
+    var lastLocalMessageId by remember(messages) { mutableLongStateOf(messages.lastOrNull()?.id ?: 0L) }
+    val localAttachments = remember(demoMode, account.signedInEmail) { mutableMapOf<Long, List<ChatDraft>>() }
     val tasks = remember(demoMode, account.signedInEmail) {
         mutableStateListOf<Pair<String, Boolean>>().apply {
             if (demoMode) addAll(listOf("подтвердить место встречи" to true, "собрать корзину для пикника" to false))
@@ -224,7 +254,11 @@ internal fun TogetherApp(
                 val ideasAccountKey = account.signedInEmail.takeUnless { demoMode } ?: "demo"
                 var openIdeaFolder by rememberSaveable(ideasAccountKey) { mutableStateOf<Long?>(null) }
                 var creatingIdeaFolder by rememberSaveable(ideasAccountKey) { mutableStateOf(false) }
-                val content = rememberPairContent(account, !demoMode && tab in listOf(Tab.Chat, Tab.Tasks, Tab.Ideas))
+                val content = rememberPairContent(
+                    account,
+                    active = !demoMode,
+                    contentVisible = tab == Tab.Chat || tab == Tab.Tasks || tab == Tab.Ideas,
+                )
                 val presence = rememberPairPresence(account, !demoMode, tab == Tab.Chat)
                 val snapshot = content.data.takeUnless { demoMode }
                 val sharedPair = snapshot?.pairId
@@ -253,15 +287,22 @@ internal fun TogetherApp(
                         drawRect(palette.background, alpha = mapCover)
                     })
                     var headerHeight by remember { mutableIntStateOf(0) }
+                    var tabBarHeight by remember { mutableIntStateOf(0) }
                     val density = LocalDensity.current
                     val topSpace = if (headerHeight == 0) 96.dp else with(density) { headerHeight.toDp() }
-                    Column(
-                        Modifier.fillMaxSize().windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-                        ),
+                    val keyboard = WindowInsets.ime.getBottom(density) > 0
+                    val bottomSpace = when {
+                        keyboard -> 0.dp
+                        tabBarHeight == 0 -> 82.dp
+                        else -> with(density) { tabBarHeight.toDp() }
+                    }
+                    val safeEdges = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                    Box(
+                        Modifier.fillMaxSize().windowInsetsPadding(safeEdges)
+                            .then(if (tab == Tab.Chat) Modifier.imePadding() else Modifier),
                     ) {
                         tabTransition.AnimatedContent(
-                            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                            modifier = Modifier.fillMaxSize().clipToBounds(),
                             transitionSpec = {
                                 val forward = targetState.ordinal > initialState.ordinal
                                 val leftToRight = layoutDirection == LayoutDirection.Ltr
@@ -282,25 +323,40 @@ internal fun TogetherApp(
                                         ChatScreen(
                                             messages = if (sharedPair != null) snapshot.messages else messages,
                                             topSpace = topSpace,
+                                            bottomSpace = bottomSpace,
                                             composer = chatComposer,
                                             media = chatMedia,
                                             shared = sharedPair != null || demoMode,
-                                            send = { text, draft, requestId ->
+                                            chatVisible = tab == Tab.Chat,
+                                            hasUnreadMessages = sharedPair != null && content.hasUnreadMessages,
+                                            onViewLatest = { id ->
+                                                if (sharedPair != null) content.markChatRead(sharedPair, id)
+                                            },
+                                            send = { text, drafts, requestId, replyTo ->
                                                 if (sharedPair != null) {
-                                                    if (draft == null) content.edit(sharedPair, "message.add", text)
-                                                    else content.sendAttachment(sharedPair, requestId, text, draft)
+                                                    if (replyTo != null && !snapshot.messageActions) {
+                                                        throw ChatMediaFailure("для ответов нужно обновить сервер")
+                                                    }
+                                                    if (drafts.isEmpty()) ChatSendResult(content.edit(sharedPair, "message.add", text, replyTo = replyTo))
+                                                    else content.sendAttachments(sharedPair, requestId, text, drafts, replyTo)
                                                 } else {
-                                                    if (draft != null && localAttachments.values.sumOf { it.attachment.size } +
-                                                        draft.attachment.size > 60 * 1024 * 1024
+                                                    if (drafts.isNotEmpty() && localAttachments.values.sumOf { files ->
+                                                            files.sumOf { it.attachment.size }
+                                                        } + drafts.sumOf { it.attachment.size } > ChatDraftBytesLimit
                                                     ) throw ChatMediaFailure("хранилище вложений этого чата заполнено")
-                                                    val id = (messages.lastOrNull()?.id ?: 0L) + 1
-                                                    if (draft != null) localAttachments[id] = draft
-                                                    messages.add(ChatMessage(id, true, text, draft?.attachment))
+                                                    val id = ++lastLocalMessageId
+                                                    if (drafts.isNotEmpty()) localAttachments[id] = drafts
+                                                    messages.add(ChatMessage(id, true, text, drafts.singleOrNull()?.attachment,
+                                                        sentAtMillis = chatNowMillis(),
+                                                        photos = if (drafts.size > 1) drafts.map { it.attachment } else emptyList(),
+                                                        replyTo = replyTo))
+                                                    ChatSendResult(true, id)
                                                 }
                                             },
-                                            load = { message ->
-                                                if (sharedPair != null) content.loadAttachment(sharedPair, message)
-                                                else localAttachments[message.id] ?: throw ChatMediaFailure("вложение недоступно")
+                                            load = { message, position ->
+                                                if (sharedPair != null) content.loadAttachment(sharedPair, message, position)
+                                                else localAttachments[message.id]?.getOrNull(position)
+                                                    ?: throw ChatMediaFailure("вложение недоступно")
                                             },
                                             react = { id, emoji ->
                                                 if (sharedPair != null) content.edit(sharedPair, "message.react", id = id, emoji = emoji)
@@ -312,10 +368,27 @@ internal fun TogetherApp(
                                                     index >= 0
                                                 }
                                             },
+                                            changeMessage = { action, id, text ->
+                                                if (sharedPair != null) {
+                                                    if (!snapshot.messageActions) throw ChatMediaFailure("для действий с сообщениями нужно обновить сервер")
+                                                    content.edit(sharedPair, action.apiAction, text = text, id = id)
+                                                } else {
+                                                    val index = messages.indexOfFirst { it.id == id }
+                                                    if (index >= 0) {
+                                                        if (action == ChatMessageAction.Edit) {
+                                                            messages[index] = messages[index].copy(text = requireNotNull(text), edited = true)
+                                                        } else {
+                                                            messages.removeAt(index)
+                                                            localAttachments.remove(id)
+                                                        }
+                                                    }
+                                                    index >= 0
+                                                }
+                                            },
                                         )
                                     }
                                     Tab.Tasks -> Tasks(if (sharedPair != null) snapshot.tasks.map { it.text to it.done } else tasks,
-                                        topSpace, add = { text ->
+                                        topSpace, bottomSpace, add = { text ->
                                             if (sharedPair != null) content.edit(sharedPair, "task.add", text)
                                             else tasks.add(text to false)
                                         }) { index ->
@@ -335,9 +408,10 @@ internal fun TogetherApp(
                                         creating = creatingIdeaFolder,
                                         onCreateDismiss = { creatingIdeaFolder = false },
                                         topSpace = topSpace,
+                                        bottomSpace = bottomSpace,
                                         border = BorderStroke(1.dp, palette.border),
                                     )
-                                    Tab.Profile -> Profile(displayName, avatar, topSpace, save = {
+                                    Tab.Profile -> Profile(displayName, avatar, topSpace, bottomSpace, save = {
                                         if (!demoMode && onProfileNameChanged != null) onProfileNameChanged(it) else name = it
                                     }, extras = {
                                         AppearanceMenu(appearance) { chosen ->
@@ -364,7 +438,19 @@ internal fun TogetherApp(
                                 }
                             }
                         }
-                        TogetherTabBar(tab) { tab = it }
+                    }
+                    if (!keyboard) {
+                        Box(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                .background(screenEdgeFade(palette.background, fromBottom = true))
+                                .windowInsetsPadding(safeEdges),
+                        ) {
+                            TogetherTabBar(
+                                tab,
+                                !demoMode && content.hasUnreadMessages,
+                                Modifier.onSizeChanged { tabBarHeight = it.height },
+                            ) { tab = it }
+                        }
                     }
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(bottom = 94.dp))
@@ -386,13 +472,7 @@ internal fun TogetherApp(
                     Box(
                         Modifier.fillMaxWidth()
                             .onSizeChanged { headerHeight = it.height }
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to palette.background.copy(alpha = .94f),
-                                    .62f to palette.background.copy(alpha = .80f),
-                                    1f to palette.background.copy(alpha = 0f),
-                                ),
-                            )
+                            .background(screenEdgeFade(palette.background))
                             .statusBarsPadding(),
                     ) {
                         tabTransition.AnimatedContent(
@@ -400,62 +480,50 @@ internal fun TogetherApp(
                         ) { screen ->
                             Box(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 22.dp)) {
                                 val chatPartner = presence?.partner
+                                val savedPartner = account.pair?.get("partner") as? JsonObject
                                 val chatName = when {
                                     demoMode -> "Саша"
                                     presence != null -> chatPartner?.name
-                                    else -> (account.pair?.get("partner") as? JsonObject)?.let {
+                                    else -> savedPartner?.let {
                                         it.text("name")?.takeIf(String::isNotBlank) ?: "партнёр"
                                     }
                                 }
                                 if (screen == Tab.Chat && chatName != null) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth()
+                                    val photo = rememberAvatar(
+                                        (chatPartner?.avatarUrl ?: savedPartner?.text("avatar_url")).takeUnless { demoMode },
+                                    )
+                                    Row(
+                                        modifier = Modifier.align(Alignment.Center)
                                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                                             .padding(horizontal = 24.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(chatName, Modifier.semantics { heading() }, color = palette.ink,
-                                            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                                        val status = if (demoMode) "демо-партнёр" else chatPartner?.statusLabel()
-                                        status?.let {
-                                            Text(it, color = palette.muted, style = MaterialTheme.typography.labelMedium,
-                                                textAlign = TextAlign.Center)
+                                        Avatar(chatName, photo, Modifier.size(48.dp))
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Text(chatName, Modifier.semantics { heading() }, color = palette.ink,
+                                                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                            val status = if (demoMode) "демо-партнёр" else chatPartner?.statusLabel()
+                                            status?.let {
+                                                Text(it, color = palette.muted, style = MaterialTheme.typography.labelMedium,
+                                                    textAlign = TextAlign.Center)
+                                            }
                                         }
                                     }
                                 } else {
                                     Text(
                                         screen.title,
                                         modifier = Modifier.fillMaxWidth()
-                                            .padding(horizontal = if (screen == Tab.Ideas || screen == Tab.Profile) 76.dp else 0.dp),
+                                            .padding(horizontal = if (screen == Tab.Ideas) 76.dp else 0.dp),
                                         color = palette.ink,
                                         style = MaterialTheme.typography.displaySmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         textAlign = TextAlign.Center,
                                     )
-                                }
-                                if (screen == Tab.Profile && tab == Tab.Profile && !demoMode && account.pair == null) {
-                                    FilledTonalIconButton(
-                                        onClick = { scope.launch { account.invite() } },
-                                        enabled = !account.busy,
-                                        modifier = Modifier.align(Alignment.CenterEnd)
-                                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                                            .padding(horizontal = 24.dp)
-                                            .size(48.dp)
-                                            .semantics { contentDescription = "создать код пары" },
-                                        shape = SquircleShape(16.dp),
-                                    ) {
-                                        val tint = LocalContentColor.current
-                                        Canvas(Modifier.size(24.dp)) {
-                                            val half = size.width / 2
-                                            val margin = 4.dp.toPx()
-                                            val end = size.width - margin
-                                            val stroke = 2.dp.toPx()
-                                            drawLine(tint, Offset(margin, half), Offset(end, half), stroke, StrokeCap.Round)
-                                            drawLine(tint, Offset(half, margin), Offset(half, end), stroke, StrokeCap.Round)
-                                        }
-                                    }
                                 }
                                 if (screen == Tab.Ideas && tab == Tab.Ideas) {
                                     val back = openIdeaFolder != null
@@ -503,42 +571,81 @@ private fun AppearanceMenu(current: Appearance, onSelect: (Appearance) -> Unit) 
                             SquircleShape(5.dp)
                         ))
                     },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.accentSurface, selectedLabelColor = palette.ink))
+                    border = null,
+                    colors = FilterChipDefaults.filterChipColors(containerColor = palette.background,
+                        selectedContainerColor = palette.accentSurface, selectedLabelColor = palette.ink))
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(false to "светлая", true to "тёмная").forEach { (dark, label) ->
                 FilterChip(selected = current.dark == dark,
                     onClick = { select(dark, current.key.startsWith("pink")) }, label = { Text(label) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.accentSurface, selectedLabelColor = palette.ink))
+                    border = null,
+                    colors = FilterChipDefaults.filterChipColors(containerColor = palette.background,
+                        selectedContainerColor = palette.accentSurface, selectedLabelColor = palette.ink))
             }
         }
     }
 }
 
 @Composable
-private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
-    val tabs = Tab.entries
+private fun TogetherTabBar(selectedTab: Tab, chatUnread: Boolean, modifier: Modifier, onSelect: (Tab) -> Unit) {
+    val inactiveColor = inactiveTabIconColor()
+    val inactiveTint = remember(inactiveColor) { accentIconTint(inactiveColor) }
+    TogetherTabs(Tab.entries, selectedTab, Tab::title, onSelect, modifier, hasBadge = { it == Tab.Chat && chatUnread }) { tab, selected, iconModifier ->
+        val icon = painterResource(tab.icon)
+        Image(
+            painter = if (selected) remember(icon, tab) { SelectedTabPainter(tab, icon) } else icon,
+            contentDescription = null,
+            modifier = iconModifier,
+            colorFilter = if (selected) null else inactiveTint,
+        )
+    }
+}
+
+@Composable
+internal fun inactiveTabIconColor(): Color =
+    if (LocalPalette.current.appearance.dark) Color(0xFFA8A8A8) else Color(0xFF707070)
+
+@Composable
+internal fun <T> TogetherTabs(
+    tabs: List<T>,
+    selectedTab: T,
+    title: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selectDuringDrag: Boolean = true,
+    onSelectionSettled: ((T) -> Unit)? = null,
+    hasBadge: (T) -> Boolean = { false },
+    icon: @Composable (T, Boolean, Modifier) -> Unit,
+) {
     val tabShape = SquircleShape(20.dp)
     val tabSpacing = 4.dp
     val tabHeight = 52.dp
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val palette = LocalPalette.current
-    val inactiveIconColor = if (palette.appearance.dark) Color(0xFFA8A8A8) else Color(0xFF707070)
-    val inactiveIconTint = remember(inactiveIconColor) { accentIconTint(inactiveIconColor) }
+    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     var draggedIndex by remember { mutableStateOf<Float?>(null) }
     val selectTab by rememberUpdatedState(onSelect)
     val animatedIndex by animateFloatAsState(
-        targetValue = draggedIndex ?: selectedTab.ordinal.toFloat(),
+        targetValue = draggedIndex ?: selectedIndex.toFloat(),
         animationSpec = if (draggedIndex == null) TabMotion else snap(),
         label = "Active tab indicator",
     )
     val indicatorIndex = draggedIndex ?: animatedIndex
+    val highlightedIndex = draggedIndex?.roundToInt() ?: selectedIndex
+    if (onSelectionSettled != null) {
+        val settled by rememberUpdatedState(onSelectionSettled)
+        LaunchedEffect(selectedTab) {
+            snapshotFlow { draggedIndex == null && abs(animatedIndex - selectedIndex) < .005f }.first { it }
+            settled(selectedTab)
+        }
+    }
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         shape = SquircleShape(32.dp),
         color = palette.panel,
-        border = BorderStroke(1.dp, palette.border),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp)) {
             val tabWidth = ((maxWidth - tabSpacing * (tabs.size - 1)) / tabs.size)
@@ -551,7 +658,7 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                     .graphicsLayer {
                         val index = indicatorIndex.coerceIn(0f, tabs.lastIndex.toFloat())
                         translationX = stride.toPx() * if (isRtl) -index else index
-                        val distance = abs(indicatorIndex - (draggedIndex ?: selectedTab.ordinal.toFloat()))
+                        val distance = abs(indicatorIndex - (draggedIndex ?: selectedIndex.toFloat()))
                         val arrival = (1f - distance / .25f).coerceIn(0f, 1f)
                         val pulse = 4f * arrival * (1f - arrival)
                         scaleY = 1f + .022f * pulse * pulse
@@ -560,20 +667,23 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
             )
             Row(
                 modifier = Modifier.fillMaxWidth().selectableGroup()
-                    .pointerInput(tabWidth, stride, isRtl) {
-                        fun dragTo(x: Float) {
+                    .pointerInput(tabs, tabWidth, stride, isRtl, enabled, selectDuringDrag) {
+                        if (!enabled) return@pointerInput
+                        fun dragTo(x: Float): Int {
                             val distanceFromStart = if (isRtl) size.width - x else x
                             val index = ((distanceFromStart - tabWidth.toPx() / 2f) / stride.toPx())
                                 .coerceIn(0f, tabs.lastIndex.toFloat())
                             val nearest = index.roundToInt()
-                            if (draggedIndex?.roundToInt() != nearest) selectTab(tabs[nearest])
+                            if (selectDuringDrag && draggedIndex?.roundToInt() != nearest) selectTab(tabs[nearest])
                             draggedIndex = index
+                            return nearest
                         }
                         detectDragGestures(
                             orientationLock = Orientation.Horizontal,
                             onDrag = { change, _ -> dragTo(change.position.x) },
                             onDragEnd = { up ->
-                                dragTo(up.position.x)
+                                val nearest = dragTo(up.position.x)
+                                if (!selectDuringDrag) selectTab(tabs[nearest])
                                 draggedIndex = null
                             },
                             onDragCancel = { draggedIndex = null },
@@ -582,13 +692,15 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(tabSpacing),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                tabs.forEach { item ->
+                tabs.forEachIndexed { index, item ->
                     val selected = item == selectedTab
-                    val emphasis = if (selected) {
-                        (1f - abs(indicatorIndex - item.ordinal)).coerceIn(0f, 1f)
+                    val highlighted = index == highlightedIndex
+                    val unread = hasBadge(item) && !selected
+                    val emphasis = if (highlighted) {
+                        (1f - abs(indicatorIndex - index)).coerceIn(0f, 1f)
                     } else 0f
                     val iconSelection by animateFloatAsState(
-                        targetValue = if (selected) 1f else 0f,
+                        targetValue = if (highlighted) 1f else 0f,
                         animationSpec = TabMotion,
                         label = "Tab icon emphasis",
                     )
@@ -599,18 +711,19 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                             .clip(tabShape)
                             .selectable(
                                 selected = selected,
+                                enabled = enabled,
                                 interactionSource = null,
                                 indication = null,
                                 role = Role.Tab,
                                 onClick = { onSelect(item) },
                             )
-                            .semantics { contentDescription = item.title },
+                            .semantics {
+                                contentDescription = title(item)
+                                if (unread) stateDescription = "есть непрочитанные сообщения"
+                            },
                     ) {
-                        val icon = painterResource(item.icon)
-                        Image(
-                            painter = if (selected) remember(icon, item) { SelectedTabPainter(item, icon) } else icon,
-                            contentDescription = null,
-                            modifier = Modifier
+                        icon(
+                            item, highlighted, Modifier
                                 .align(Alignment.Center)
                                 .size(26.dp)
                                 .graphicsLayer {
@@ -620,10 +733,17 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                                     scaleY = scale
                                     translationY = -6.dp.toPx() * progress
                                 },
-                            colorFilter = if (selected) null else inactiveIconTint,
                         )
+                        if (unread) {
+                            Box(
+                                Modifier.align(Alignment.Center)
+                                    .offset(x = 13.dp, y = (-12).dp)
+                                    .size(10.dp)
+                                    .background(palette.appearance.accent, CircleShape),
+                            )
+                        }
                         Text(
-                            item.title,
+                            title(item),
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = 5.dp)
@@ -652,7 +772,7 @@ internal fun EntryField(label: String, action: String, modifier: Modifier, submi
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedTextField(
+        TextField(
             value = draft,
             onValueChange = { draft = it.take(500) },
             enabled = !sending,
@@ -660,6 +780,7 @@ internal fun EntryField(label: String, action: String, modifier: Modifier, submi
             label = { Text(label) },
             singleLine = true,
             shape = ControlShape,
+            colors = filledInputColors(),
         )
         Button(
             enabled = !sending && draft.isNotBlank(),
@@ -677,36 +798,62 @@ internal fun EntryField(label: String, action: String, modifier: Modifier, submi
 }
 
 @Composable
-private fun Tasks(tasks: List<Pair<String, Boolean>>, topSpace: Dp, add: suspend (String) -> Boolean, toggle: (Int) -> Unit) {
-    val palette = LocalPalette.current
-    Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+internal fun ListWithEntry(
+    topSpace: Dp,
+    bottomSpace: Dp,
+    label: String,
+    add: suspend (String) -> Boolean,
+    rows: LazyListScope.() -> Unit,
+) {
+    var entryHeight by remember { mutableIntStateOf(0) }
+    val entrySpace = if (entryHeight == 0) 56.dp else with(LocalDensity.current) { entryHeight.toDp() }
+    Box(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topSpace, bottom = 8.dp),
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topSpace,
+                bottom = bottomSpace + entrySpace + 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item {
-                val status = if (tasks.isEmpty()) "пока нет задач"
-                else "выполнено ${tasks.count { it.second }} из ${tasks.size}"
-                Text(status, Modifier.padding(bottom = 4.dp), color = palette.label)
-            }
-            items(tasks.withIndex().sortedBy { it.value.second }) { (index, task) ->
-                val (title, checked) = task
-                Surface(color = palette.panel, shape = ControlShape, border = BorderStroke(1.dp, palette.border)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .toggleable(value = checked, role = Role.Checkbox, onValueChange = { toggle(index) })
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Checkbox(checked, onCheckedChange = null)
-                        Text(title, color = if (checked) palette.muted else palette.ink)
-                    }
+            content = rows,
+        )
+        EntryField(
+            label, "добавить",
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottomSpace)
+                .onSizeChanged { entryHeight = it.height }.padding(horizontal = 24.dp),
+            add,
+        )
+    }
+}
+
+@Composable
+private fun Tasks(
+    tasks: List<Pair<String, Boolean>>,
+    topSpace: Dp,
+    bottomSpace: Dp,
+    add: suspend (String) -> Boolean,
+    toggle: (Int) -> Unit,
+) {
+    val palette = LocalPalette.current
+    ListWithEntry(topSpace, bottomSpace, "новая задача", add) {
+        item {
+            val status = if (tasks.isEmpty()) "пока нет задач"
+            else "выполнено ${tasks.count { it.second }} из ${tasks.size}"
+            Text(status, Modifier.padding(bottom = 4.dp), color = palette.label)
+        }
+        items(tasks.withIndex().sortedBy { it.value.second }) { (index, task) ->
+            val (title, checked) = task
+            Surface(color = palette.panel, shape = ControlShape, border = BorderStroke(1.dp, palette.border)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .toggleable(value = checked, role = Role.Checkbox, onValueChange = { toggle(index) })
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Checkbox(checked, onCheckedChange = null)
+                    Text(title, color = if (checked) palette.muted else palette.ink)
                 }
             }
         }
-        EntryField("новая задача", "добавить", Modifier.padding(horizontal = 24.dp), add)
     }
 }
 
@@ -727,12 +874,19 @@ internal fun ProfileSection(title: String?, content: @Composable ColumnScope.() 
 }
 
 @Composable
-private fun Profile(name: String, avatar: ImageBitmap?, topSpace: Dp, save: (String) -> Unit, extras: @Composable () -> Unit) {
+private fun Profile(
+    name: String,
+    avatar: ImageBitmap?,
+    topSpace: Dp,
+    bottomSpace: Dp,
+    save: (String) -> Unit,
+    extras: @Composable () -> Unit,
+) {
     var editing by remember(name) { mutableStateOf(false) }
     var draft by remember(name) { mutableStateOf(name) }
     Column(
         modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
-            .padding(start = 24.dp, end = 24.dp, top = topSpace, bottom = 8.dp),
+            .padding(start = 24.dp, end = 24.dp, top = topSpace, bottom = bottomSpace + 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ProfileSection(title = null) {
@@ -750,13 +904,14 @@ private fun Profile(name: String, avatar: ImageBitmap?, topSpace: Dp, save: (Str
                 }
             }
             if (editing) {
-                OutlinedTextField(
+                TextField(
                     value = draft,
                     onValueChange = { draft = it },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("имя") },
                     singleLine = true,
                     shape = ControlShape,
+                    colors = filledInputColors(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(

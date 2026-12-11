@@ -20,7 +20,11 @@
     <key>NSMicrophoneUsageDescription</key>
     <string>чтобы записывать голосовые сообщения и звук для видео в чате</string>
     <key>NSCameraUsageDescription</key>
-    <string>чтобы записывать видео для чата по твоему нажатию</string>
+    <string>Камера нужна, чтобы снимать фото и видео для чата Together.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Together показывает разрешённые фото и видео, чтобы ты мог прикрепить их к сообщению.</string>
+    <key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+    <true/>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
 </dict>

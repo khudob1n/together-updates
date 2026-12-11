@@ -1,11 +1,11 @@
 package together.chat
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -19,12 +19,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import together.ControlShape
 
 @Composable
 internal fun RecordingControl(
@@ -37,9 +39,14 @@ internal fun RecordingControl(
     onLock: () -> Unit,
     onCancel: () -> Unit,
     onRelease: () -> Unit,
-    onStop: () -> Unit,
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val tap by rememberUpdatedState { if (enabled) { if (locked) onStop() else if (!active) onSwitch() } }
+    val tap by rememberUpdatedState {
+        if (enabled) {
+            if (locked) onSend() else if (!active) onSwitch()
+        }
+    }
     val hold by rememberUpdatedState { if (enabled && !active) onStart(false) }
     val lock by rememberUpdatedState(onLock)
     val cancel by rememberUpdatedState(onCancel)
@@ -48,16 +55,26 @@ internal fun RecordingControl(
     val canStart by rememberUpdatedState(enabled && !active)
     val haptic = LocalHapticFeedback.current
     val colors = MaterialTheme.colorScheme
+    val accent = composerAccent()
+    val label = when {
+        locked -> "отправить запись"
+        video -> "видеосообщение"
+        else -> "голосовое сообщение"
+    }
 
     Surface(
-        modifier = Modifier.padding(vertical = 4.dp).size(48.dp)
+        modifier = modifier.size(48.dp)
             .semantics {
                 role = Role.Button
-                contentDescription = if (locked) "завершить запись" else if (video) "видеокружок" else "голосовое сообщение"
+                contentDescription = label
                 if (enabled) {
-                    onClick(label = if (locked) "завершить запись" else "переключить голос и видео") { tap(); true }
+                    onClick(label = when {
+                        locked -> label
+                        video -> "переключить на голосовое сообщение"
+                        else -> "переключить на видеосообщение"
+                    }) { tap(); true }
                     if (!active) onLongClick("начать запись без удержания") { onStart(true); true }
-                }
+                } else disabled()
             }
             .pointerInput(haptic) {
                 awaitEachGesture {
@@ -120,12 +137,27 @@ internal fun RecordingControl(
                     }
                 }
             },
-        shape = CircleShape,
-        color = if (active) colors.error else if (video) colors.secondaryContainer else colors.surface,
-        contentColor = if (active) colors.onError else if (video) colors.onSecondaryContainer else colors.onSurface,
+        shape = ControlShape,
+        color = when {
+            locked -> colors.primary
+            active -> colors.error
+            else -> colors.secondaryContainer
+        },
+        contentColor = when {
+            locked -> colors.onPrimary
+            active -> colors.onError
+            enabled -> accent
+            else -> colors.onSurface.copy(alpha = .38f)
+        },
     ) {
         Box(contentAlignment = Alignment.Center) {
-            ChatIcon(if (locked) ChatGlyph.Stop else if (video) ChatGlyph.Video else ChatGlyph.Mic, null)
+            Crossfade(
+                targetState = if (locked) ChatGlyph.Send else if (video) ChatGlyph.Video else ChatGlyph.Mic,
+                animationSpec = tween(130),
+                label = "Recording mode",
+            ) {
+                ChatIcon(it, null)
+            }
         }
     }
 }

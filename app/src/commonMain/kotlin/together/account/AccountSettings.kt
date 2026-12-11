@@ -16,13 +16,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.TextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +50,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import together.ProfileSection
+import together.ControlShape
+import together.filledInputColors
 import kotlin.time.Clock
 
 @Composable
@@ -65,14 +65,11 @@ internal fun AccountSettings(account: Account) {
     val enabled = !account.busy
     val invitation = account.invitation
     val codeExpiresAt = invitation?.codeExpiresAt
-    val codeRequester = remember { BringIntoViewRequester() }
     var visibleCode by remember(invitation) {
         mutableStateOf(invitation?.code?.takeIf { codeExpiresAt != null && codeExpiresAt > Clock.System.now() })
     }
 
-    LaunchedEffect(account) { account.refresh() }
     LaunchedEffect(invitation) {
-        if (visibleCode != null) codeRequester.bringIntoView()
         if (codeExpiresAt != null) {
             delay(codeExpiresAt - Clock.System.now())
             visibleCode = null
@@ -86,29 +83,27 @@ internal fun AccountSettings(account: Account) {
         if (account.pair != null) {
             val partner = account.pair?.get("partner") as? JsonObject
             Text(partner?.text("name")?.let { "в паре с $it" } ?: "пара подключена")
-            OutlinedButton(enabled = enabled, onClick = { confirmLeave = true }) { Text("выйти из пары") }
+            FilledTonalButton(enabled = enabled, onClick = { confirmLeave = true }) { Text("выйти из пары") }
         } else {
-            visibleCode?.let { code ->
-                Text(
-                    code,
-                    modifier = Modifier.bringIntoViewRequester(codeRequester),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
+            val code = visibleCode
+            if (code == null) {
+                if (invitation?.code != null) Text("срок действия кода истёк")
+                FilledTonalButton(enabled = enabled, onClick = { scope.launch { account.invite() } }) {
+                    Text("создать код пары")
+                }
+            } else {
+                Text(code, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text("одноразовый код действует 10 минут")
-                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(code)) }) {
+                FilledTonalButton(onClick = { clipboard.setText(AnnotatedString(code)) }) {
                     Text("скопировать код")
                 }
             }
             if (invitation != null) {
-                if (invitation.code != null && visibleCode == null) {
-                    Text("срок действия кода истёк")
-                }
-                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(invitation.url)) }) {
+                FilledTonalButton(onClick = { clipboard.setText(AnnotatedString(invitation.url)) }) {
                     Text("скопировать ссылку для пульта")
                 }
             }
-            OutlinedTextField(
+            TextField(
                 value = inviteInput,
                 onValueChange = { inviteInput = it.take(512) },
                 label = { Text("6 цифр или ссылка") },
@@ -116,6 +111,8 @@ internal fun AccountSettings(account: Account) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
                 enabled = enabled,
+                shape = ControlShape,
+                colors = filledInputColors(),
             )
             Button(
                 enabled = enabled && invitationValue(inviteInput) != null,
@@ -187,10 +184,6 @@ internal fun AccountSignIn(
     val demoHold = remember { mutableStateOf(false) }
     val enterDemo by rememberUpdatedState(onDemo)
 
-    LaunchedEffect(account) {
-        if (account.hasStoredSession) account.refresh()
-    }
-
     Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
@@ -202,7 +195,7 @@ internal fun AccountSignIn(
                 val status = account.message ?: "Проверяем вход…"
                 Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (!account.busy && account.message != null) {
-                    OutlinedButton(onClick = { scope.launch { account.refresh() } }) {
+                    FilledTonalButton(onClick = { scope.launch { account.refresh() } }) {
                         Text("повторить")
                     }
                 }

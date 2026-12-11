@@ -3,7 +3,6 @@ package together
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -12,7 +11,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,6 +59,7 @@ internal fun Ideas(
     creating: Boolean,
     onCreateDismiss: () -> Unit,
     topSpace: Dp,
+    bottomSpace: Dp,
     border: BorderStroke,
 ) {
     val storage = rememberIdeaFolderStorage()
@@ -84,7 +84,7 @@ internal fun Ideas(
         LazyVerticalGrid(
             columns = GridCells.Adaptive(126.dp),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topSpace, bottom = 16.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topSpace, bottom = bottomSpace + 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -98,33 +98,29 @@ internal fun Ideas(
             }
         }
     } else {
-        Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topSpace, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(folder.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold)
-                        TextButton(onClick = { deleting = true }) { Text("удалить папку", color = MaterialTheme.colorScheme.error) }
-                    }
-                }
-                if (folder.ideas.isEmpty()) {
-                    item { Text("пока нет идей", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
-                items(folder.ideas) { idea -> ProfileSection(null) { Text(idea) } }
-            }
-            EntryField("новая идея", "добавить", Modifier.padding(horizontal = 24.dp)) { idea ->
+        ListWithEntry(
+            topSpace, bottomSpace, "новая идея",
+            add = { idea ->
                 if (folder.id < 0 && shared != null && pairId != null) {
                     shared.edit(pairId, "idea.add", idea, -folder.id)
                 } else {
                     save(localFolders.map { if (it.id == folder.id) it.copy(ideas = it.ideas + idea) else it })
                     true
                 }
+            },
+        ) {
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(folder.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { deleting = true }) { Text("удалить папку", color = MaterialTheme.colorScheme.error) }
+                }
             }
+            if (folder.ideas.isEmpty()) {
+                item { Text("пока нет идей", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            items(folder.ideas) { idea -> ProfileSection(null) { Text(idea) } }
         }
     }
 
@@ -175,7 +171,6 @@ internal fun IdeaHeaderButton(modifier: Modifier, back: Boolean, dark: Boolean, 
         },
         shape = SquircleShape(16.dp),
         color = colors.secondaryContainer,
-        border = BorderStroke(1.dp, tint.copy(alpha = .30f)),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Canvas(Modifier.size(24.dp)) {
@@ -222,13 +217,14 @@ private fun FolderNameDialog(onDismiss: () -> Unit, saving: Boolean, create: (St
         shape = CardShape,
         title = { Text("Новая папка") },
         text = {
-            OutlinedTextField(
+            TextField(
                 value = name,
                 onValueChange = { name = it.take(64) },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("название папки") },
                 singleLine = true,
                 shape = ControlShape,
+                colors = filledInputColors(),
             )
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("отмена") } },

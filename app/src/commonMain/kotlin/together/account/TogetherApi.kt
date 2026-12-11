@@ -17,10 +17,16 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.Parameters
 import io.ktor.http.contentType
 import io.ktor.http.formUrlEncode
+import io.ktor.http.content.OutgoingContent
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeFully
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import together.chat.ChatDraft
 
 private const val ApiBaseUrl = "https://together-api.khudobin-vs1.workers.dev/v1"
@@ -57,8 +63,18 @@ internal class TogetherApi {
         return response.jsonPayload()
     }
 
-    suspend fun uploadAttachment(token: String, pairId: String, requestId: String, caption: String, draft: ChatDraft): JsonObject {
-        val attachment = draft.attachment
+    suspend fun uploadAttachments(token: String, pairId: String, requestId: String, caption: String, drafts: List<ChatDraft>,
+        replyTo: Long?): JsonObject {
+        val attachment = drafts.singleOrNull()?.attachment
+        val manifest = if (attachment == null) buildJsonArray {
+            drafts.forEach { draft ->
+                add(buildJsonObject {
+                    put("name", draft.attachment.name)
+                    put("mime", draft.attachment.mime)
+                    put("size", draft.attachment.size)
+                })
+            }
+        }.toString().encodeToByteArray() else null
         return http.request("$ApiBaseUrl/pair/chat/attachment") {
             method = HttpMethod.Put
             bearerAuth(token)
@@ -68,23 +84,40 @@ internal class TogetherApi {
                 append("pair_id", pairId)
                 append("request_id", requestId)
                 append("caption", caption)
-                append("kind", attachment.kind.name.lowercase())
-                append("name", attachment.name)
-                append("mime", attachment.mime)
-                append("size", attachment.size.toString())
+                replyTo?.let { append("reply_to", it.toString()) }
+                if (attachment != null) {
+                    append("kind", attachment.kind.name.lowercase())
+                    append("name", attachment.name)
+                    append("mime", attachment.mime)
+                    append("size", attachment.size.toString())
+                } else {
+                    append("album_manifest_size", requireNotNull(manifest).size.toString())
+                }
             }.formUrlEncode())
             contentType(ContentType.Application.OctetStream)
-            setBody(draft.bytes)
+            if (manifest == null) {
+                setBody(drafts.single().bytes)
+            } else {
+                setBody(object : OutgoingContent.WriteChannelContent() {
+                    override val contentType = ContentType.Application.OctetStream
+                    override val contentLength = manifest.size.toLong() + drafts.sumOf { it.bytes.size.toLong() }
+                    override suspend fun writeTo(channel: ByteWriteChannel) {
+                        channel.writeFully(manifest)
+                        drafts.forEach { channel.writeFully(it.bytes) }
+                    }
+                })
+            }
         }.jsonPayload()
     }
 
-    suspend fun downloadAttachment(token: String, pairId: String, id: Long): ByteArray {
+    suspend fun downloadAttachment(token: String, pairId: String, id: Long, position: Int): ByteArray {
         val response = http.request("$ApiBaseUrl/pair/chat/attachment") {
             bearerAuth(token)
             header(HttpHeaders.UserAgent, "Together-Mobile")
             timeout { requestTimeoutMillis = 120_000 }
             parameter("pair_id", pairId)
             parameter("id", id)
+            if (position != 0) parameter("position", position)
         }
         if (response.status.value !in 200..299) response.jsonPayload()
         return response.body()

@@ -6,6 +6,8 @@ const inviteCodeLifetime = 10 * minute
 const onlineWindow = 45_000
 const presenceWriteInterval = 10_000
 const attachmentLimit = 20 * 1024 * 1024
+const albumLimit = 60 * 1024 * 1024
+const albumPhotoLimit = 32
 const attachmentBudget = 512 * 1024 * 1024
 const attachmentChunk = 512 * 1024
 const reactionEmojis = new Set(['❤️', '👍', '😂', '😮', '😢', '🔥'])
@@ -39,24 +41,65 @@ function shortText(value, max) {
   return value.trim()
 }
 
-async function readAttachment(body, size) {
-  const chunks = []
-  let length = 0
-  for await (const bytes of body) {
-    requireThat(length + bytes.byteLength <= size, 413, 'file_too_large')
-    let offset = 0
-    while (offset < bytes.byteLength) {
-      const position = length % attachmentChunk
-      if (position === 0) chunks.push(new Uint8Array(Math.min(attachmentChunk, size - length)))
-      const chunk = chunks.at(-1)
-      const count = Math.min(chunk.byteLength - position, bytes.byteLength - offset)
-      chunk.set(bytes.subarray(offset, offset + count), position)
-      offset += count
-      length += count
+function attachmentBody(body) {
+  const input = body[Symbol.asyncIterator]()
+  let pending = new Uint8Array(0)
+  return {
+    async read(size) {
+      const chunks = []
+      for (let remaining = size; remaining > 0;) {
+        const chunk = new Uint8Array(Math.min(attachmentChunk, remaining))
+        for (let offset = 0; offset < chunk.length;) {
+          if (!pending.length) {
+            const next = await input.next()
+            requireThat(!next.done, 400, 'invalid_attachment')
+            pending = next.value
+          }
+          const count = Math.min(pending.length, chunk.length - offset)
+          chunk.set(pending.subarray(0, count), offset)
+          pending = pending.subarray(count)
+          offset += count
+        }
+        chunks.push(chunk)
+        remaining -= chunk.length
+      }
+      return chunks
+    },
+    async finish() {
+      requireThat(!pending.length, 413, 'file_too_large')
+      for (let next = await input.next(); !next.done; next = await input.next()) {
+        requireThat(!next.value.byteLength, 413, 'file_too_large')
+      }
+    },
+    async close() {
+      await input.return?.()
     }
   }
-  requireThat(length === size, 400, 'invalid_attachment')
-  return chunks
+}
+
+function attachmentMetadata(kind, rawName, mime, size) {
+  const name = shortText(rawName, 160)
+  requireThat(Number.isSafeInteger(size) && size > 0 && size <= attachmentLimit, 413, 'file_too_large')
+  requireThat(name !== '.' && name !== '..' && !/[\/\\\u0000-\u001f]/u.test(name) &&
+    typeof mime === 'string' && /^[a-z0-9][a-z0-9.+-]{0,62}\/[a-z0-9][a-z0-9.+_-]{0,126}$/.test(mime) &&
+    (kind === 'document' || (kind === 'photo' && mime.startsWith('image/')) ||
+      (kind === 'video' && mime.startsWith('video/')) || (kind === 'voice' && mime === 'audio/mp4')),
+  400, 'invalid_attachment')
+  return { kind, name, mime, size }
+}
+
+function albumMetadata(bytes) {
+  let files
+  try {
+    files = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  } catch {
+    throw new ApiError(400, 'invalid_attachment')
+  }
+  requireThat(Array.isArray(files) && files.length >= 2 && files.length <= albumPhotoLimit, 400, 'invalid_attachment')
+  return files.map(value => {
+    const file = object(value)
+    return attachmentMetadata('photo', file.name, file.mime, file.size)
+  })
 }
 
 function isTelegramIdentity(email) {
@@ -122,11 +165,12 @@ export function createApi({
     const pair = activePair(user_id)
     if (!pair) return { partner: null }
     markPresent(pair.pair_id, user_id)
-    const partner = get(`SELECT u.name, p.last_seen_at FROM users u LEFT JOIN pair_presence p
+    const partner = get(`SELECT u.name, u.avatar_url, p.last_seen_at FROM users u LEFT JOIN pair_presence p
       ON p.user_id=u.id AND p.pair_id=? WHERE u.id=?`, pair.pair_id, pair.partner_id)
     const age = partner.last_seen_at == null ? null : Math.max(0, now() - partner.last_seen_at)
     return { partner: {
       name: partner.name,
+      avatar_url: partner.avatar_url,
       last_seen_seconds_ago: age == null ? null : Math.floor(age / 1_000),
       online_for_seconds: age == null ? 0 : Math.max(0, Math.ceil((onlineWindow - age) / 1_000)),
     } }
@@ -369,10 +413,11 @@ export function createApi({
   }
 
   function contentState(pairId, userId) {
-    const content = { pair_id: pairId, messages: [], tasks: [], folders: [] }
+    const content = { pair_id: pairId, messages: [], tasks: [], folders: [], message_actions: true }
     if (!pairId) return content
     const folders = new Map()
     const reactions = new Map()
+    const albumPhotos = new Map()
     for (const row of all(`
       SELECT r.entry_id, r.emoji, COUNT(*) AS count, MAX(r.user_id = ?) AS mine
       FROM chat_reactions r JOIN pair_entries e ON e.id = r.entry_id
@@ -380,16 +425,32 @@ export function createApi({
       if (!reactions.has(row.entry_id)) reactions.set(row.entry_id, [])
       reactions.get(row.entry_id).push({ emoji: row.emoji, count: row.count, mine: Boolean(row.mine) })
     }
-    const rows = all(`SELECT e.*, a.kind AS attachment_kind, a.name, a.mime, a.size
+    for (const { entry_id, ...photo } of all(`
+      SELECT p.entry_id, 'photo' AS kind, p.name, p.mime, p.size
+      FROM chat_album_photos p JOIN pair_entries e ON e.id = p.entry_id
+      WHERE e.pair_id = ? AND e.deleted = 0 ORDER BY p.entry_id, p.position`, pairId)) {
+      if (!albumPhotos.has(entry_id)) albumPhotos.set(entry_id, [])
+      albumPhotos.get(entry_id).push(photo)
+    }
+    const rows = all(`SELECT e.*, a.kind AS attachment_kind, a.name, a.mime, a.size, t.sent_at_ms,
+      d.reply_to, d.edited_at_ms
       FROM pair_entries e LEFT JOIN chat_attachments a ON a.entry_id = e.id
-      WHERE e.pair_id = ? AND e.deleted = 0 ORDER BY e.id`, pairId)
+      LEFT JOIN chat_message_times t ON t.entry_id = e.id
+      LEFT JOIN chat_message_details d ON d.entry_id = e.id
+      WHERE e.pair_id = ? AND e.deleted = 0 AND NOT EXISTS (
+        SELECT 1 FROM chat_message_hidden h WHERE h.entry_id = e.id AND h.user_id = ?
+      ) ORDER BY e.id`, pairId, userId)
     for (const row of rows) {
       switch (row.kind) {
         case 'message': {
           const message = { id: row.id, text: row.text || row.name, mine: row.author_id === userId }
+          if (row.sent_at_ms != null) message.sent_at_ms = row.sent_at_ms
+          if (row.reply_to != null) message.reply_to = row.reply_to
+          if (row.edited_at_ms != null) message.edited_at_ms = row.edited_at_ms
           if (row.attachment_kind) {
             message.caption = row.text
             message.attachment = { kind: row.attachment_kind, name: row.name, mime: row.mime, size: row.size }
+            if (albumPhotos.has(row.id)) message.photos = [message.attachment, ...albumPhotos.get(row.id)]
           }
           if (reactions.has(row.id)) message.reactions = reactions.get(row.id)
           content.messages.push(message)
@@ -412,6 +473,19 @@ export function createApi({
     return content
   }
 
+  function visibleMessage(pairId, userId, id) {
+    return get(`SELECT e.id, e.author_id, e.text, a.entry_id AS attachment
+      FROM pair_entries e LEFT JOIN chat_attachments a ON a.entry_id = e.id
+      WHERE e.pair_id = ? AND e.id = ? AND e.kind = 'message' AND e.deleted = 0
+      AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.entry_id = e.id AND h.user_id = ?)`, pairId, id, userId)
+  }
+
+  function validateReply(pairId, userId, replyTo) {
+    if (replyTo === null) return
+    requireThat(Number.isSafeInteger(replyTo) && replyTo > 0, 400, 'invalid_action')
+    requireThat(visibleMessage(pairId, userId, replyTo), 404, 'entry_missing')
+  }
+
   function editContent(pairId, userId, input) {
     requireThat(input.pair_id === pairId, 409, 'pair_changed')
     limit('content:' + userId, 120, minute)
@@ -420,11 +494,40 @@ export function createApi({
       if (action === 'message.react') {
         const { emoji } = input
         requireThat(Number.isSafeInteger(id) && (emoji === null || reactionEmojis.has(emoji)), 400, 'invalid_action')
-        requireThat(get("SELECT id FROM pair_entries WHERE pair_id=? AND id=? AND kind='message' AND deleted=0", pairId, id),
-          404, 'entry_missing')
+        requireThat(visibleMessage(pairId, userId, id), 404, 'entry_missing')
         if (emoji === null) run('DELETE FROM chat_reactions WHERE entry_id=? AND user_id=?', id, userId)
         else run(`INSERT INTO chat_reactions (entry_id,user_id,emoji) VALUES (?,?,?)
           ON CONFLICT(entry_id,user_id) DO UPDATE SET emoji=excluded.emoji`, id, userId, emoji)
+        return
+      }
+      if (action === 'message.edit' || action === 'message.hide' || action === 'message.delete') {
+        requireThat(Number.isSafeInteger(id) && id > 0, 400, 'invalid_action')
+        const message = visibleMessage(pairId, userId, id)
+        if (!message && action === 'message.hide' &&
+          get(`SELECT 1 FROM chat_message_hidden h JOIN pair_entries e ON e.id=h.entry_id
+            WHERE h.entry_id=? AND h.user_id=? AND e.pair_id=?`, id, userId, pairId)) return
+        if (!message && action === 'message.delete' &&
+          get(`SELECT 1 FROM pair_entries WHERE id=? AND pair_id=? AND author_id=? AND kind='message' AND deleted=1`,
+            id, pairId, userId)) return
+        requireThat(message, 404, 'entry_missing')
+        if (action === 'message.hide') {
+          run('INSERT INTO chat_message_hidden VALUES (?,?)', id, userId)
+          return
+        }
+        requireThat(message.author_id === userId, 403, 'not_message_author')
+        if (action === 'message.delete') {
+          run("UPDATE pair_entries SET deleted=1, text='' WHERE id=?", id)
+          run('DELETE FROM chat_attachments WHERE entry_id=?', id)
+          run('DELETE FROM chat_reactions WHERE entry_id=?', id)
+          return
+        }
+        requireThat(message.attachment == null, 400, 'not_text_message')
+        const text = shortText(input.text, 500)
+        if (text !== message.text) {
+          run('UPDATE pair_entries SET text=? WHERE id=?', text, id)
+          run(`INSERT INTO chat_message_details (entry_id, edited_at_ms) VALUES (?,?)
+            ON CONFLICT(entry_id) DO UPDATE SET edited_at_ms=excluded.edited_at_ms`, id, now())
+        }
         return
       }
       if (action === 'task.set') {
@@ -446,22 +549,29 @@ export function createApi({
       const text = shortText(input.text, kind === 'folder' ? 64 : 500)
       requireThat(typeof input.request_id === 'string' && /^[a-zA-Z0-9-]{16,64}$/.test(input.request_id), 400, 'invalid_request_id')
       const folderId = kind === 'idea' ? id : null
-      const previous = get('SELECT kind,text,folder_id FROM pair_entries WHERE pair_id=? AND author_id=? AND request_id=?',
+      const replyTo = kind === 'message' ? input.reply_to ?? null : null
+      const previous = get(`SELECT e.kind,e.text,e.folder_id,d.reply_to
+        FROM pair_entries e LEFT JOIN chat_message_details d ON d.entry_id=e.id
+        WHERE e.pair_id=? AND e.author_id=? AND e.request_id=?`,
         pairId, userId, input.request_id)
       if (previous) {
         requireThat(previous.kind === kind && previous.text === text && previous.folder_id === folderId &&
+          previous.reply_to === replyTo &&
           !get(`SELECT a.entry_id FROM chat_attachments a JOIN pair_entries e ON e.id=a.entry_id
             WHERE e.pair_id=? AND e.author_id=? AND e.request_id=?`, pairId, userId, input.request_id),
           409, 'request_conflict')
         return
       }
+      validateReply(pairId, userId, replyTo)
       if (kind === 'idea') {
         requireThat(Number.isSafeInteger(folderId) &&
           get("SELECT id FROM pair_entries WHERE pair_id=? AND id=? AND kind='folder' AND deleted=0", pairId, folderId),
           404, 'entry_missing')
       }
-      run('INSERT INTO pair_entries (pair_id,author_id,request_id,kind,text,folder_id) VALUES (?,?,?,?,?,?)',
-        pairId, userId, input.request_id, kind, text, folderId)
+      const { id: entryId } = get(`INSERT INTO pair_entries (pair_id,author_id,request_id,kind,text,folder_id)
+        VALUES (?,?,?,?,?,?) RETURNING id`, pairId, userId, input.request_id, kind, text, folderId)
+      if (kind === 'message') run('INSERT INTO chat_message_times VALUES (?,?)', entryId, now())
+      if (replyTo != null) run('INSERT INTO chat_message_details (entry_id, reply_to) VALUES (?,?)', entryId, replyTo)
     })
   }
 
@@ -490,60 +600,95 @@ export function createApi({
     requireThat(typeof metadata === 'string' && metadata.length <= 8192, 400, 'invalid_attachment')
     const query = new URLSearchParams(metadata)
     const { user_id, pair_id } = attachmentPair(request, query.get('pair_id'))
-    const kind = query.get('kind')
-    const name = shortText(query.get('name'), 160)
     const text = (query.get('caption') ?? '').trim()
-    const mime = query.get('mime') ?? ''
-    const size = Number(query.get('size'))
     const requestId = query.get('request_id') ?? ''
-    requireThat(Number.isSafeInteger(size) && size > 0 && size <= attachmentLimit, 413, 'file_too_large')
-    requireThat(text.length <= 500 && name !== '.' && name !== '..' && !/[\/\\\u0000-\u001f]/u.test(name) &&
-      /^[a-z0-9][a-z0-9.+-]{0,62}\/[a-z0-9][a-z0-9.+_-]{0,126}$/.test(mime) &&
-      (kind === 'document' || (kind === 'photo' && mime.startsWith('image/')) ||
-        (kind === 'video' && mime.startsWith('video/')) || (kind === 'voice' && mime === 'audio/mp4')),
-    400, 'invalid_attachment')
+    const replyTo = query.has('reply_to') ? Number(query.get('reply_to')) : null
+    const album = query.has('album_manifest_size')
+    const manifestSize = Number(query.get('album_manifest_size'))
+    requireThat(!album || Number.isSafeInteger(manifestSize) && manifestSize > 0 && manifestSize <= 32 * 1024,
+      400, 'invalid_attachment')
+    requireThat(text.length <= 500 && body, 400, 'invalid_attachment')
     requireThat(/^[a-zA-Z0-9-]{16,64}$/.test(requestId), 400, 'invalid_request_id')
     limit('attachments:' + user_id, 12, minute)
-    requireThat(uploading.size < 2 && !uploading.has(user_id), 429, 'upload_in_progress')
+    requireThat(uploading.size < (album ? 1 : 2) && !uploading.has(user_id), 429, 'upload_in_progress')
     uploading.add(user_id)
+    let reader
     try {
-      const chunks = await readAttachment(body, size)
+      reader = attachmentBody(body)
+      const files = album
+        ? albumMetadata((await reader.read(manifestSize))[0])
+        : [attachmentMetadata(query.get('kind'), query.get('name'), query.get('mime'), Number(query.get('size')))]
+      const totalSize = files.reduce((total, file) => total + file.size, 0)
+      requireThat(totalSize <= albumLimit, 413, 'album_too_large')
+      const chunks = []
+      for (const file of files) chunks.push(await reader.read(file.size))
+      await reader.finish()
       attachmentPair(request, pair_id)
-      transaction(() => {
-        const previous = get(`SELECT e.id, e.text, a.kind, a.name, a.mime, a.size
+      const messageId = transaction(() => {
+        const previous = get(`SELECT e.id, e.text, a.kind, a.name, a.mime, a.size, d.reply_to
           FROM pair_entries e LEFT JOIN chat_attachments a ON a.entry_id=e.id
+          LEFT JOIN chat_message_details d ON d.entry_id=e.id
           WHERE e.pair_id=? AND e.author_id=? AND e.request_id=?`, pair_id, user_id, requestId)
         if (previous) {
-          requireThat(previous.text === text && previous.kind === kind && previous.name === name &&
-            previous.mime === mime && previous.size === size, 409, 'request_conflict')
-          return
+          const previousFiles = [previous, ...all(`SELECT 'photo' AS kind, name, mime, size
+            FROM chat_album_photos WHERE entry_id = ? ORDER BY position`, previous.id)]
+          requireThat(previous.text === text && previous.reply_to === replyTo && previousFiles.length === files.length &&
+            files.every(({ kind, name, mime, size }, index) => {
+              const file = previousFiles[index]
+              return file.kind === kind && file.name === name && file.mime === mime && file.size === size
+            }), 409, 'request_conflict')
+          return previous.id
         }
-        const { used } = get(`SELECT COALESCE(SUM(a.size), 0) AS used FROM chat_attachments a
-          JOIN pair_entries e ON e.id=a.entry_id WHERE e.pair_id=?`, pair_id)
-        requireThat(used + size <= attachmentBudget, 409, 'attachment_storage_full')
+        validateReply(pair_id, user_id, replyTo)
+        const { used } = get(`SELECT COALESCE(SUM(size), 0) AS used FROM (
+          SELECT a.size FROM chat_attachments a JOIN pair_entries e ON e.id=a.entry_id WHERE e.pair_id=?
+          UNION ALL
+          SELECT p.size FROM chat_album_photos p JOIN pair_entries e ON e.id=p.entry_id WHERE e.pair_id=?
+        )`, pair_id, pair_id)
+        requireThat(used + totalSize <= attachmentBudget, 409, 'attachment_storage_full')
         const { id } = get(`INSERT INTO pair_entries (pair_id,author_id,request_id,kind,text)
           VALUES (?,?,?,'message',?) RETURNING id`, pair_id, user_id, requestId, text)
+        run('INSERT INTO chat_message_times VALUES (?,?)', id, now())
+        if (replyTo != null) run('INSERT INTO chat_message_details (entry_id, reply_to) VALUES (?,?)', id, replyTo)
+        const [{ kind, name, mime, size }] = files
         run('INSERT INTO chat_attachments VALUES (?,?,?,?,?)', id, kind, name, mime, size)
-        chunks.forEach((bytes, part) => run('INSERT INTO chat_attachment_chunks VALUES (?,?,?)',
+        chunks[0].forEach((bytes, part) => run('INSERT INTO chat_attachment_chunks VALUES (?,?,?)',
           id, part, bytes.buffer))
+        for (let position = 1; position < files.length; position++) {
+          const photo = files[position]
+          run('INSERT INTO chat_album_photos VALUES (?,?,?,?,?)', id, position, photo.name, photo.mime, photo.size)
+          chunks[position].forEach((bytes, part) => run('INSERT INTO chat_album_chunks VALUES (?,?,?,?)',
+            id, position, part, bytes.buffer))
+        }
+        return id
       })
-      return contentState(pair_id, user_id)
+      return { ...contentState(pair_id, user_id), uploaded_message_id: messageId }
     } finally {
       uploading.delete(user_id)
+      if (reader) await reader.close().catch(() => {})
     }
   }
 
   function downloadAttachment(request, query) {
-    const { pair_id } = attachmentPair(request, query.get('pair_id'))
+    const { pair_id, user_id } = attachmentPair(request, query.get('pair_id'))
     const id = Number(query.get('id'))
-    requireThat(Number.isSafeInteger(id) && id > 0, 400, 'invalid_attachment')
-    const attachment = get(`SELECT a.size FROM chat_attachments a JOIN pair_entries e ON e.id=a.entry_id
-      WHERE e.pair_id=? AND e.id=? AND e.deleted=0`, pair_id, id)
+    const position = Number(query.get('position') ?? 0)
+    requireThat(Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(position) &&
+      position >= 0 && position < albumPhotoLimit, 400, 'invalid_attachment')
+    requireThat(visibleMessage(pair_id, user_id, id), 404, 'entry_missing')
+    const attachment = position === 0
+      ? get(`SELECT a.size FROM chat_attachments a JOIN pair_entries e ON e.id=a.entry_id
+        WHERE e.pair_id=? AND e.id=? AND e.deleted=0`, pair_id, id)
+      : get(`SELECT p.size FROM chat_album_photos p JOIN pair_entries e ON e.id=p.entry_id
+        WHERE e.pair_id=? AND e.id=? AND e.deleted=0 AND p.position=?`, pair_id, id, position)
     requireThat(attachment, 404, 'entry_missing')
     let part = 0
     return new Response(new ReadableStream({
       pull(controller) {
-        const chunk = get('SELECT bytes FROM chat_attachment_chunks WHERE entry_id=? AND part=?', id, part++)
+        const chunk = position === 0
+          ? get('SELECT bytes FROM chat_attachment_chunks WHERE entry_id=? AND part=?', id, part)
+          : get('SELECT bytes FROM chat_album_chunks WHERE entry_id=? AND position=? AND part=?', id, position, part)
+        part++
         requireThat(chunk, 404, 'entry_missing')
         controller.enqueue(new Uint8Array(chunk.bytes))
         if (part * attachmentChunk >= attachment.size) controller.close()

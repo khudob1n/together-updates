@@ -16,11 +16,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.JsonObject
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import together.chat.chatNowMillis
+import together.chat.formatChatTime
 
 internal data class PairPresence(val partner: ChatPartner?)
 
 internal data class ChatPartner(
     val name: String,
+    val avatarUrl: String?,
     val lastSeenSecondsAgo: Long?,
     val onlineForSeconds: Long,
     val receivedAt: TimeMark,
@@ -38,6 +41,7 @@ internal fun rememberPairPresence(account: Account, enabled: Boolean, chatVisibl
                     presence = PairPresence(partner?.let {
                         ChatPartner(
                             it.text("name")?.takeIf(String::isNotBlank) ?: "партнёр",
+                            it.text("avatar_url"),
                             it.text("last_seen_seconds_ago")?.toLongOrNull(),
                             it.text("online_for_seconds")?.toLongOrNull() ?: 0,
                             TimeSource.Monotonic.markNow(),
@@ -68,8 +72,7 @@ internal fun ChatPartner.statusLabel(): String {
     return when {
         elapsed < onlineForSeconds -> "онлайн"
         age < 60 -> "в сети недавно"
-        age < 3_600 -> "в сети ${age / 60} мин назад"
-        age < 86_400 -> "в сети ${age / 3_600} ч назад"
+        age < 86_400 -> "был в сети в ${formatChatTime(chatNowMillis() - age * 1_000)}"
         else -> "в сети ${age / 86_400} дн назад"
     }
 }

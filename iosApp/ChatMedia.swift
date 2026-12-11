@@ -1,4 +1,6 @@
 import AVFoundation
+import ImageIO
+import Photos
 import PhotosUI
 import QuickLook
 import TogetherKit
@@ -14,19 +16,22 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
     private var videoRequest: UUID?
     private var videoRecorder: TogetherVideoNoteRecorder?
     private weak var videoPreview: VideoNoteCameraView?
+    private var videoPreviewDual = false
     private var player: AVAudioPlayer?
     private var playbackFinished: (() -> Void)?
     private var previewItem: NSURL?
     private var previewFinished: ((String?) -> Void)?
 
     func pick(source: String, limit: Int32, result: @escaping (ChatPickedFile?, String?) -> Void) {
-        guard let host, host.presentedViewController == nil else {
+        guard let host, pickResult == nil else {
             result(nil, "не удалось открыть выбор вложения")
             return
         }
 
         fileLimit = Int(limit)
         pickResult = result
+        var presenter = host
+        while let presented = presenter.presentedViewController, !presented.isBeingDismissed { presenter = presented }
         switch source {
         case "Library":
             var configuration = PHPickerConfiguration()
@@ -35,13 +40,91 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
             configuration.selectionLimit = 1
             let picker = PHPickerViewController(configuration: configuration)
             picker.delegate = self
-            host.present(picker, animated: true)
+            presenter.present(picker, animated: true)
         case "Documents":
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
             picker.delegate = self
-            host.present(picker, animated: true)
+            presenter.present(picker, animated: true)
         default:
             completePick(nil, "не удалось открыть выбор вложения")
+        }
+    }
+
+    func makeAttachmentCamera() -> AttachmentCameraIos { TogetherAttachmentCamera() }
+
+    func requestGalleryAccess(result: @escaping (String?) -> Void) {
+        PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
+            DispatchQueue.main.async {
+                result(status == .authorized || status == .limited ? nil : "нет доступа к фото")
+            }
+        }
+    }
+
+    func galleryPage(offset: Int32, limit: Int32) -> String {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.predicate = NSPredicate(format: "mediaType == %d OR mediaType == %d",
+            PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
+        let assets = PHAsset.fetchAssets(with: options)
+        let start = Int(offset)
+        guard start >= 0, start < assets.count, limit > 0 else { return "[]" }
+        let page: [[String: Any]] = (start..<min(assets.count, start + Int(limit))).map { index in
+            let asset = assets.object(at: index)
+            return ["id": asset.localIdentifier, "video": asset.mediaType == .video]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: page) else { return "[]" }
+        return String(data: data, encoding: .utf8) ?? "[]"
+    }
+
+    func requestGalleryThumbnail(id: String, result: @escaping (String?) -> Void) {
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
+            result(nil)
+            return
+        }
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        PHImageManager.default().requestImage(
+            for: asset, targetSize: CGSize(width: 240, height: 240), contentMode: .aspectFill, options: options
+        ) { image, details in
+            if details?[PHImageResultIsDegradedKey] as? Bool == true { return }
+            result(image?.jpegData(compressionQuality: 0.8)?.base64EncodedString())
+        }
+    }
+
+    func pickGalleryItem(id: String, limit: Int32, result: @escaping (ChatPickedFile?, String?) -> Void) {
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
+            result(nil, "файл недоступен")
+            return
+        }
+        let resources = PHAssetResource.assetResources(for: asset)
+        let video = asset.mediaType == .video
+        let preferred: PHAssetResourceType = video ? .fullSizeVideo : .fullSizePhoto
+        let original: PHAssetResourceType = video ? .video : .photo
+        guard let resource = resources.first(where: { $0.type == preferred })
+            ?? resources.first(where: { $0.type == original }) else {
+            result(nil, "файл недоступен")
+            return
+        }
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = true
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("together-pick-\(UUID().uuidString)")
+        PHAssetResourceManager.default().writeData(for: resource, toFile: destination, options: options) { failure in
+            do {
+                if let failure { throw failure }
+                let values = try destination.resourceValues(forKeys: [.fileSizeKey])
+                guard let size = values.fileSize, size > 0 else { throw FileError.unavailable }
+                guard size <= Int(limit) else { throw FileError.tooLarge }
+                let mime = UTType(resource.uniformTypeIdentifier)?.preferredMIMEType
+                    ?? (video ? "video/mp4" : "image/jpeg")
+                let file = ChatPickedFile(path: destination.path, name: resource.originalFilename, mime: mime)
+                DispatchQueue.main.async { result(file, nil) }
+            } catch {
+                try? FileManager.default.removeItem(at: destination)
+                let message = Self.describe(error)
+                DispatchQueue.main.async { result(nil, message) }
+            }
         }
     }
 
@@ -128,7 +211,17 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
         try? FileManager.default.removeItem(atPath: file.path)
     }
 
-    func startVideoNote(limitSeconds: Int32, limitBytes: Int32, result: @escaping (String?) -> Void) {
+    func supportsVideoNoteCameraSwitch() -> Bool {
+        TogetherVideoNoteRecorder.camera(back: true) != nil && TogetherVideoNoteRecorder.camera(back: false) != nil
+    }
+
+    func supportsFrontVideoNoteCamera() -> Bool { TogetherVideoNoteRecorder.camera(back: false) != nil }
+
+    func supportsDualVideoNote() -> Bool { TogetherVideoNoteRecorder.supportsDual }
+
+    func supportsVideoNoteTorch() -> Bool { TogetherVideoNoteRecorder.camera(back: true)?.hasTorch == true }
+
+    func startVideoNote(limitSeconds: Int32, limitBytes: Int32, back: Bool, dual: Bool, result: @escaping (String?) -> Void) {
         let request = UUID()
         videoRequest = request
         Task { @MainActor in
@@ -147,11 +240,40 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
                 result("разреши доступ к камере и микрофону в настройках")
                 return
             }
-            let recorder = TogetherVideoNoteRecorder(seconds: Int(limitSeconds), limit: Int(limitBytes))
+            let recorder = TogetherVideoNoteRecorder(seconds: Int(limitSeconds), limit: Int(limitBytes), back: back, dual: dual)
             videoRecorder = recorder
-            videoPreview?.cameraLayer.session = recorder.session
+            videoPreviewDual = dual
+            videoPreview?.dual = dual
+            recorder.preview = { [weak self, weak recorder] frame in
+                if self?.videoRecorder === recorder { self?.videoPreview?.image = frame }
+            }
             recorder.start(result)
         }
+    }
+
+    func switchVideoNoteCamera(result: @escaping (String?) -> Void) {
+        guard let videoRecorder else { result("нет активной видеозаписи"); return }
+        videoRecorder.switchCamera(result)
+    }
+
+    func setVideoNoteDual(enabled: Bool, result: @escaping (String?) -> Void) {
+        guard let videoRecorder else { result("нет активной видеозаписи"); return }
+        videoRecorder.setDual(enabled) { [weak self, weak videoRecorder] error in
+            if error == nil && self?.videoRecorder === videoRecorder {
+                self?.videoPreviewDual = enabled
+                self?.videoPreview?.dual = enabled
+            }
+            result(error)
+        }
+    }
+
+    func setVideoNoteTorch(enabled: Bool, result: @escaping (String?) -> Void) {
+        guard let videoRecorder else { result("нет активной видеозаписи"); return }
+        videoRecorder.setTorch(enabled, result)
+    }
+
+    func setVideoNoteZoom(ratio: Float) {
+        videoRecorder?.setZoom(ratio)
     }
 
     func finishVideoNote(result: @escaping (ChatPickedFile?, String?) -> Void) {
@@ -161,7 +283,8 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
         }
         videoRecorder.finish { [weak self, weak videoRecorder] file, error in
             if self?.videoRecorder === videoRecorder {
-                self?.videoPreview?.cameraLayer.session = nil
+                self?.videoPreview?.image = nil
+                self?.videoPreviewDual = false
                 self?.videoRecorder = nil
             }
             result(file, error)
@@ -170,33 +293,53 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
 
     func cancelVideoNote() {
         videoRequest = nil
-        videoPreview?.cameraLayer.session = nil
+        videoPreview?.image = nil
+        videoPreviewDual = false
         videoRecorder?.cancel()
         videoRecorder = nil
     }
 
     func makeVideoNoteCamera() -> UIView {
         let view = VideoNoteCameraView()
-        view.cameraLayer.session = videoRecorder?.session
+        view.dual = videoPreviewDual
         videoPreview = view
         return view
     }
 
-    func makeVideoNotePlayer(path: String, finished: @escaping (String?) -> Void) -> UIView {
-        VideoNotePlaybackView(path: path, finished: finished)
+    func videoNotePreviewFrame() -> Data? {
+        videoPreview?.image?.jpegData(compressionQuality: 0.8)
+    }
+
+    func videoNotePreviewReady() -> Bool {
+        videoPreview?.image != nil
+    }
+
+    func makeVideoNotePlayer(path: String, circle: Bool, fill: Bool, legacyDual: Bool,
+                             finished: @escaping (String?) -> Void) -> UIView {
+        VideoNotePlaybackView(path: path, circle: circle, fill: fill, legacyDual: legacyDual, finished: finished)
+    }
+
+    func updateVideoNotePlayer(view: UIView, paused: Bool, speed: Float) {
+        (view as? VideoNotePlaybackView)?.updatePlayback(paused: paused, speed: speed)
+    }
+
+    func videoNotePosition(view: UIView) -> Int64 {
+        (view as? VideoNotePlaybackView)?.positionMillis ?? 0
     }
 
     func stopVideoNotePlayer(view: UIView) {
         (view as? VideoNotePlaybackView)?.stop()
     }
 
-    func playVoice(path: String, finished: @escaping () -> Void) -> Bool {
+    func playVoice(path: String, speed: Float, finished: @escaping () -> Void) -> Bool {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .spokenAudio)
             try session.setActive(true)
             let player = try AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
             player.delegate = self
+            player.enableRate = true
+            player.rate = speed
             guard player.play() else { throw FileError.unavailable }
             self.player = player
             playbackFinished = finished
@@ -213,6 +356,86 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
         self.player = nil
         playbackFinished = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+    }
+
+    func pauseVoice(paused: Bool) {
+        if paused { player?.pause() }
+        else { player?.play() }
+    }
+
+    func setVoiceSpeed(speed: Float) { player?.rate = speed }
+
+    func voicePosition() -> Int64 { Int64((player?.currentTime ?? 0) * 1_000) }
+
+    func seekVoice(positionMillis: Int64) {
+        if let player { player.currentTime = min(player.duration, max(0, Double(positionMillis) / 1_000)) }
+    }
+
+    func inspectNote(path: String, video: Bool, waveformBars: Int32, result: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let url = URL(fileURLWithPath: path)
+            let details = video ? Self.inspectVideo(url) : Self.inspectVoice(url, bars: Int(waveformBars))
+            let json = details.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+                .flatMap { String(data: $0, encoding: .utf8) }
+            DispatchQueue.main.async { result(json) }
+        }
+    }
+
+    func inspectPhoto(path: String, maxDimension: Int32, result: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let url = URL(fileURLWithPath: path)
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: Int(maxDimension),
+            ]
+            let source = CGImageSourceCreateWithURL(url as CFURL, nil)
+            let thumbnail = source.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
+            let cover = url.deletingLastPathComponent().appendingPathComponent("note-cover.jpg")
+            var ready = false
+            if let thumbnail, let data = UIImage(cgImage: thumbnail).jpegData(compressionQuality: 0.88) {
+                ready = (try? data.write(to: cover, options: .atomic)) != nil
+            }
+            let success = ready
+            DispatchQueue.main.async { result(success ? nil : "не удалось открыть фото") }
+        }
+    }
+
+    private static func inspectVideo(_ url: URL) -> [String: Any]? {
+        let asset = AVURLAsset(url: url)
+        let duration = asset.duration.seconds
+        guard duration.isFinite, duration > 0, duration < Double(Int.max) / 1_000 else { return nil }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 384, height: 384)
+        if let image = try? generator.copyCGImage(at: CMTime(seconds: min(0.2, duration / 4), preferredTimescale: 600),
+                                                  actualTime: nil) {
+            let cover = url.deletingLastPathComponent().appendingPathComponent("note-cover.jpg")
+            try? UIImage(cgImage: image).jpegData(compressionQuality: 0.84)?.write(to: cover, options: .atomic)
+        }
+        return ["duration_ms": Int(duration * 1_000), "peaks": []]
+    }
+
+    private static func inspectVoice(_ url: URL, bars: Int) -> [String: Any]? {
+        guard bars > 0, let file = try? AVAudioFile(forReading: url), file.length > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096) else { return nil }
+        let durationMillis = Double(file.length) / file.processingFormat.sampleRate * 1_000
+        guard durationMillis.isFinite, durationMillis > 0, durationMillis < Double(Int.max) else { return nil }
+        let duration = Int(durationMillis)
+        var peaks = [Float](repeating: 0, count: bars)
+        while file.framePosition < file.length {
+            let start = file.framePosition
+            do { try file.read(into: buffer) } catch { break }
+            guard buffer.frameLength > 0, let samples = buffer.floatChannelData?[0] else { break }
+            for frame in stride(from: 0, to: Int(buffer.frameLength), by: 4) {
+                let bar = min(bars - 1, Int((start + Int64(frame)) * Int64(bars) / file.length))
+                let amplitude = abs(samples[frame])
+                if amplitude.isFinite { peaks[bar] = max(peaks[bar], amplitude) }
+            }
+        }
+        let maxPeak = max(peaks.max() ?? 0, 0.001)
+        let samples = peaks.map { Int($0 / maxPeak * 255) }
+        return ["duration_ms": duration, "peaks": samples]
     }
 
     func preview(path: String, finished: @escaping (String?) -> Void) {
@@ -330,5 +553,212 @@ extension TogetherChatMedia: AVAudioPlayerDelegate {
 
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
         playbackFinished?()
+    }
+}
+
+private final class TogetherAttachmentCamera: NSObject, AttachmentCameraIos,
+    AVCapturePhotoCaptureDelegate, AVCaptureFileOutputRecordingDelegate {
+    private let queue = DispatchQueue(label: "together.attachment-camera")
+    private let session = AVCaptureSession()
+    private let photo = AVCapturePhotoOutput()
+    private let movie = AVCaptureMovieFileOutput()
+    private weak var preview: AttachmentCameraView?
+    private var closed = false
+    private var photoResult: ((ChatPickedFile?, String?) -> Void)?
+    private var movieResult: ((ChatPickedFile?, String?) -> Void)?
+    private var movieStarted: (() -> Void)?
+    private var photoLimit = 0
+    private var movieLimit = 0
+
+    func makePreview() -> UIView {
+        let view = AttachmentCameraView()
+        view.cameraLayer.session = session
+        preview = view
+        return view
+    }
+
+    func open(video: Bool, front: Bool, result: @escaping (String?) -> Void) {
+        Task { @MainActor in
+            guard await AVCaptureDevice.requestAccess(for: .video) else {
+                result("разреши доступ к камере в настройках")
+                return
+            }
+            if video {
+                guard await AVCaptureDevice.requestAccess(for: .audio) else {
+                    result("разреши доступ к микрофону в настройках")
+                    return
+                }
+            }
+            queue.async {
+                let message = self.configure(video: video, front: front)
+                DispatchQueue.main.async {
+                    self.preview?.setNeedsLayout()
+                    result(message)
+                }
+            }
+        }
+    }
+
+    private func configure(video: Bool, front: Bool) -> String? {
+        guard !closed, !movie.isRecording, photoResult == nil,
+              let device = TogetherVideoNoteRecorder.camera(back: !front)
+                  ?? TogetherVideoNoteRecorder.camera(back: front),
+              let input = try? AVCaptureDeviceInput(device: device) else {
+            return "камера недоступна на этом устройстве"
+        }
+        let output: AVCaptureOutput = video ? movie : photo
+        session.beginConfiguration()
+        session.inputs.forEach { session.removeInput($0) }
+        session.outputs.forEach { session.removeOutput($0) }
+        let preset: AVCaptureSession.Preset = video ? .hd1280x720 : .photo
+        if session.canSetSessionPreset(preset) { session.sessionPreset = preset }
+        guard session.canAddInput(input), session.canAddOutput(output) else {
+            session.commitConfiguration()
+            return "не удалось открыть камеру"
+        }
+        session.addInput(input)
+        if video {
+            guard let microphone = AVCaptureDevice.default(for: .audio),
+                  let audio = try? AVCaptureDeviceInput(device: microphone), session.canAddInput(audio) else {
+                session.commitConfiguration()
+                return "не удалось включить микрофон"
+            }
+            session.addInput(audio)
+        }
+        session.addOutput(output)
+        if let connection = output.connection(with: .video) {
+            if connection.isVideoOrientationSupported { connection.videoOrientation = .portrait }
+            if connection.isVideoMirroringSupported {
+                connection.automaticallyAdjustsVideoMirroring = false
+                connection.isVideoMirrored = device.position == .front
+            }
+            if video && movie.availableVideoCodecTypes.contains(.h264) {
+                movie.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.h264], for: connection)
+            }
+        }
+        session.commitConfiguration()
+        if !session.isRunning { session.startRunning() }
+        return session.isRunning ? nil : "не удалось открыть камеру"
+    }
+
+    func takePhoto(limit: Int32, result: @escaping (ChatPickedFile?, String?) -> Void) {
+        queue.async {
+            guard !self.closed, self.photoResult == nil, self.photo.connection(with: .video) != nil else {
+                DispatchQueue.main.async { result(nil, "камера ещё не готова") }
+                return
+            }
+            self.photoLimit = Int(limit)
+            self.photoResult = result
+            let settings = self.photo.availablePhotoCodecTypes.contains(.jpeg)
+                ? AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+                : AVCapturePhotoSettings()
+            self.photo.capturePhoto(with: settings, delegate: self)
+        }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        queue.async {
+            guard let completion = self.photoResult else { return }
+            self.photoResult = nil
+            guard !self.closed, error == nil, let data = photo.fileDataRepresentation(), !data.isEmpty else {
+                DispatchQueue.main.async { completion(nil, "не удалось сделать фото") }
+                return
+            }
+            guard data.count <= self.photoLimit else {
+                DispatchQueue.main.async { completion(nil, "максимальный размер файла — 20 мб") }
+                return
+            }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("together-photo-\(UUID().uuidString).jpg")
+            do {
+                try data.write(to: url, options: .atomic)
+                let file = ChatPickedFile(path: url.path, name: "фото.jpg", mime: "image/jpeg")
+                DispatchQueue.main.async { completion(file, nil) }
+            } catch {
+                try? FileManager.default.removeItem(at: url)
+                DispatchQueue.main.async { completion(nil, "не удалось сохранить фото") }
+            }
+        }
+    }
+
+    func recordVideo(limit: Int32, started: @escaping () -> Void,
+                     result: @escaping (ChatPickedFile?, String?) -> Void) {
+        queue.async {
+            guard !self.closed, !self.movie.isRecording, self.movieResult == nil,
+                  self.movie.connection(with: .video) != nil else {
+                DispatchQueue.main.async { result(nil, "камера ещё не готова") }
+                return
+            }
+            self.movieLimit = Int(limit)
+            self.movieResult = result
+            self.movieStarted = started
+            self.movie.maxRecordedDuration = CMTime(seconds: 60, preferredTimescale: 600)
+            self.movie.maxRecordedFileSize = Int64(limit) - 128 * 1024
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("together-movie-\(UUID().uuidString).mov")
+            self.movie.startRecording(to: url, recordingDelegate: self)
+        }
+    }
+
+    func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL, from connections: [AVCaptureConnection]) {
+        queue.async {
+            guard !self.closed, let started = self.movieStarted else { return }
+            self.movieStarted = nil
+            DispatchQueue.main.async { started() }
+        }
+    }
+
+    func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL,
+                    from connections: [AVCaptureConnection], error: Error?) {
+        queue.async {
+            let completion = self.movieResult
+            self.movieResult = nil
+            self.movieStarted = nil
+            let size = (try? outputFileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            let usable = error == nil || (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool == true
+            guard !self.closed, let completion, usable, size > 0, size <= self.movieLimit else {
+                try? FileManager.default.removeItem(at: outputFileURL)
+                let message = size > self.movieLimit ? "максимальный размер файла — 20 мб" : "не удалось записать видео"
+                DispatchQueue.main.async { completion?(nil, message) }
+                return
+            }
+            let file = ChatPickedFile(path: outputFileURL.path, name: "видео.mov", mime: "video/quicktime")
+            DispatchQueue.main.async { completion(file, nil) }
+        }
+    }
+
+    func stopVideo() {
+        queue.async {
+            if self.movie.isRecording { self.movie.stopRecording() }
+        }
+    }
+
+    func close() {
+        preview?.cameraLayer.session = nil
+        queue.async {
+            self.closed = true
+            if self.movie.isRecording { self.movie.stopRecording() }
+            if self.session.isRunning { self.session.stopRunning() }
+        }
+    }
+}
+
+private final class AttachmentCameraView: UIView {
+    override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+    var cameraLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+
+    init() {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+        cameraLayer.videoGravity = .resizeAspectFill
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let connection = cameraLayer.connection, connection.isVideoOrientationSupported {
+            connection.videoOrientation = .portrait
+        }
     }
 }
