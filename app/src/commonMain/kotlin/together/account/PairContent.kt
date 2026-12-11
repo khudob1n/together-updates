@@ -55,6 +55,7 @@ internal data class PairContent(
     val tasks: List<SharedTask>,
     val folders: List<IdeaFolder>,
     val messageActions: Boolean,
+    val taskQuickActions: Boolean,
     val readThrough: Long?,
     val partnerReadThrough: Long?,
 )
@@ -87,6 +88,7 @@ private fun JsonObject.content(): PairContent {
                 it.getValue("ideas").jsonArray.map { idea -> idea.jsonPrimitive.content })
         },
         messageActions = (get("message_actions") as? JsonPrimitive)?.booleanOrNull == true,
+        taskQuickActions = (get("task_quick_actions") as? JsonPrimitive)?.booleanOrNull == true,
         readThrough = (get("read_through") as? JsonPrimitive)?.longOrNull,
         partnerReadThrough = (get("partner_read_through") as? JsonPrimitive)?.longOrNull,
     )
@@ -195,44 +197,57 @@ internal class PairContentStore(private val account: Account, private val timeli
         }
     }
 
-    @OptIn(ExperimentalUuidApi::class)
     suspend fun edit(
-        pairId: String, action: String, text: String? = null, id: Long? = null, done: Boolean? = null, emoji: String? = null,
+        pairId: String, action: String, text: String? = null, id: Long? = null, emoji: String? = null,
         replyTo: Long? = null, task: TaskDraft? = null, revision: Int? = null,
-    ): Boolean =
+    ): Boolean = mutateContent(pairId, buildJsonObject {
+        put("pair_id", pairId); put("action", action)
+        text?.let { put("text", it) }
+        id?.let { put("id", it) }
+        if (action == "message.react") put("emoji", emoji)
+        replyTo?.let { put("reply_to", it) }
+        task?.let {
+            put("text", it.title)
+            put("note", it.note)
+            put("due_day", it.dueDay?.toString())
+            put("due_at_ms", it.dueAt)
+            put("assignee", it.assignee.key)
+        }
+        revision?.let { put("revision", it) }
+    }) != null
+
+    suspend fun toggleTask(pairId: String, task: SharedTask): Int? {
+        val response = mutateContent(pairId, buildJsonObject {
+            put("pair_id", pairId)
+            put("action", "task.set")
+            put("id", task.id)
+            put("done", !task.done)
+            put("revision", task.revision)
+        })
+        return (response?.get("undo_task_revision") as? JsonPrimitive)?.intOrNull
+    }
+
+    @OptIn(ExperimentalUuidApi::class)
+    private suspend fun mutateContent(pairId: String, command: JsonObject): JsonObject? =
         lock.withLock {
-            if (data?.pairId != pairId) return@withLock false
-            val command = buildJsonObject {
-                put("pair_id", pairId); put("action", action)
-                text?.let { put("text", it) }
-                id?.let { put("id", it) }
-                done?.let { put("done", it) }
-                if (action == "message.react") put("emoji", emoji)
-                replyTo?.let { put("reply_to", it) }
-                task?.let {
-                    put("text", it.title)
-                    put("note", it.note)
-                    put("due_day", it.dueDay?.toString())
-                    put("due_at_ms", it.dueAt)
-                    put("assignee", it.assignee.key)
-                }
-                revision?.let { put("revision", it) }
-            }
+            if (data?.pairId != pairId) return@withLock null
             if (pendingCommand != command) {
                 pendingCommand = command
                 requestId = Uuid.random().toString()
             }
             saving = true
             try {
-                val sentAt = if (action == "message.add") chatNowMillis() else null
-                val snapshot = account.requestContent(buildJsonObject {
+                val sentAt = if (command.text("action") == "message.add") chatNowMillis() else null
+                val response = account.requestContent(buildJsonObject {
                     command.forEach { (key, value) -> put(key, value) }
                     put("request_id", requestId)
-                }).content()
-                applySnapshot(snapshot, sentAt) { it.attachment == null && it.text == text?.trim() && it.replyTo == replyTo }
+                })
+                val expectedText = command.text("text")?.trim()
+                val expectedReply = (command["reply_to"] as? JsonPrimitive)?.longOrNull
+                applySnapshot(response.content(), sentAt) { it.attachment == null && it.text == expectedText && it.replyTo == expectedReply }
                 pendingCommand = null
                 error = null
-                true
+                response
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -241,10 +256,13 @@ internal class PairContentStore(private val account: Account, private val timeli
                     "not_message_author" -> "Это сообщение может изменить только его автор."
                     "not_text_message" -> "Редактировать можно только текстовые сообщения."
                     "task_changed" -> "Задача уже изменилась. Откройте её заново."
+                    "task_already_done" -> "Эта задача уже выполнена."
+                    "task_already_assigned" -> "У этой задачи уже есть исполнитель."
+                    "task_undo_expired" -> "Задача уже изменилась. Галочку можно снять в списке."
                     "pair_changed", "no_active_pair" -> "Пара изменилась. Обновляем данные."
                     else -> "Не удалось сохранить. Попробуйте ещё раз."
                 }
-                false
+                null
             } finally { saving = false }
         }
 

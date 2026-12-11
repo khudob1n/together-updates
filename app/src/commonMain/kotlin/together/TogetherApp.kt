@@ -140,6 +140,7 @@ private data class Palette(val appearance: Appearance) {
 private val LocalPalette = staticCompositionLocalOf { Palette(Appearance.BlueLight) }
 internal val ControlShape = SquircleShape(18.dp)
 internal val CardShape = SquircleShape(24.dp)
+private data class TaskCompletion(val id: Long, val revision: Int)
 
 @Composable
 internal fun filledInputColors(): TextFieldColors {
@@ -250,6 +251,7 @@ internal fun TogetherApp(
                     done = true, completedBy = name, completedAt = now))
                 add(SharedTask(2, TaskDraft("собрать корзину для пикника", dueAt = now + 3_600_000,
                     assignee = TaskAssignee.Me), "Саша", now))
+                add(SharedTask(3, TaskDraft("купить фрукты"), "Саша", now))
             }
         }
     }
@@ -275,6 +277,7 @@ internal fun TogetherApp(
                 val sharedPair = snapshot?.pairId
                 val canUseTasks = demoMode || sharedPair != null
                 var taskEditor by remember(ideasAccountKey, sharedPair) { mutableStateOf<TaskEditorState?>(null) }
+                var taskCompletion by remember(ideasAccountKey, sharedPair) { mutableStateOf<TaskCompletion?>(null) }
                 val taskListState = rememberSaveableStateHolder()
                 val editingTask = tab == Tab.Tasks && taskEditor != null
                 val taskSaving = content.saving && !demoMode
@@ -285,7 +288,29 @@ internal fun TogetherApp(
                 val scope = rememberCoroutineScope()
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(content.error) {
-                    content.error?.let { snackbar.showSnackbar(it); content.dismissError() }
+                    content.error?.let {
+                        taskCompletion = null
+                        snackbar.showSnackbar(it)
+                        content.dismissError()
+                    }
+                }
+                LaunchedEffect(taskCompletion, tab, editingTask) {
+                    val completion = taskCompletion ?: return@LaunchedEffect
+                    if (tab == Tab.Tasks && !editingTask) {
+                        val result = snackbar.showSnackbar("задача выполнена", actionLabel = "отменить",
+                            duration = SnackbarDuration.Long)
+                        if (result == SnackbarResult.ActionPerformed) scope.launch {
+                            if (sharedPair != null) {
+                                content.edit(sharedPair, "task.undo", id = completion.id, revision = completion.revision)
+                            } else {
+                                val index = demoTasks.indexOfFirst { it.id == completion.id && it.done && it.revision == completion.revision }
+                                if (index >= 0) demoTasks[index] = demoTasks[index].copy(
+                                    done = false, completedBy = null, completedAt = null, revision = completion.revision + 1,
+                                )
+                            }
+                        }
+                    }
+                    taskCompletion = null
                 }
                 val tabTransition = updateTransition(tab, label = "Tab change")
                 val mapCover by tabTransition.animateFloat(
@@ -444,15 +469,38 @@ internal fun TogetherApp(
                                                     taskSaving,
                                                     onOpen = { taskEditor = TaskEditorState(it) },
                                                     onToggle = { item ->
-                                                        if (sharedPair != null) {
-                                                            content.edit(sharedPair, "task.set", id = item.id, done = !item.done)
+                                                        val undoRevision = if (sharedPair != null) {
+                                                            content.toggleTask(sharedPair, item)
                                                         } else {
-                                                            val index = demoTasks.indexOfFirst { it.id == item.id }
-                                                            if (index >= 0) demoTasks[index] = item.copy(done = !item.done,
+                                                            val index = demoTasks.indexOfFirst { it.id == item.id && it.revision == item.revision }
+                                                            if (index < 0) return@TasksScreen
+                                                            val revision = item.revision + 1
+                                                            demoTasks[index] = item.copy(done = !item.done,
                                                                 completedBy = displayName.takeUnless { item.done },
-                                                                completedAt = if (item.done) null else chatNowMillis())
+                                                                completedAt = if (item.done) null else chatNowMillis(),
+                                                                revision = revision)
+                                                            revision.takeUnless { item.done }
                                                         }
+                                                        if (undoRevision != null) taskCompletion = TaskCompletion(item.id, undoRevision)
                                                     },
+                                                    onClaim = if (demoMode || snapshot?.taskQuickActions == true) {
+                                                        { item ->
+                                                            if (sharedPair != null) {
+                                                                content.edit(sharedPair, "task.claim", id = item.id)
+                                                            } else {
+                                                                val index = demoTasks.indexOfFirst {
+                                                                    it.id == item.id && !it.done && it.draft.assignee == TaskAssignee.Anyone
+                                                                }
+                                                                if (index >= 0) {
+                                                                    val current = demoTasks[index]
+                                                                    demoTasks[index] = current.copy(
+                                                                        draft = current.draft.copy(assignee = TaskAssignee.Me),
+                                                                        revision = current.revision + 1,
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    } else null,
                                                 )
                                             }
                                         }
@@ -651,7 +699,10 @@ internal fun TogetherApp(
                                                 demoTasks.add(SharedTask(id, draft, displayName, chatNowMillis()))
                                             } else {
                                                 val index = demoTasks.indexOfFirst { it.id == original.id }
-                                                if (index >= 0) demoTasks[index] = demoTasks[index].copy(draft = draft)
+                                                if (index >= 0) {
+                                                    val current = demoTasks[index]
+                                                    demoTasks[index] = current.copy(draft = draft, revision = current.revision + 1)
+                                                }
                                                 index >= 0
                                             }
                                             if (saved && taskEditor === editor) taskEditor = null

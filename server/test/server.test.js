@@ -145,6 +145,48 @@ test('paired tasks preserve authorship, deadlines and completion across edits an
   await api('DELETE', '/pair/membership', undefined, partner)
 })
 
+test('claiming and undoing a task respect the latest shared state', { timeout: 5000 }, async t => {
+  const { api, login } = await fixture(t)
+  const first = await login('claim-first@example.test')
+  const second = await login('claim-second@example.test')
+  const outsider = await login('claim-outsider@example.test')
+  const { token } = await api('POST', '/pair/invites', undefined, first)
+  const { pair_id } = await api('POST', '/pair/invites/accept', { token }, second)
+  const change = (account, action, fields, status) =>
+    api('POST', '/pair/content', { pair_id, action, ...fields }, account, status)
+  const initial = await change(first, 'task.add', {
+    request_id: 'pair-task-claim-0001', text: 'забрать заказ', note: 'после работы', due_day: '2026-01-02'
+  })
+  const [{ id, revision }] = initial.tasks
+  assert.equal(initial.task_quick_actions, true)
+  await change(outsider, 'task.claim', { id }, 409)
+  const claimed = await change(second, 'task.claim', { id })
+  assert.equal(claimed.tasks[0].assignee, 'me')
+  assert.equal(claimed.tasks[0].note, 'после работы')
+  assert.equal(claimed.tasks[0].due_day, '2026-01-02')
+  assert.equal(claimed.tasks[0].revision, revision + 1)
+  assert.equal((await change(second, 'task.claim', { id })).tasks[0].revision, revision + 1)
+  assert.equal((await change(first, 'task.claim', { id }, 409)).error, 'task_already_assigned')
+  assert.equal((await change(first, 'task.set', { id, revision, done: true }, 409)).error, 'task_changed')
+
+  const completed = await change(first, 'task.set', { id, done: true, revision: revision + 1 })
+  const undoRevision = completed.undo_task_revision
+  assert.equal(undoRevision, completed.tasks[0].revision)
+  assert.equal((await change(second, 'task.set', { id, done: true })).undo_task_revision, undefined)
+  assert.equal((await change(second, 'task.claim', { id }, 409)).error, 'task_already_done')
+  assert.equal((await change(second, 'task.undo', { id, revision: undoRevision }, 409)).error, 'task_undo_expired')
+
+  const undone = await change(first, 'task.undo', { id, revision: undoRevision })
+  assert.equal(undone.tasks[0].done, false)
+  assert.equal(undone.tasks[0].completed_at_ms, null)
+  assert.equal(undone.tasks[0].revision, undoRevision + 1)
+  assert.equal((await change(first, 'task.undo', { id, revision: undoRevision })).tasks[0].revision, undoRevision + 1)
+  const again = await change(first, 'task.set', { id, done: true, revision: undoRevision + 1 })
+  assert.equal(again.tasks[0].done, true)
+  assert.equal((await change(first, 'task.undo', { id, revision: undoRevision }, 409)).error, 'task_undo_expired')
+  assert.equal((await api('GET', '/pair/content', undefined, second)).tasks[0].done, true)
+})
+
 test('a photo album is received once with one caption and ordered downloads', { timeout: 5000 }, async t => {
   const { address, api, login } = await fixture(t)
   const author = await login('author@example.test')

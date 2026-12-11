@@ -152,6 +152,7 @@ internal fun TasksScreen(
     saving: Boolean,
     onOpen: (SharedTask) -> Unit,
     onToggle: suspend (SharedTask) -> Unit,
+    onClaim: (suspend (SharedTask) -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -229,8 +230,13 @@ internal fun TasksScreen(
                 TaskCard(
                     task, partner, section == TaskSection.Overdue, zone, today, saving,
                     modifier = Modifier.animateItem(),
-                    onOpen = { onOpen(task) },
-                    onToggle = { scope.launch { onToggle(task) } },
+                    actions = TaskCardActions(
+                        open = { onOpen(task) },
+                        toggle = { scope.launch { onToggle(task) } },
+                        claim = if (onClaim != null && !task.done && task.draft.assignee == TaskAssignee.Anyone) {
+                            { scope.launch { onClaim(task) } }
+                        } else null,
+                    ),
                 )
             }
         }
@@ -264,6 +270,8 @@ private fun TaskSectionTitle(section: TaskSection, count: Int, modifier: Modifie
     }
 }
 
+private data class TaskCardActions(val open: () -> Unit, val toggle: () -> Unit, val claim: (() -> Unit)?)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TaskCard(
@@ -274,49 +282,61 @@ private fun TaskCard(
     today: LocalDate,
     saving: Boolean,
     modifier: Modifier,
-    onOpen: () -> Unit,
-    onToggle: () -> Unit,
+    actions: TaskCardActions,
 ) {
     val colors = MaterialTheme.colorScheme
     val due = task.draft.dueDay?.relativeLabel(today) ?: task.draft.dueAt?.timestampLabel(zone, today)
     val panel = if (task.done) lerp(colors.background, colors.surface, .64f) else colors.surface
     Surface(shape = CardShape, color = panel, modifier = modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(start = 5.dp)) {
-            TaskCheck(task.done, enabled = !saving, onToggle = onToggle, modifier = Modifier.padding(top = 5.dp))
-            Column(
-                Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "открыть задачу", onClick = onOpen)
-                    .padding(start = 3.dp, end = 15.dp, top = 16.dp, bottom = 13.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    task.draft.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = if (task.done) colors.onSurfaceVariant else colors.onSurface,
-                    textDecoration = if (task.done) TextDecoration.LineThrough else null,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (task.draft.note.isNotBlank()) {
-                    Text(task.draft.note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                if (due != null || task.draft.assignee != TaskAssignee.Anyone) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (due != null) TaskBadge(TaskGlyph.Clock, due, overdue = overdue, subdued = task.done)
-                        if (task.draft.assignee != TaskAssignee.Anyone) {
-                            TaskBadge(TaskGlyph.Person, task.draft.assignee.label(partner), subdued = true)
+            TaskCheck(task.done, enabled = !saving, onToggle = actions.toggle, modifier = Modifier.padding(top = 5.dp))
+            Column(Modifier.weight(1f)) {
+                Column(
+                    Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "открыть задачу", onClick = actions.open)
+                        .padding(start = 3.dp, end = 15.dp, top = 16.dp, bottom = if (actions.claim == null) 13.dp else 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        task.draft.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (task.done) colors.onSurfaceVariant else colors.onSurface,
+                        textDecoration = if (task.done) TextDecoration.LineThrough else null,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (task.draft.note.isNotBlank()) {
+                        Text(task.draft.note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (due != null || task.draft.assignee != TaskAssignee.Anyone) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (due != null) TaskBadge(TaskGlyph.Clock, due, overdue = overdue, subdued = task.done)
+                            if (task.draft.assignee != TaskAssignee.Anyone) {
+                                TaskBadge(TaskGlyph.Person, task.draft.assignee.label(partner), subdued = true)
+                            }
+                        }
+                    }
+                    if (task.author.isNotBlank() || (task.done && task.completedBy != null)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (task.author.isNotBlank()) {
+                                TaskMetadata("автор", task.author, task.createdAt?.timestampLabel(zone, today))
+                            }
+                            if (task.done && task.completedBy != null) {
+                                TaskMetadata("готово", task.completedBy, task.completedAt?.timestampLabel(zone, today))
+                            }
                         }
                     }
                 }
-                if (task.author.isNotBlank() || (task.done && task.completedBy != null)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (task.author.isNotBlank()) {
-                            TaskMetadata("автор", task.author, task.createdAt?.timestampLabel(zone, today))
-                        }
-                        if (task.done && task.completedBy != null) {
-                            TaskMetadata("готово", task.completedBy, task.completedAt?.timestampLabel(zone, today))
-                        }
+                if (actions.claim != null) {
+                    FilledTonalButton(
+                        onClick = actions.claim,
+                        enabled = !saving,
+                        shape = SquircleShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(start = 3.dp, end = 15.dp, bottom = 8.dp),
+                    ) {
+                        Text("беру на себя", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

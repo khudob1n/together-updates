@@ -458,7 +458,7 @@ export function createApi({
 
   function contentState(pairId, userId) {
     const content = {
-      pair_id: pairId, messages: [], tasks: [], folders: [], message_actions: true,
+      pair_id: pairId, messages: [], tasks: [], folders: [], message_actions: true, task_quick_actions: true,
       read_through: 0, partner_read_through: 0
     }
     if (!pairId) return content
@@ -572,7 +572,7 @@ export function createApi({
   function changeTask(pairId, userId, input) {
     const { action, id } = input
     requireThat(Number.isSafeInteger(id) && id > 0, 400, 'invalid_action')
-    const task = get(`SELECT e.text, e.done, e.deleted, q.note, q.due_day, q.due_at_ms, q.assignee_id, q.revision
+    const task = get(`SELECT e.text, e.done, e.deleted, q.note, q.due_day, q.due_at_ms, q.assignee_id, q.revision, q.completed_by
       FROM pair_entries e LEFT JOIN task_details q ON q.entry_id = e.id
       WHERE e.pair_id = ? AND e.id = ? AND e.kind = 'task'`, pairId, id)
     requireThat(task && (!task.deleted || action === 'task.delete'), 404, 'entry_missing')
@@ -583,13 +583,33 @@ export function createApi({
       }
       return
     }
-    if (action === 'task.set') {
-      requireThat(typeof input.done === 'boolean', 400, 'invalid_action')
-      if (Boolean(task.done) === input.done) return
-      run('UPDATE pair_entries SET done=? WHERE id=?', Number(input.done), id)
-      run(`INSERT INTO task_details (entry_id, completed_at_ms, completed_by) VALUES (?,?,?)
-        ON CONFLICT(entry_id) DO UPDATE SET completed_at_ms=excluded.completed_at_ms, completed_by=excluded.completed_by`,
-        id, input.done ? now() : null, input.done ? userId : null)
+    if (action === 'task.claim') {
+      requireThat(!task.done, 409, 'task_already_done')
+      if (task.assignee_id === userId) return
+      requireThat(task.assignee_id == null, 409, 'task_already_assigned')
+      run(`INSERT INTO task_details (entry_id, assignee_id, revision) VALUES (?,?,1)
+        ON CONFLICT(entry_id) DO UPDATE SET assignee_id=excluded.assignee_id, revision=task_details.revision+1`,
+        id, userId)
+      return
+    }
+    if (action === 'task.set' || action === 'task.undo') {
+      const undo = action === 'task.undo'
+      const revision = task.revision ?? 0
+      const done = undo ? false : input.done
+      requireThat(typeof done === 'boolean', 400, 'invalid_action')
+      if (undo) {
+        requireThat(Number.isSafeInteger(input.revision) && input.revision > 0, 400, 'invalid_action')
+        if (!task.done && revision === input.revision + 1) return
+        requireThat(task.done && task.completed_by === userId && revision === input.revision, 409, 'task_undo_expired')
+      } else {
+        if (Boolean(task.done) === done) return
+        requireThat(input.revision === undefined || input.revision === revision, 409, 'task_changed')
+      }
+      run('UPDATE pair_entries SET done=? WHERE id=?', Number(done), id)
+      run(`INSERT INTO task_details (entry_id, completed_at_ms, completed_by, revision) VALUES (?,?,?,1)
+        ON CONFLICT(entry_id) DO UPDATE SET completed_at_ms=excluded.completed_at_ms, completed_by=excluded.completed_by,
+        revision=task_details.revision+1`, id, done ? now() : null, done ? userId : null)
+      if (done) return { undo_task_revision: revision + 1 }
       return
     }
     const fields = taskFields(userId, input)
@@ -606,7 +626,7 @@ export function createApi({
     requireThat(input.pair_id === pairId, 409, 'pair_changed')
     limit('content:' + userId, 120, minute)
     const { action, id } = input
-    transaction(() => {
+    return transaction(() => {
       if (action === 'message.read') {
         requireThat(Number.isSafeInteger(id) && id > 0, 400, 'invalid_action')
         requireThat(get(`SELECT 1 FROM pair_entries WHERE pair_id = ? AND id = ?
@@ -655,9 +675,8 @@ export function createApi({
         }
         return
       }
-      if (action === 'task.set' || action === 'task.edit' || action === 'task.delete') {
-        changeTask(pairId, userId, input)
-        return
+      if (['task.set', 'task.edit', 'task.delete', 'task.claim', 'task.undo'].includes(action)) {
+        return changeTask(pairId, userId, input)
       }
       if (action === 'folder.remove') {
         requireThat(Number.isSafeInteger(id), 400, 'invalid_action')
@@ -719,8 +738,8 @@ export function createApi({
     const input = await read()
     const { user_id } = authenticate(request)
     const { pair_id } = requirePair(user_id)
-    editContent(pair_id, user_id, input)
-    return contentState(pair_id, user_id)
+    const change = editContent(pair_id, user_id, input)
+    return { ...contentState(pair_id, user_id), ...change }
   })
 
   function attachmentPair(request, claimedPair) {
