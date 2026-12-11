@@ -151,6 +151,7 @@ internal fun ChatScreen(
     var deleting by remember { mutableStateOf<ChatMessage?>(null) }
     var playing by remember { mutableStateOf<Long?>(null) }
     var opening by remember { mutableStateOf<Long?>(null) }
+    var openingJob by remember { mutableStateOf<Job?>(null) }
     var operation by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var capture by remember { mutableStateOf<ChatCapture?>(null) }
@@ -470,6 +471,20 @@ internal fun ChatScreen(
         cancelRecording()
         stopPlayback()
     }
+    DisposableEffect(chatVisible) {
+        onDispose {
+            if (chatVisible) {
+                focus.clearFocus()
+                sources = false
+                selected = null
+                deleting = null
+                visualViewer = null
+                openingJob?.cancel()
+                cancelRecording()
+                stopPlayback()
+            }
+        }
+    }
     DisposableEffect(media) {
         onDispose {
             media.cancelVoice()
@@ -530,7 +545,7 @@ internal fun ChatScreen(
         stopPlayback()
         error = null
         opening = draftId
-        scope.launch {
+        openingJob = scope.launch {
             try {
                 val draft = getDraft()
                 if (draft.attachment.isVideoNote) {
@@ -646,7 +661,8 @@ internal fun ChatScreen(
                             album = {
                                 ChatPhotoAlbum(
                                     message.photos,
-                                    preview = { position ->
+                                    preview = { position -> mediaStore.preview(message.id, position) },
+                                    prepare = { position ->
                                         mediaStore.prepare(message.id, position) { load(message, position) }
                                     },
                                     open = { position ->
@@ -901,13 +917,13 @@ internal fun ChatScreen(
             }
         }
     }
-    visualViewer?.let { item ->
+    visualViewer?.takeIf { chatVisible }?.let { item ->
         ChatVisualViewer(item.draft, item.preview, media, close = { visualViewer = null }, openFile = {
             visualViewer = null
             open(item.id, asFile = true) { item.draft }
         })
     }
-    if (sources) ChatAttachmentSheet(
+    if (chatVisible && sources) ChatAttachmentSheet(
         media = media,
         initialCaption = composer.input.text.toString(),
         existingBytes = composer.attachments.sumOf { it.attachment.size },
@@ -918,7 +934,7 @@ internal fun ChatScreen(
             saveMessage()
         },
     )
-    deleting?.let { message ->
+    deleting?.takeIf { chatVisible }?.let { message ->
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("удалить сообщение?") },

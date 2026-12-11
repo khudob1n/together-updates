@@ -35,7 +35,8 @@ import together.ui.SquircleShape
 @Composable
 internal fun ChatPhotoAlbum(
     photos: List<ChatAttachment>,
-    preview: suspend (Int) -> ChatAttachmentPreview,
+    preview: (Int) -> ChatAttachmentPreview?,
+    prepare: suspend (Int) -> ChatAttachmentPreview,
     open: (Int) -> Unit,
     react: () -> Unit,
 ) {
@@ -47,9 +48,9 @@ internal fun ChatPhotoAlbum(
         photos.indices.chunked(2).forEach { positions ->
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 positions.forEach { position ->
-                    val frame by produceState<ImageBitmap?>(null, photos[position], position) {
+                    val frame by produceState(preview(position)?.frame, photos[position], position) {
                         try {
-                            value = preview(position).frame
+                            if (value == null) value = prepare(position).frame
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {

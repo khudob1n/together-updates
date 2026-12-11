@@ -1,6 +1,8 @@
 package together
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -59,6 +61,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -402,107 +405,39 @@ internal fun TogetherApp(
                     val density = LocalDensity.current
                     val topSpace = if (headerHeight == 0) 96.dp else with(density) { headerHeight.toDp() }
                     val keyboard = WindowInsets.ime.getBottom(density) > 0
-                    val bottomSpace = when {
-                        keyboard || editingTask -> 0.dp
-                        tabBarHeight == 0 -> 82.dp
-                        else -> with(density) { tabBarHeight.toDp() }
-                    }
+                    val tabBarSpace = if (tabBarHeight == 0) 82.dp else with(density) { tabBarHeight.toDp() }
+                    val bottomSpace = if (keyboard || editingTask) 0.dp else tabBarSpace
+                    val chatVisible = tab == Tab.Chat
                     val safeEdges = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
                     Box(
-                        Modifier.fillMaxSize().windowInsetsPadding(safeEdges)
-                            .then(if (tab == Tab.Chat) Modifier.imePadding() else Modifier),
+                        Modifier.fillMaxSize().windowInsetsPadding(safeEdges),
                     ) {
                         tabTransition.AnimatedContent(
                             modifier = Modifier.fillMaxSize().clipToBounds(),
                             transitionSpec = {
-                                val forward = targetState.ordinal > initialState.ordinal
-                                val leftToRight = layoutDirection == LayoutDirection.Ltr
-                                val direction = if (forward == leftToRight) 1 else -1
-                                val enter = fadeIn(tween(180)) +
-                                    slideInHorizontally(tween(180)) { width -> direction * width / 16 }
-                                val exit = fadeOut(tween(120)) +
-                                    slideOutHorizontally(tween(120)) { width -> -direction * width / 16 }
-                                enter togetherWith exit
+                                if (initialState == Tab.Chat || targetState == Tab.Chat) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    val forward = targetState.ordinal > initialState.ordinal
+                                    val leftToRight = layoutDirection == LayoutDirection.Ltr
+                                    val direction = if (forward == leftToRight) 1 else -1
+                                    val enter = fadeIn(tween(180)) +
+                                        slideInHorizontally(tween(180)) { width -> direction * width / 16 }
+                                    val exit = fadeOut(tween(120)) +
+                                        slideOutHorizontally(tween(120)) { width -> -direction * width / 16 }
+                                    enter togetherWith exit
+                                }
                             },
                         ) { screen ->
                             Box(Modifier.fillMaxSize()) {
                                 val loading = !demoMode && snapshot == null && when (screen) {
-                                    Tab.Chat -> sharedChat == null
                                     Tab.Tasks, Tab.Ideas -> true
                                     else -> false
                                 }
                                 if (loading) {
                                     CircularProgressIndicator(Modifier.align(Alignment.Center))
                                 } else when (screen) {
-                                    Tab.Chat -> key(chatComposer) {
-                                        ChatScreen(
-                                            messages = sharedChat?.messages ?: messages,
-                                            topSpace = topSpace,
-                                            bottomSpace = bottomSpace,
-                                            composer = chatComposer,
-                                            media = chatMedia,
-                                            shared = chatPair != null || demoMode,
-                                            chatVisible = tab == Tab.Chat,
-                                            hasUnreadMessages = chatPair != null && content.hasUnreadMessages,
-                                            partnerReadThrough = sharedChat?.partnerReadThrough,
-                                            onViewLatest = { id ->
-                                                if (chatPair != null) content.markChatRead(chatPair, id)
-                                            },
-                                            send = { text, drafts, requestId, replyTo ->
-                                                if (chatPair != null) {
-                                                    if (replyTo != null && !sharedChat.messageActions) {
-                                                        throw ChatMediaFailure("для ответов нужно обновить сервер")
-                                                    }
-                                                    if (drafts.isEmpty()) ChatSendResult(content.edit(chatPair, "message.add", text, replyTo = replyTo))
-                                                    else content.sendAttachments(chatPair, requestId, text, drafts, replyTo)
-                                                } else {
-                                                    if (drafts.isNotEmpty() && localAttachments.values.sumOf { files ->
-                                                            files.sumOf { it.attachment.size }
-                                                        } + drafts.sumOf { it.attachment.size } > ChatDraftBytesLimit
-                                                    ) throw ChatMediaFailure("хранилище вложений этого чата заполнено")
-                                                    val id = ++lastLocalMessageId
-                                                    if (drafts.isNotEmpty()) localAttachments[id] = drafts
-                                                    messages.add(ChatMessage(id, true, text, drafts.singleOrNull()?.attachment,
-                                                        sentAtMillis = chatNowMillis(),
-                                                        photos = if (drafts.size > 1) drafts.map { it.attachment } else emptyList(),
-                                                        replyTo = replyTo))
-                                                    ChatSendResult(true, id)
-                                                }
-                                            },
-                                            load = { message, position ->
-                                                if (chatPair != null) content.loadAttachment(chatPair, message, position)
-                                                else localAttachments[message.id]?.getOrNull(position)
-                                                    ?: throw ChatMediaFailure("вложение недоступно")
-                                            },
-                                            react = { id, emoji ->
-                                                if (chatPair != null) content.edit(chatPair, "message.react", id = id, emoji = emoji)
-                                                else {
-                                                    val index = messages.indexOfFirst { it.id == id }
-                                                    if (index >= 0) messages[index] = messages[index].copy(
-                                                        reactions = listOfNotNull(emoji?.let { ChatReaction(it, 1, true) }),
-                                                    )
-                                                    index >= 0
-                                                }
-                                            },
-                                            changeMessage = { action, id, text ->
-                                                if (chatPair != null) {
-                                                    if (!sharedChat.messageActions) throw ChatMediaFailure("для действий с сообщениями нужно обновить сервер")
-                                                    content.edit(chatPair, action.apiAction, text = text, id = id)
-                                                } else {
-                                                    val index = messages.indexOfFirst { it.id == id }
-                                                    if (index >= 0) {
-                                                        if (action == ChatMessageAction.Edit) {
-                                                            messages[index] = messages[index].copy(text = requireNotNull(text), edited = true)
-                                                        } else {
-                                                            messages.removeAt(index)
-                                                            localAttachments.remove(id)
-                                                        }
-                                                    }
-                                                    index >= 0
-                                                }
-                                            },
-                                        )
-                                    }
+                                    Tab.Chat -> Unit
                                     Tab.Tasks -> {
                                         val editor = taskEditor
                                         if (!canUseTasks) {
@@ -636,6 +571,88 @@ internal fun TogetherApp(
                                 }
                             }
                         }
+                        // Keep the laid-out list and decoded thumbnails ready between tab switches.
+                        Box(
+                            Modifier.matchParentSize().layout { measurable, constraints ->
+                                val chat = measurable.measure(constraints)
+                                layout(chat.width, chat.height) {
+                                    if (chatVisible) chat.placeRelative(0, 0)
+                                }
+                            }.background(palette.background)
+                                .then(if (chatVisible) Modifier.imePadding() else Modifier),
+                        ) {
+                            if (!demoMode && snapshot == null && sharedChat == null) {
+                                CircularProgressIndicator(Modifier.align(Alignment.Center))
+                            } else key(chatComposer) {
+                                ChatScreen(
+                                    messages = sharedChat?.messages ?: messages,
+                                    topSpace = topSpace,
+                                    bottomSpace = if (chatVisible && keyboard) 0.dp else tabBarSpace,
+                                    composer = chatComposer,
+                                    media = chatMedia,
+                                    shared = chatPair != null || demoMode,
+                                    chatVisible = chatVisible,
+                                    hasUnreadMessages = chatPair != null && content.hasUnreadMessages,
+                                    partnerReadThrough = sharedChat?.partnerReadThrough,
+                                    onViewLatest = { id ->
+                                        if (chatPair != null) content.markChatRead(chatPair, id)
+                                    },
+                                    send = { text, drafts, requestId, replyTo ->
+                                        if (chatPair != null) {
+                                            if (replyTo != null && !sharedChat.messageActions) {
+                                                throw ChatMediaFailure("для ответов нужно обновить сервер")
+                                            }
+                                            if (drafts.isEmpty()) ChatSendResult(content.edit(chatPair, "message.add", text, replyTo = replyTo))
+                                            else content.sendAttachments(chatPair, requestId, text, drafts, replyTo)
+                                        } else {
+                                            if (drafts.isNotEmpty() && localAttachments.values.sumOf { files ->
+                                                    files.sumOf { it.attachment.size }
+                                                } + drafts.sumOf { it.attachment.size } > ChatDraftBytesLimit
+                                            ) throw ChatMediaFailure("хранилище вложений этого чата заполнено")
+                                            val id = ++lastLocalMessageId
+                                            if (drafts.isNotEmpty()) localAttachments[id] = drafts
+                                            messages.add(ChatMessage(id, true, text, drafts.singleOrNull()?.attachment,
+                                                sentAtMillis = chatNowMillis(),
+                                                photos = if (drafts.size > 1) drafts.map { it.attachment } else emptyList(),
+                                                replyTo = replyTo))
+                                            ChatSendResult(true, id)
+                                        }
+                                    },
+                                    load = { message, position ->
+                                        if (chatPair != null) content.loadAttachment(chatPair, message, position)
+                                        else localAttachments[message.id]?.getOrNull(position)
+                                            ?: throw ChatMediaFailure("вложение недоступно")
+                                    },
+                                    react = { id, emoji ->
+                                        if (chatPair != null) content.edit(chatPair, "message.react", id = id, emoji = emoji)
+                                        else {
+                                            val index = messages.indexOfFirst { it.id == id }
+                                            if (index >= 0) messages[index] = messages[index].copy(
+                                                reactions = listOfNotNull(emoji?.let { ChatReaction(it, 1, true) }),
+                                            )
+                                            index >= 0
+                                        }
+                                    },
+                                    changeMessage = { action, id, text ->
+                                        if (chatPair != null) {
+                                            if (!sharedChat.messageActions) throw ChatMediaFailure("для действий с сообщениями нужно обновить сервер")
+                                            content.edit(chatPair, action.apiAction, text = text, id = id)
+                                        } else {
+                                            val index = messages.indexOfFirst { it.id == id }
+                                            if (index >= 0) {
+                                                if (action == ChatMessageAction.Edit) {
+                                                    messages[index] = messages[index].copy(text = requireNotNull(text), edited = true)
+                                                } else {
+                                                    messages.removeAt(index)
+                                                    localAttachments.remove(id)
+                                                }
+                                            }
+                                            index >= 0
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                     if (!keyboard && !editingTask) {
                         Box(
@@ -692,7 +709,11 @@ internal fun TogetherApp(
                             .statusBarsPadding(),
                     ) {
                         tabTransition.AnimatedContent(
-                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                            transitionSpec = {
+                                if (initialState == Tab.Chat || targetState == Tab.Chat) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                            },
                         ) { screen ->
                             Box(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 22.dp)) {
                                 val chatPartner = presence?.partner
