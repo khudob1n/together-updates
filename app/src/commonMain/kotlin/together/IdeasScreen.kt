@@ -1,0 +1,202 @@
+package together
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import together.ui.SquircleShape
+
+@Composable
+internal expect fun IdeaFolderBackHandler(enabled: Boolean, onBack: () -> Unit)
+
+@Composable
+internal fun Ideas(accountKey: String, topSpace: Dp, border: BorderStroke) {
+    val storage = rememberIdeaFolderStorage()
+    var folders by remember(storage, accountKey) { mutableStateOf(storage.load(accountKey)) }
+    var openFolderId by rememberSaveable(accountKey) { mutableStateOf<Long?>(null) }
+    var creating by rememberSaveable(accountKey) { mutableStateOf(false) }
+    var deleting by rememberSaveable(accountKey) { mutableStateOf(false) }
+    val folder = folders.firstOrNull { it.id == openFolderId }
+
+    fun save(updated: List<IdeaFolder>) {
+        storage.save(accountKey, updated)
+        folders = updated
+    }
+
+    IdeaFolderBackHandler(enabled = folder != null && !creating && !deleting) { openFolderId = null }
+    if (folder == null) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(126.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topSpace, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Button(onClick = { creating = true }, shape = ControlShape) { Text("новая папка") }
+                }
+            }
+            if (folders.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text("пока нет папок", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            items(folders, key = { it.id }) { item ->
+                FolderCard(item, border) { openFolderId = item.id }
+            }
+        }
+    } else {
+        Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topSpace, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = { openFolderId = null }) { Text("‹ все папки") }
+                        TextButton(onClick = { deleting = true }) { Text("удалить папку", color = MaterialTheme.colorScheme.error) }
+                    }
+                    Text(folder.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                if (folder.ideas.isEmpty()) {
+                    item { Text("пока нет идей", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                items(folder.ideas) { idea -> ProfileSection(null) { Text(idea) } }
+            }
+            EntryField("новая идея", "добавить", Modifier.padding(horizontal = 24.dp)) { idea ->
+                save(folders.map { if (it.id == folder.id) it.copy(ideas = it.ideas + idea) else it })
+            }
+        }
+    }
+
+    if (creating) {
+        FolderNameDialog(onDismiss = { creating = false }) { name ->
+            val id = (folders.maxOfOrNull { it.id } ?: 0) + 1
+            save(folders + IdeaFolder(id, name, emptyList()))
+            creating = false
+        }
+    }
+    if (deleting && folder != null) {
+        AlertDialog(
+            onDismissRequest = { deleting = false },
+            shape = CardShape,
+            title = { Text("Удалить папку?") },
+            text = { Text("«${folder.name}» и все идеи внутри будут удалены.") },
+            dismissButton = { TextButton(onClick = { deleting = false }) { Text("отмена") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    save(folders.filterNot { it.id == folder.id })
+                    openFolderId = null
+                    deleting = false
+                }) { Text("удалить", color = MaterialTheme.colorScheme.error) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun FolderNameDialog(onDismiss: () -> Unit, create: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = CardShape,
+        title = { Text("Новая папка") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(64) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("название папки") },
+                singleLine = true,
+                shape = ControlShape,
+            )
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("отмена") } },
+        confirmButton = {
+            Button(enabled = name.isNotBlank(), shape = ControlShape, onClick = { create(name.trim()) }) {
+                Text("создать")
+            }
+        },
+    )
+}
+
+@Composable
+private fun FolderCard(folder: IdeaFolder, border: BorderStroke, open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = open,
+        shape = CardShape,
+        border = border,
+        color = colors.surface,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 132.dp),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Surface(shape = SquircleShape(14.dp), color = colors.secondaryContainer) {
+                Canvas(Modifier.padding(8.dp).size(24.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val tab = Path().apply {
+                        moveTo(w * .06f, h * .33f)
+                        quadraticTo(w * .06f, h * .19f, w * .18f, h * .19f)
+                        lineTo(w * .43f, h * .19f)
+                        lineTo(w * .55f, h * .32f)
+                        lineTo(w * .80f, h * .32f)
+                        quadraticTo(w * .94f, h * .32f, w * .94f, h * .46f)
+                        lineTo(w * .94f, h * .75f)
+                        quadraticTo(w * .94f, h * .88f, w * .81f, h * .88f)
+                        lineTo(w * .19f, h * .88f)
+                        quadraticTo(w * .06f, h * .88f, w * .06f, h * .75f)
+                        close()
+                    }
+                    drawPath(tab, Brush.verticalGradient(
+                        listOf(lerp(colors.primary, colors.onPrimary, .38f), colors.primary),
+                    ))
+                }
+            }
+            Text(
+                folder.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Text(ideaCount(folder.ideas.size), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+private fun ideaCount(count: Int): String {
+    val noun = when {
+        count % 100 in 11..14 -> "идей"
+        count % 10 == 1 -> "идея"
+        count % 10 in 2..4 -> "идеи"
+        else -> "идей"
+    }
+    return "$count $noun"
+}
