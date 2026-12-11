@@ -6,6 +6,7 @@ import Security
 import SwiftUI
 import TogetherKit
 import UIKit
+import UserNotifications
 
 private final class TogetherMapViewController: UIViewController, CLLocationManagerDelegate {
     private enum LocationRequest { case idle, permission, fix, tracking }
@@ -570,9 +571,31 @@ struct TogetherScreen: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIViewController, context: Context) {}
 }
 
+private final class TogetherNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = TogetherNotificationDelegate()
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        return [.banner, .list, .sound]
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+    ) async {
+        if response.notification.request.identifier.hasPrefix("together-task:") {
+            await MainActor.run { IosTaskNotificationsKt.openTaskRemindersTab() }
+        }
+    }
+}
+
 @main
 struct TogetherApp: App {
     @AppStorage("together.appearance") private var appearance = "blue-light"
+
+    init() {
+        UNUserNotificationCenter.current().delegate = TogetherNotificationDelegate.shared
+    }
 
     var body: some Scene {
         WindowGroup {

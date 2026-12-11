@@ -96,7 +96,15 @@ import together.account.text
 import together.account.MapTracking
 import together.account.SharedTask
 import together.account.TaskAssignee
+import together.account.TaskChecklistItem
 import together.account.TaskDraft
+import together.account.TaskNotification
+import together.account.TaskPlanning
+import together.account.TaskReminderRule
+import together.account.TaskRepeat
+import together.account.nextDemoOccurrence
+import together.account.openTasksFromNotification
+import together.account.rememberTaskNotifications
 import together.account.rememberMapPartner
 import together.chat.ChatComposer
 import together.chat.ChatSendResult
@@ -141,6 +149,7 @@ private val LocalPalette = staticCompositionLocalOf { Palette(Appearance.BlueLig
 internal val ControlShape = SquircleShape(18.dp)
 internal val CardShape = SquircleShape(24.dp)
 private data class TaskCompletion(val id: Long, val revision: Int)
+private data class DemoTaskRepeat(val id: Long, val completionRevision: Int)
 
 @Composable
 internal fun filledInputColors(): TextFieldColors {
@@ -229,6 +238,14 @@ internal fun TogetherApp(
         if (account.signedInEmail == null) tab = Tab.Map
         else if (invite != null) tab = Tab.Profile
     }
+    LaunchedEffect(account.signedInEmail) {
+        if (account.signedInEmail != null) openTasksFromNotification.collect { requested ->
+            if (requested) {
+                tab = Tab.Tasks
+                openTasksFromNotification.value = false
+            }
+        }
+    }
     var savedAppearance by remember { mutableStateOf(Appearance.entries.find { it.key == initialAppearance } ?: Appearance.BlueLight) }
     var demoAppearance by remember(demoMode) { mutableStateOf(savedAppearance) }
     val appearance = if (demoMode) demoAppearance else savedAppearance
@@ -251,9 +268,20 @@ internal fun TogetherApp(
                     done = true, completedBy = name, completedAt = now))
                 add(SharedTask(2, TaskDraft("собрать корзину для пикника", dueAt = now + 3_600_000,
                     assignee = TaskAssignee.Me), "Саша", now))
-                add(SharedTask(3, TaskDraft("купить фрукты"), "Саша", now))
+                add(SharedTask(3, TaskDraft("купить фрукты", dueAt = now + 86_400_000,
+                    planning = TaskPlanning(TaskRepeat.Weekly, TaskReminderRule.Hour),
+                    checklist = listOf(
+                        TaskChecklistItem("demo-check-apples", "яблоки"),
+                        TaskChecklistItem("demo-check-pears", "груши"),
+                    )), "Саша", now))
             }
         }
+    }
+    var nextDemoTaskId by remember(demoMode) { mutableLongStateOf(4) }
+    val demoTaskRepeats = remember(demoMode) { mutableMapOf<Long, DemoTaskRepeat>() }
+    val taskNotifications = rememberTaskNotifications()
+    LaunchedEffect(account.hasStoredSession, taskNotifications) {
+        if (!account.hasStoredSession) taskNotifications.synchronize(emptyList())
     }
 
     val layoutDirection = LocalLayoutDirection.current
@@ -276,6 +304,16 @@ internal fun TogetherApp(
                 val snapshot = content.data.takeUnless { demoMode }
                 val sharedPair = snapshot?.pairId
                 val canUseTasks = demoMode || sharedPair != null
+                val taskPlanning = demoMode || snapshot?.taskPlanning == true
+                val enableTaskNotifications = if (!demoMode && !taskNotifications.allowed) taskNotifications::requestPermission else null
+                val upcomingTaskNotifications = remember(snapshot?.tasks) {
+                    snapshot?.tasks?.mapNotNull { task ->
+                        task.remindAt?.let { TaskNotification(task.id, it, task.draft.title) }
+                    }
+                }
+                LaunchedEffect(upcomingTaskNotifications, taskNotifications.allowed) {
+                    if (upcomingTaskNotifications != null) taskNotifications.synchronize(upcomingTaskNotifications)
+                }
                 var taskEditor by remember(ideasAccountKey, sharedPair) { mutableStateOf<TaskEditorState?>(null) }
                 var taskCompletion by remember(ideasAccountKey, sharedPair) { mutableStateOf<TaskCompletion?>(null) }
                 val taskListState = rememberSaveableStateHolder()
@@ -304,9 +342,21 @@ internal fun TogetherApp(
                                 content.edit(sharedPair, "task.undo", id = completion.id, revision = completion.revision)
                             } else {
                                 val index = demoTasks.indexOfFirst { it.id == completion.id && it.done && it.revision == completion.revision }
-                                if (index >= 0) demoTasks[index] = demoTasks[index].copy(
-                                    done = false, completedBy = null, completedAt = null, revision = completion.revision + 1,
-                                )
+                                if (index >= 0) {
+                                    val generated = demoTaskRepeats[completion.id]?.takeIf { it.completionRevision == completion.revision }
+                                    val next = generated?.let { repeat -> demoTasks.firstOrNull { it.id == repeat.id } }
+                                    if (next != null && (next.revision > 0 || next.draft.checklist.any { it.done })) {
+                                        snackbar.showSnackbar("Следующая задача уже изменилась.")
+                                    } else {
+                                        demoTasks[index] = demoTasks[index].copy(
+                                            done = false, completedBy = null, completedAt = null, revision = completion.revision + 1,
+                                        )
+                                        if (next != null) {
+                                            demoTasks.remove(next)
+                                            demoTaskRepeats.remove(completion.id)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -454,8 +504,28 @@ internal fun TogetherApp(
                                             }
                                         } else if (editor != null) {
                                             key(editor) {
-                                                TaskEditor(editor, taskPartner, topSpace, taskSaving) {
-                                                    val id = editor.original?.id ?: return@TaskEditor false
+                                                val id = editor.original?.id
+                                                val liveTask = if (demoMode) demoTasks.firstOrNull { it.id == id }
+                                                else snapshot?.tasks?.firstOrNull { it.id == id }
+                                                TaskEditor(
+                                                    editor, taskPartner, topSpace, taskSaving, taskPlanning,
+                                                    liveTask, enableTaskNotifications,
+                                                    onCheck = { itemId, done ->
+                                                        if (id != null && sharedPair != null) content.checkTaskItem(sharedPair, id, itemId, done)
+                                                        else {
+                                                            val index = demoTasks.indexOfFirst { it.id == id && !it.done }
+                                                            if (index >= 0) {
+                                                                val task = demoTasks[index]
+                                                                demoTasks[index] = task.copy(draft = task.draft.copy(
+                                                                    checklist = task.draft.checklist.map { item ->
+                                                                        if (item.id == itemId) item.copy(done = done) else item
+                                                                    },
+                                                                ))
+                                                            }
+                                                        }
+                                                    },
+                                                ) {
+                                                    if (id == null) return@TaskEditor false
                                                     val removed = if (sharedPair != null) content.edit(sharedPair, "task.delete", id = id)
                                                     else demoTasks.removeAll { it.id == id }
                                                     if (removed) taskEditor = null
@@ -479,6 +549,14 @@ internal fun TogetherApp(
                                                                 completedBy = displayName.takeUnless { item.done },
                                                                 completedAt = if (item.done) null else chatNowMillis(),
                                                                 revision = revision)
+                                                            if (!item.done && item.id !in demoTaskRepeats) {
+                                                                val completedAt = chatNowMillis()
+                                                                item.draft.nextDemoOccurrence(completedAt)?.let { next ->
+                                                                    val nextId = nextDemoTaskId++
+                                                                    demoTasks.add(SharedTask(nextId, next, item.author, completedAt))
+                                                                    demoTaskRepeats[item.id] = DemoTaskRepeat(nextId, revision)
+                                                                }
+                                                            }
                                                             revision.takeUnless { item.done }
                                                         }
                                                         if (undoRevision != null) taskCompletion = TaskCompletion(item.id, undoRevision)
@@ -501,6 +579,7 @@ internal fun TogetherApp(
                                                             }
                                                         }
                                                     } else null,
+                                                    requestNotifications = enableTaskNotifications,
                                                 )
                                             }
                                         }
@@ -695,13 +774,16 @@ internal fun TogetherApp(
                                                 content.edit(sharedPair, if (original == null) "task.add" else "task.edit",
                                                     id = original?.id, task = draft, revision = original?.revision)
                                             } else if (original == null) {
-                                                val id = (demoTasks.maxOfOrNull { it.id } ?: 0L) + 1
+                                                val id = nextDemoTaskId++
                                                 demoTasks.add(SharedTask(id, draft, displayName, chatNowMillis()))
                                             } else {
                                                 val index = demoTasks.indexOfFirst { it.id == original.id }
                                                 if (index >= 0) {
                                                     val current = demoTasks[index]
-                                                    demoTasks[index] = current.copy(draft = draft, revision = current.revision + 1)
+                                                    val liveChecks = current.draft.checklist.associate { it.id to it.done }
+                                                    demoTasks[index] = current.copy(draft = draft.copy(
+                                                        checklist = draft.checklist.map { it.copy(done = liveChecks[it.id] ?: false) },
+                                                    ), revision = current.revision + 1)
                                                 }
                                                 index >= 0
                                             }

@@ -1,5 +1,7 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
+import { nextTaskDeadline, taskPlan } from './task-planning.js'
 
+export const pairContentBodyLimit = 32 * 1024
 const minute = 60_000
 const day = 24 * 60 * minute
 export const locationAreaRetention = day
@@ -458,7 +460,7 @@ export function createApi({
 
   function contentState(pairId, userId) {
     const content = {
-      pair_id: pairId, messages: [], tasks: [], folders: [], message_actions: true, task_quick_actions: true,
+      pair_id: pairId, messages: [], tasks: [], folders: [], message_actions: true, task_quick_actions: true, task_planning: true,
       read_through: 0, partner_read_through: 0
     }
     if (!pairId) return content
@@ -471,6 +473,13 @@ export function createApi({
     const folders = new Map()
     const reactions = new Map()
     const albumPhotos = new Map()
+    const checklists = new Map()
+    for (const item of all(`
+      SELECT c.entry_id, c.item_id, c.text, c.done FROM task_checklist c JOIN pair_entries e ON e.id=c.entry_id
+      WHERE e.pair_id=? AND e.deleted=0 ORDER BY c.entry_id, c.position`, pairId)) {
+      if (!checklists.has(item.entry_id)) checklists.set(item.entry_id, [])
+      checklists.get(item.entry_id).push({ id: item.item_id, text: item.text, done: Boolean(item.done) })
+    }
     for (const row of all(`
       SELECT r.entry_id, r.emoji, COUNT(*) AS count, MAX(r.user_id = ?) AS mine
       FROM chat_reactions r JOIN pair_entries e ON e.id = r.entry_id
@@ -487,11 +496,13 @@ export function createApi({
     }
     const rows = all(`SELECT e.*, a.kind AS attachment_kind, a.name, a.mime, a.size, t.sent_at_ms,
       d.reply_to, d.edited_at_ms, q.created_at_ms, q.note AS task_note, q.due_day, q.due_at_ms,
-      q.assignee_id, q.completed_at_ms, q.completed_by, q.revision AS task_revision
+      q.assignee_id, q.completed_at_ms, q.completed_by, q.revision AS task_revision,
+      p.repeat_rule, p.remind_rule, p.time_zone, p.remind_at_ms
       FROM pair_entries e LEFT JOIN chat_attachments a ON a.entry_id = e.id
       LEFT JOIN chat_message_times t ON t.entry_id = e.id
       LEFT JOIN chat_message_details d ON d.entry_id = e.id
       LEFT JOIN task_details q ON q.entry_id = e.id
+      LEFT JOIN task_planning p ON p.entry_id = e.id
       WHERE e.pair_id = ? AND e.deleted = 0 AND NOT EXISTS (
         SELECT 1 FROM chat_message_hidden h WHERE h.entry_id = e.id AND h.user_id = ?
       ) ORDER BY e.id`, pairId, userId)
@@ -520,7 +531,9 @@ export function createApi({
             completed_at_ms: row.completed_at_ms,
             completed_by: row.completed_by == null ? null : taskNames.get(row.completed_by) ||
               (row.completed_by === userId ? 'вы' : 'партнёр'),
-            revision: row.task_revision ?? 0
+            revision: row.task_revision ?? 0, checklist: checklists.get(row.id) ?? [],
+            ...(row.time_zone ? { planning: { repeat: row.repeat_rule, reminder: row.remind_rule, time_zone: row.time_zone } } : {}),
+            ...(!row.done && row.assignee_id === userId && row.remind_at_ms != null ? { remind_at_ms: row.remind_at_ms } : {})
           })
           break
         case 'folder': {
@@ -569,18 +582,96 @@ export function createApi({
     return [text, note.trim(), due_day, due_at_ms, assigneeId]
   }
 
+  function readTaskPlan(input, dueDay, dueAt, previous) {
+    try { return taskPlan(input.planning, dueDay, dueAt, previous) }
+    catch { throw new ApiError(400, 'invalid_task_planning') }
+  }
+
+  function readChecklist(input) {
+    if (input === undefined) return null
+    requireThat(Array.isArray(input) && input.length <= 24, 400, 'invalid_checklist')
+    const seen = new Set()
+    return input.map(value => {
+      const { id, text } = object(value)
+      requireThat(typeof id === 'string' && /^[a-zA-Z0-9-]{16,64}$/.test(id) && !seen.has(id), 400, 'invalid_checklist')
+      seen.add(id)
+      return { id, text: shortText(text, 120) }
+    })
+  }
+
+  function taskChecklist(id) {
+    return all('SELECT item_id AS id, text FROM task_checklist WHERE entry_id=? ORDER BY position', id)
+  }
+
+  function saveChecklist(id, items) {
+    const retained = new Set(items.map(item => item.id))
+    for (const old of taskChecklist(id)) {
+      if (!retained.has(old.id)) run('DELETE FROM task_checklist WHERE entry_id=? AND item_id=?', id, old.id)
+    }
+    items.forEach((item, position) => {
+      run(`INSERT INTO task_checklist (entry_id, item_id, position, text) VALUES (?,?,?,?)
+        ON CONFLICT(entry_id, item_id) DO UPDATE SET position=excluded.position, text=excluded.text`,
+        id, item.id, position, item.text)
+    })
+  }
+
+  function saveTaskPlan(id, plan, previousEntryId = null, completionRevision = null) {
+    run(`INSERT INTO task_planning (entry_id, repeat_rule, remind_rule, time_zone, anchor_day, local_time,
+      remind_at_ms, previous_entry_id, previous_completion_revision) VALUES (?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(entry_id) DO UPDATE SET repeat_rule=excluded.repeat_rule, remind_rule=excluded.remind_rule,
+      time_zone=excluded.time_zone, anchor_day=excluded.anchor_day, local_time=excluded.local_time,
+      remind_at_ms=excluded.remind_at_ms`, id, plan?.repeat_rule ?? 'none', plan?.remind_rule ?? 'none',
+      plan?.time_zone ?? null, plan?.anchor_day ?? null, plan?.local_time ?? null, plan?.remind_at_ms ?? null,
+      previousEntryId, completionRevision)
+  }
+
+  function repeatTask(pairId, task, id, completedAt, revision) {
+    if (!task.time_zone || task.repeat_rule === 'none' ||
+      get('SELECT entry_id FROM task_planning WHERE previous_entry_id=?', id)) return
+    const next = nextTaskDeadline(task, completedAt)
+    if (!next) return
+    const { id: nextId } = get(`INSERT INTO pair_entries (pair_id, author_id, request_id, kind, text)
+      VALUES (?,?,?,'task',?) RETURNING id`, pairId, task.author_id, randomUUID(), task.text)
+    run(`INSERT INTO task_details (entry_id, created_at_ms, note, due_day, due_at_ms, assignee_id)
+      VALUES (?,?,?,?,?,?)`, nextId, completedAt, task.note ?? '', next.dueDay, next.dueAt, task.assignee_id)
+    saveTaskPlan(nextId, { ...task, remind_at_ms: next.remindAt }, id, revision)
+    saveChecklist(nextId, taskChecklist(id))
+  }
+
+  function undoTaskRepeat(id, revision) {
+    const next = get(`SELECT e.id, e.done, d.revision,
+      EXISTS (SELECT 1 FROM task_checklist c WHERE c.entry_id=e.id AND c.done=1) AS checked
+      FROM task_planning p JOIN pair_entries e ON e.id=p.entry_id JOIN task_details d ON d.entry_id=e.id
+      WHERE p.previous_entry_id=? AND p.previous_completion_revision=? AND e.deleted=0`, id, revision)
+    if (!next) return
+    requireThat(!next.done && next.revision === 0 && !next.checked, 409, 'next_task_changed')
+    run('DELETE FROM pair_entries WHERE id=?', next.id)
+  }
+
   function changeTask(pairId, userId, input) {
     const { action, id } = input
     requireThat(Number.isSafeInteger(id) && id > 0, 400, 'invalid_action')
-    const task = get(`SELECT e.text, e.done, e.deleted, q.note, q.due_day, q.due_at_ms, q.assignee_id, q.revision, q.completed_by
+    const task = get(`SELECT e.text, e.author_id, e.done, e.deleted, q.note, q.due_day, q.due_at_ms, q.assignee_id,
+      q.revision, q.completed_by, p.repeat_rule, p.remind_rule, p.time_zone, p.anchor_day, p.local_time, p.remind_at_ms
       FROM pair_entries e LEFT JOIN task_details q ON q.entry_id = e.id
+      LEFT JOIN task_planning p ON p.entry_id = e.id
       WHERE e.pair_id = ? AND e.id = ? AND e.kind = 'task'`, pairId, id)
     requireThat(task && (!task.deleted || action === 'task.delete'), 404, 'entry_missing')
     if (action === 'task.delete') {
       if (!task.deleted) {
         run("UPDATE pair_entries SET deleted=1, text='' WHERE id=?", id)
         run("UPDATE task_details SET note='', due_day=NULL, due_at_ms=NULL, assignee_id=NULL, completed_at_ms=NULL, completed_by=NULL WHERE entry_id=?", id)
+        if (task.time_zone) saveTaskPlan(id, null)
+        run('DELETE FROM task_checklist WHERE entry_id=?', id)
       }
+      return
+    }
+    if (action === 'task.check') {
+      requireThat(!task.done, 409, 'task_already_done')
+      const { item_id, done } = input
+      requireThat(typeof item_id === 'string' && typeof done === 'boolean', 400, 'invalid_checklist')
+      requireThat(run('UPDATE task_checklist SET done=? WHERE entry_id=? AND item_id=?', Number(done), id, item_id).changes,
+        404, 'checklist_item_missing')
       return
     }
     if (action === 'task.claim') {
@@ -601,25 +692,38 @@ export function createApi({
         requireThat(Number.isSafeInteger(input.revision) && input.revision > 0, 400, 'invalid_action')
         if (!task.done && revision === input.revision + 1) return
         requireThat(task.done && task.completed_by === userId && revision === input.revision, 409, 'task_undo_expired')
+        undoTaskRepeat(id, revision)
       } else {
         if (Boolean(task.done) === done) return
         requireThat(input.revision === undefined || input.revision === revision, 409, 'task_changed')
       }
+      const completedAt = done ? now() : null
       run('UPDATE pair_entries SET done=? WHERE id=?', Number(done), id)
       run(`INSERT INTO task_details (entry_id, completed_at_ms, completed_by, revision) VALUES (?,?,?,1)
         ON CONFLICT(entry_id) DO UPDATE SET completed_at_ms=excluded.completed_at_ms, completed_by=excluded.completed_by,
-        revision=task_details.revision+1`, id, done ? now() : null, done ? userId : null)
-      if (done) return { undo_task_revision: revision + 1 }
+        revision=task_details.revision+1`, id, completedAt, done ? userId : null)
+      if (done) {
+        repeatTask(pairId, task, id, completedAt, revision + 1)
+        return { undo_task_revision: revision + 1 }
+      }
       return
     }
     const fields = taskFields(userId, input)
     const [text, note, dueDay, dueAt, assigneeId] = fields
-    if ([task.text, task.note ?? '', task.due_day, task.due_at_ms, task.assignee_id].every((field, i) => field === fields[i])) return
+    const plan = readTaskPlan(input, dueDay, dueAt, task)
+    const checklist = readChecklist(input.checklist)
+    const planChanged = plan == null ? task.time_zone != null
+      : Object.entries(plan).some(([field, value]) => task[field] !== value)
+    const checklistChanged = checklist != null && JSON.stringify(checklist) !== JSON.stringify(taskChecklist(id))
+    if (!planChanged && !checklistChanged &&
+      [task.text, task.note ?? '', task.due_day, task.due_at_ms, task.assignee_id].every((field, i) => field === fields[i])) return
     requireThat(input.revision === (task.revision ?? 0), 409, 'task_changed')
     run('UPDATE pair_entries SET text=? WHERE id=?', text, id)
     run(`INSERT INTO task_details (entry_id, note, due_day, due_at_ms, assignee_id, revision) VALUES (?,?,?,?,?,1)
       ON CONFLICT(entry_id) DO UPDATE SET note=excluded.note, due_day=excluded.due_day, due_at_ms=excluded.due_at_ms,
       assignee_id=excluded.assignee_id, revision=task_details.revision+1`, id, note, dueDay, dueAt, assigneeId)
+    if (planChanged) saveTaskPlan(id, plan)
+    if (checklistChanged) saveChecklist(id, checklist)
   }
 
   function editContent(pairId, userId, input) {
@@ -675,7 +779,7 @@ export function createApi({
         }
         return
       }
-      if (['task.set', 'task.edit', 'task.delete', 'task.claim', 'task.undo'].includes(action)) {
+      if (['task.set', 'task.edit', 'task.delete', 'task.claim', 'task.undo', 'task.check'].includes(action)) {
         return changeTask(pairId, userId, input)
       }
       if (action === 'folder.remove') {
@@ -692,7 +796,9 @@ export function createApi({
       requireThat(typeof input.request_id === 'string' && /^[a-zA-Z0-9-]{16,64}$/.test(input.request_id), 400, 'invalid_request_id')
       const folderId = kind === 'idea' ? id : null
       const replyTo = kind === 'message' ? input.reply_to ?? null : null
-      const creationHash = task === null ? null : hash(JSON.stringify(task))
+      const plan = task === null ? null : readTaskPlan(input, task[2], task[3])
+      const checklist = task === null ? null : readChecklist(input.checklist)
+      const creationHash = task === null ? null : hash(JSON.stringify(plan || checklist?.length ? [...task, plan, checklist ?? []] : task))
       const previous = get(`SELECT e.kind,e.text,e.folder_id,d.reply_to,q.creation_hash
         FROM pair_entries e LEFT JOIN chat_message_details d ON d.entry_id=e.id
         LEFT JOIN task_details q ON q.entry_id=e.id
@@ -723,6 +829,8 @@ export function createApi({
         const [, note, dueDay, dueAt, assigneeId] = task
         run(`INSERT INTO task_details (entry_id, created_at_ms, creation_hash, note, due_day, due_at_ms, assignee_id)
           VALUES (?,?,?,?,?,?,?)`, entryId, now(), creationHash, note, dueDay, dueAt, assigneeId)
+        if (plan) saveTaskPlan(entryId, plan)
+        if (checklist?.length) saveChecklist(entryId, checklist)
       }
       if (replyTo != null) run('INSERT INTO chat_message_details (entry_id, reply_to) VALUES (?,?)', entryId, replyTo)
     })

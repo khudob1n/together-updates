@@ -37,6 +37,8 @@ internal data class TaskDraft(
     val dueDay: LocalDate? = null,
     val dueAt: Long? = null,
     val assignee: TaskAssignee = TaskAssignee.Anyone,
+    val planning: TaskPlanning = TaskPlanning(),
+    val checklist: List<TaskChecklistItem> = emptyList(),
 )
 
 internal data class SharedTask(
@@ -48,6 +50,7 @@ internal data class SharedTask(
     val completedBy: String? = null,
     val completedAt: Long? = null,
     val revision: Int = 0,
+    val remindAt: Long? = null,
 )
 internal data class PairContent(
     val pairId: String?,
@@ -56,6 +59,7 @@ internal data class PairContent(
     val folders: List<IdeaFolder>,
     val messageActions: Boolean,
     val taskQuickActions: Boolean,
+    val taskPlanning: Boolean,
     val readThrough: Long?,
     val partnerReadThrough: Long?,
 )
@@ -65,6 +69,7 @@ private fun JsonObject.content(): PairContent {
     return PairContent(text("pair_id"),
         items("messages").map { it.chatMessage() },
         items("tasks").map { task ->
+            val planning = task["planning"] as? JsonObject
             SharedTask(
                 id = task.getValue("id").jsonPrimitive.long,
                 draft = TaskDraft(
@@ -73,6 +78,19 @@ private fun JsonObject.content(): PairContent {
                     dueDay = LocalDate.Formats.ISO.parseOrNull(task.text("due_day").orEmpty()),
                     dueAt = (task["due_at_ms"] as? JsonPrimitive)?.longOrNull,
                     assignee = TaskAssignee.entries.firstOrNull { it.key == task.text("assignee") } ?: TaskAssignee.Anyone,
+                    planning = TaskPlanning(
+                        repeat = TaskRepeat.entries.firstOrNull { it.key == planning?.text("repeat") } ?: TaskRepeat.None,
+                        reminder = TaskReminderRule.entries.firstOrNull { it.key == planning?.text("reminder") } ?: TaskReminderRule.None,
+                        zone = planning?.text("time_zone"),
+                    ),
+                    checklist = (task["checklist"] as? JsonArray).orEmpty().mapNotNull { item ->
+                        val row = item as? JsonObject ?: return@mapNotNull null
+                        TaskChecklistItem(
+                            row.text("id") ?: return@mapNotNull null,
+                            row.text("text").orEmpty(),
+                            (row["done"] as? JsonPrimitive)?.booleanOrNull == true,
+                        )
+                    },
                 ),
                 author = task.text("author").orEmpty(),
                 createdAt = (task["created_at_ms"] as? JsonPrimitive)?.longOrNull,
@@ -80,6 +98,7 @@ private fun JsonObject.content(): PairContent {
                 completedBy = task.text("completed_by"),
                 completedAt = (task["completed_at_ms"] as? JsonPrimitive)?.longOrNull,
                 revision = (task["revision"] as? JsonPrimitive)?.intOrNull ?: 0,
+                remindAt = (task["remind_at_ms"] as? JsonPrimitive)?.longOrNull,
             )
         },
         items("folders").map {
@@ -89,6 +108,7 @@ private fun JsonObject.content(): PairContent {
         },
         messageActions = (get("message_actions") as? JsonPrimitive)?.booleanOrNull == true,
         taskQuickActions = (get("task_quick_actions") as? JsonPrimitive)?.booleanOrNull == true,
+        taskPlanning = (get("task_planning") as? JsonPrimitive)?.booleanOrNull == true,
         readThrough = (get("read_through") as? JsonPrimitive)?.longOrNull,
         partnerReadThrough = (get("partner_read_through") as? JsonPrimitive)?.longOrNull,
     )
@@ -212,6 +232,18 @@ internal class PairContentStore(private val account: Account, private val timeli
             put("due_day", it.dueDay?.toString())
             put("due_at_ms", it.dueAt)
             put("assignee", it.assignee.key)
+            if (data?.taskPlanning == true) {
+                put("planning", buildJsonObject {
+                    put("repeat", it.planning.repeat.key)
+                    put("reminder", it.planning.reminder.key)
+                    put("time_zone", it.planning.zone)
+                })
+                put("checklist", buildJsonArray {
+                    it.checklist.forEach { item ->
+                        add(buildJsonObject { put("id", item.id); put("text", item.text) })
+                    }
+                })
+            }
         }
         revision?.let { put("revision", it) }
     }) != null
@@ -226,6 +258,12 @@ internal class PairContentStore(private val account: Account, private val timeli
         })
         return (response?.get("undo_task_revision") as? JsonPrimitive)?.intOrNull
     }
+
+    suspend fun checkTaskItem(pairId: String, taskId: Long, itemId: String, done: Boolean): Boolean =
+        mutateContent(pairId, buildJsonObject {
+            put("pair_id", pairId); put("action", "task.check"); put("id", taskId)
+            put("item_id", itemId); put("done", done)
+        }) != null
 
     @OptIn(ExperimentalUuidApi::class)
     private suspend fun mutateContent(pairId: String, command: JsonObject): JsonObject? =
@@ -259,6 +297,9 @@ internal class PairContentStore(private val account: Account, private val timeli
                     "task_already_done" -> "Эта задача уже выполнена."
                     "task_already_assigned" -> "У этой задачи уже есть исполнитель."
                     "task_undo_expired" -> "Задача уже изменилась. Галочку можно снять в списке."
+                    "next_task_changed" -> "Следующая задача уже изменилась."
+                    "checklist_item_missing" -> "Этот пункт уже удалён."
+                    "invalid_task_planning" -> "Проверьте срок и напоминание."
                     "pair_changed", "no_active_pair" -> "Пара изменилась. Обновляем данные."
                     else -> "Не удалось сохранить. Попробуйте ещё раз."
                 }

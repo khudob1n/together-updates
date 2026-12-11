@@ -4,14 +4,14 @@ import { pipeline } from 'node:stream/promises'
 import { WebSocket, WebSocketServer } from 'ws'
 import { openDatabase } from './db.js'
 
-import { ApiError, createApi, object, requireThat } from './api.js'
+import { ApiError, createApi, object, pairContentBodyLimit, requireThat } from './api.js'
 
-async function body(request) {
+async function body(request, maxBytes = 8192) {
   let length = 0
   const chunks = []
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     length += chunk.length
-    requireThat(length <= 8192, 413, 'body_too_large')
+    requireThat(length <= maxBytes, 413, 'body_too_large')
     chunks.push(chunk)
   }
   try {
@@ -82,7 +82,7 @@ export function createApp({
       }
       const handler = api.routes.get(request.method + ' ' + path)
       requireThat(handler, 404, 'not_found')
-      result = await handler(identity(request), () => body(request))
+      result = await handler(identity(request), () => body(request, path === '/v1/pair/content' ? pairContentBodyLimit : undefined))
     } catch (error) {
       if (response.headersSent || response.destroyed) return response.destroy()
       response.statusCode = error instanceof ApiError ? error.status : 500

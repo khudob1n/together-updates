@@ -1,4 +1,5 @@
-@file:OptIn(kotlin.time.ExperimentalTime::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(kotlin.time.ExperimentalTime::class, kotlin.uuid.ExperimentalUuidApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package together
 
@@ -62,9 +63,16 @@ import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 import together.account.SharedTask
 import together.account.TaskAssignee
 import together.account.TaskDraft
+import together.account.TaskChecklistItem
+import together.account.TaskChecklistLimit
+import together.account.TaskChecklistTextLimit
+import together.account.TaskPlanning
+import together.account.TaskReminderRule
+import together.account.TaskRepeat
 import together.ui.SquircleShape
 
 private val months = listOf("янв.", "фев.", "мар.", "апр.", "мая", "июня", "июля", "авг.", "сент.", "окт.", "нояб.", "дек.")
@@ -93,13 +101,21 @@ private fun TaskAssignee.label(partner: String) = when (this) {
     TaskAssignee.Partner -> partner
 }
 
-internal class TaskEditorState(val original: SharedTask?, val zone: TimeZone = TimeZone.currentSystemDefault()) {
+internal class TaskEditorState(val original: SharedTask?) {
+    val zone = original?.draft?.planning?.zone?.let { runCatching { TimeZone.of(it) }.getOrNull() }
+        ?: TimeZone.currentSystemDefault()
     private val originalDateTime = original?.draft?.dueAt?.localDateTime(zone)
     var title by mutableStateOf(original?.draft?.title.orEmpty())
     var note by mutableStateOf(original?.draft?.note.orEmpty())
     var assignee by mutableStateOf(original?.draft?.assignee ?: TaskAssignee.Anyone)
     var day by mutableStateOf(original?.draft?.dueDay ?: originalDateTime?.date)
     var time by mutableStateOf(originalDateTime?.time)
+    var repeat by mutableStateOf(original?.draft?.planning?.repeat ?: TaskRepeat.None)
+    var reminder by mutableStateOf(original?.draft?.planning?.reminder ?: TaskReminderRule.None)
+    var checklist by mutableStateOf(original?.draft?.checklist.orEmpty())
+
+    val activeReminder: TaskReminderRule
+        get() = reminder.takeIf { day != null && (it.timed == null || it.timed == (time != null)) } ?: TaskReminderRule.None
 
     private fun deadline(): Instant? {
         val date = day ?: return null
@@ -125,6 +141,9 @@ internal class TaskEditorState(val original: SharedTask?, val zone: TimeZone = T
         dueDay = day.takeIf { time == null },
         dueAt = deadline()?.toEpochMilliseconds(),
         assignee = assignee,
+        planning = TaskPlanning(repeat.takeIf { day != null } ?: TaskRepeat.None, activeReminder, zone.id,
+            original?.draft?.planning?.demoAnchorDay?.takeIf { day == (original.draft.dueDay ?: originalDateTime?.date) }),
+        checklist = checklist.mapNotNull { item -> item.text.trim().takeIf(String::isNotEmpty)?.let { item.copy(text = it) } },
     )
 }
 
@@ -153,6 +172,7 @@ internal fun TasksScreen(
     onOpen: (SharedTask) -> Unit,
     onToggle: suspend (SharedTask) -> Unit,
     onClaim: (suspend (SharedTask) -> Unit)?,
+    requestNotifications: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -193,6 +213,9 @@ internal fun TasksScreen(
                 onSelect = { filter = it },
                 modifier = Modifier.padding(bottom = 2.dp),
             )
+        }
+        if (requestNotifications != null && tasks.any { !it.done && (it.remindAt ?: 0L) > now.toEpochMilliseconds() }) {
+            item(key = "task-notifications") { TaskNotificationButton(requestNotifications) }
         }
         if (sections.isEmpty()) item {
             Column(
@@ -309,11 +332,19 @@ private fun TaskCard(
                         Text(task.draft.note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    if (due != null || task.draft.assignee != TaskAssignee.Anyone) {
+                    if (due != null || task.draft.assignee != TaskAssignee.Anyone ||
+                        task.draft.planning.repeat != TaskRepeat.None || task.draft.checklist.isNotEmpty()) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             if (due != null) TaskBadge(TaskGlyph.Clock, due, overdue = overdue, subdued = task.done)
                             if (task.draft.assignee != TaskAssignee.Anyone) {
                                 TaskBadge(TaskGlyph.Person, task.draft.assignee.label(partner), subdued = true)
+                            }
+                            if (task.draft.planning.repeat != TaskRepeat.None) {
+                                TaskBadge(TaskGlyph.Repeat, task.draft.planning.repeat.label, subdued = true)
+                            }
+                            if (task.draft.checklist.isNotEmpty()) {
+                                val checked = task.draft.checklist.count { it.done }
+                                TaskBadge(TaskGlyph.Checklist, "$checked/${task.draft.checklist.size}", subdued = true)
                             }
                         }
                     }
@@ -393,12 +424,18 @@ private fun <T> TaskSegments(
 }
 
 @Composable
-private fun TaskCheck(done: Boolean, enabled: Boolean, onToggle: () -> Unit, modifier: Modifier) {
+private fun TaskCheck(done: Boolean, enabled: Boolean, onToggle: () -> Unit, modifier: Modifier, itemLabel: String? = null) {
     val colors = MaterialTheme.colorScheme
     Box(
         modifier.size(44.dp)
             .toggleable(done, enabled = enabled, role = Role.Checkbox, onValueChange = { onToggle() })
-            .semantics { contentDescription = if (done) "вернуть в работу" else "отметить выполненной" },
+            .semantics {
+                contentDescription = when {
+                    itemLabel != null -> if (done) "снять отметку с пункта $itemLabel" else "отметить пункт $itemLabel"
+                    done -> "вернуть в работу"
+                    else -> "отметить выполненной"
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -426,7 +463,12 @@ private fun TaskBadge(glyph: TaskGlyph, value: String, overdue: Boolean = false,
         subdued -> lerp(colors.background, colors.secondaryContainer, .42f)
         else -> colors.secondaryContainer
     }
-    val label = if (glyph == TaskGlyph.Clock) "срок" else "исполнитель"
+    val label = when (glyph) {
+        TaskGlyph.Clock -> "срок"
+        TaskGlyph.Repeat -> "повтор"
+        TaskGlyph.Checklist -> "пункты"
+        else -> "исполнитель"
+    }
     Row(
         Modifier.background(fill, SquircleShape(9.dp)).clearAndSetSemantics { text = AnnotatedString("$label $value") }
             .padding(horizontal = 8.dp, vertical = 5.dp),
@@ -438,7 +480,7 @@ private fun TaskBadge(glyph: TaskGlyph, value: String, overdue: Boolean = false,
     }
 }
 
-private enum class TaskGlyph { Check, Clock, Calendar, Person, Chevron, Close, Trash }
+private enum class TaskGlyph { Check, Clock, Calendar, Person, Chevron, Close, Trash, Repeat, Bell, Checklist }
 
 @Composable
 private fun TaskIcon(glyph: TaskGlyph, ink: Color, modifier: Modifier) {
@@ -496,6 +538,43 @@ private fun TaskIcon(glyph: TaskGlyph, ink: Color, modifier: Modifier) {
                     path.lineTo(16.5f, 20f)
                     path.lineTo(17.5f, 6.5f)
                 }
+                TaskGlyph.Repeat -> {
+                    path.moveTo(5f, 9f)
+                    path.lineTo(5f, 7f)
+                    path.quadraticTo(5f, 5f, 8f, 5f)
+                    path.lineTo(19f, 5f)
+                    path.moveTo(16f, 2f)
+                    path.lineTo(19f, 5f)
+                    path.lineTo(16f, 8f)
+                    path.moveTo(19f, 15f)
+                    path.lineTo(19f, 17f)
+                    path.quadraticTo(19f, 19f, 16f, 19f)
+                    path.lineTo(5f, 19f)
+                    path.moveTo(8f, 16f)
+                    path.lineTo(5f, 19f)
+                    path.lineTo(8f, 22f)
+                }
+                TaskGlyph.Bell -> {
+                    path.moveTo(4f, 17f)
+                    path.quadraticTo(7f, 15f, 7f, 9f)
+                    path.cubicTo(7f, 2f, 17f, 2f, 17f, 9f)
+                    path.quadraticTo(17f, 15f, 20f, 17f)
+                    path.close()
+                    path.moveTo(10f, 20f)
+                    path.quadraticTo(12f, 22f, 14f, 20f)
+                }
+                TaskGlyph.Checklist -> {
+                    path.moveTo(3f, 7f)
+                    path.lineTo(5f, 9f)
+                    path.lineTo(8f, 5f)
+                    path.moveTo(11f, 7f)
+                    path.lineTo(21f, 7f)
+                    path.moveTo(3f, 15f)
+                    path.lineTo(5f, 17f)
+                    path.lineTo(8f, 13f)
+                    path.moveTo(11f, 15f)
+                    path.lineTo(21f, 15f)
+                }
             }
             drawPath(path, ink, style = stroke)
         }
@@ -546,6 +625,10 @@ internal fun TaskEditor(
     partner: String,
     topSpace: Dp,
     saving: Boolean,
+    planning: Boolean,
+    liveTask: SharedTask?,
+    requestNotifications: (() -> Unit)?,
+    onCheck: suspend (String, Boolean) -> Unit,
     onDelete: suspend () -> Boolean,
 ) {
     var pickingDay by remember { mutableStateOf(false) }
@@ -620,6 +703,8 @@ internal fun TaskEditor(
                         onClear = if (editor.day == null) null else ({
                             editor.time = null
                             editor.day = null
+                            editor.repeat = TaskRepeat.None
+                            editor.reminder = TaskReminderRule.None
                         }),
                         onClick = { pickingDay = true },
                     )
@@ -627,7 +712,10 @@ internal fun TaskEditor(
                         HorizontalDivider(Modifier.padding(start = 58.dp, end = 14.dp), color = divider)
                         TaskSetting(
                             TaskGlyph.Clock, "время", editor.time?.label() ?: "весь день", !saving,
-                            onClear = if (editor.time == null) null else ({ editor.time = null }),
+                            onClear = if (editor.time == null) null else ({
+                                editor.time = null
+                                editor.reminder = editor.activeReminder
+                            }),
                             onClick = { pickingTime = true },
                         )
                     }
@@ -646,6 +734,40 @@ internal fun TaskEditor(
                 onSelect = { editor.assignee = it },
                 enabled = !saving,
             )
+        }
+        if (planning) {
+            if (editor.day != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TaskSettingsHeading("планирование")
+                    Surface(shape = CardShape, color = colors.surface) {
+                        Column(Modifier.fillMaxWidth()) {
+                            TaskSettingMenu(
+                                TaskGlyph.Repeat, "повтор", editor.repeat.label, !saving,
+                                TaskRepeat.entries.map { it to it.label },
+                            ) { editor.repeat = it }
+                            HorizontalDivider(Modifier.padding(start = 58.dp, end = 14.dp), color = divider)
+                            TaskSettingMenu(
+                                TaskGlyph.Bell, "напоминание", editor.activeReminder.label, !saving,
+                                TaskReminderRule.entries.filter { it.timed == null || it.timed == (editor.time != null) }
+                                    .map { it to it.label },
+                            ) { editor.reminder = it }
+                        }
+                    }
+                    if (editor.activeReminder != TaskReminderRule.None) {
+                        if (editor.assignee == TaskAssignee.Anyone) Text(
+                            "напоминание получит исполнитель задачи",
+                            Modifier.padding(horizontal = 4.dp), color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (editor.assignee == TaskAssignee.Me && requestNotifications != null) {
+                            TaskNotificationButton(requestNotifications)
+                        }
+                    }
+                }
+            }
+            TaskChecklistEditor(editor, liveTask, saving, fieldColors, divider) { itemId, done ->
+                scope.launch { onCheck(itemId, done) }
+            }
         }
         if (editor.original != null) {
             TextButton(onClick = { confirmingDelete = true }, enabled = !saving) {
@@ -683,6 +805,7 @@ internal fun TaskEditor(
                         TextButton(onClick = { pickingTime = false }) { Text("отмена") }
                         TextButton(onClick = {
                             editor.time = LocalTime(state.hour, state.minute)
+                            editor.reminder = editor.activeReminder
                             pickingTime = false
                         }) { Text("выбрать") }
                     }
@@ -707,6 +830,88 @@ internal fun TaskEditor(
 }
 
 private fun String.fieldLabel(label: String) = if (isBlank()) label else "$label, $this"
+
+@Composable
+private fun <T> TaskSettingMenu(
+    glyph: TaskGlyph,
+    title: String,
+    value: String,
+    enabled: Boolean,
+    options: List<Pair<T, String>>,
+    onSelect: (T) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        TaskSetting(glyph, title, value, enabled, onClick = { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for ((option, label) in options) DropdownMenuItem(
+                text = { Text(label) },
+                onClick = {
+                    open = false
+                    onSelect(option)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TaskNotificationButton(request: () -> Unit) {
+    FilledTonalButton(onClick = request, shape = ControlShape, modifier = Modifier.fillMaxWidth()) {
+        TaskIcon(TaskGlyph.Bell, inactiveTabIconColor(), Modifier.size(19.dp))
+        Text("разрешить уведомления о задачах", Modifier.padding(start = 8.dp))
+    }
+}
+
+@Composable
+private fun TaskChecklistEditor(
+    editor: TaskEditorState,
+    liveTask: SharedTask?,
+    saving: Boolean,
+    colors: TextFieldColors,
+    divider: Color,
+    toggle: (String, Boolean) -> Unit,
+) {
+    val liveItems = remember(liveTask?.draft?.checklist) { liveTask?.draft?.checklist.orEmpty().associateBy { it.id } }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TaskSettingsHeading("чек-лист")
+        Surface(shape = CardShape, color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxWidth()) {
+                editor.checklist.forEachIndexed { index, item ->
+                    key(item.id) {
+                        if (index > 0) HorizontalDivider(Modifier.padding(start = 48.dp, end = 14.dp), color = divider)
+                        val live = liveItems[item.id]
+                        val label = item.text.ifBlank { "пункт ${index + 1}" }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TaskCheck(live?.done == true, enabled = !saving && live != null && liveTask?.done == false,
+                                onToggle = { if (live != null) toggle(item.id, !live.done) }, modifier = Modifier, itemLabel = label)
+                            TextField(
+                                item.text,
+                                { text ->
+                                    editor.checklist = editor.checklist.map {
+                                        if (it.id == item.id) it.copy(text = text.take(TaskChecklistTextLimit)) else it
+                                    }
+                                },
+                                Modifier.weight(1f).semantics { contentDescription = label },
+                                enabled = !saving, placeholder = { Text("пункт ${index + 1}") },
+                                singleLine = true, textStyle = MaterialTheme.typography.bodyMedium, colors = colors,
+                            )
+                            IconButton(enabled = !saving, onClick = { editor.checklist = editor.checklist.filterNot { it.id == item.id } },
+                                modifier = Modifier.semantics { contentDescription = "удалить пункт $label" }) {
+                                TaskIcon(TaskGlyph.Close, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = { editor.checklist = editor.checklist + TaskChecklistItem(Uuid.random().toString()) },
+                    enabled = !saving && editor.checklist.size < TaskChecklistLimit,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                ) { Text("добавить пункт") }
+            }
+        }
+    }
+}
 
 @Composable
 private fun TaskSettingsHeading(title: String) {

@@ -38,6 +38,8 @@ import together.account.SessionStore
 import together.account.rememberAccount
 import together.account.receiveTogetherLink
 import together.account.ApiFailure
+import together.account.OpenTasksAction
+import together.account.openTasksFromNotification
 import together.chat.AndroidChatMedia
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
@@ -162,6 +164,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleTogetherIntent(intent: Intent) {
+        if (intent.action == OpenTasksAction) openTasksFromNotification.value = true
         val uri = intent.data ?: return
         if (uri.scheme == "https" && uri.encodedAuthority == "app1560010870-login.tg.dev" && uri.path == "/tglogin") {
             telegramCallback?.trySend(uri.getQueryParameter("code")?.takeIf { it.isNotBlank() })

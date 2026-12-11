@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import test from 'node:test'
 import WebSocket from 'ws'
 import { createApp } from '../src/app.js'
+import { nextTaskDeadline, taskPlan } from '../src/task-planning.js'
 
 async function fixture(t) {
   let time = Date.parse('2026-01-01T00:00:00.000Z')
@@ -185,6 +186,76 @@ test('claiming and undoing a task respect the latest shared state', { timeout: 5
   assert.equal(again.tasks[0].done, true)
   assert.equal((await change(first, 'task.undo', { id, revision: undoRevision }, 409)).error, 'task_undo_expired')
   assert.equal((await api('GET', '/pair/content', undefined, second)).tasks[0].done, true)
+})
+
+test('shared checklist status, reminders and recurring copies survive edits and retries', { timeout: 5000 }, async t => {
+  const { api, login, advance, utc } = await fixture(t)
+  advance(Date.parse('2026-03-07T16:30:00Z') - Date.parse(utc()))
+  const first = await login('planning-first@example.test')
+  const second = await login('planning-second@example.test')
+  const { token } = await api('POST', '/pair/invites', undefined, first)
+  const { pair_id } = await api('POST', '/pair/invites/accept', { token }, second)
+  const change = (account, action, fields, status) =>
+    api('POST', '/pair/content', { pair_id, action, ...fields }, account, status)
+  const firstItem = { id: 'checklist-item-0001', text: 'яблоки' }
+  const secondItem = { id: 'checklist-item-0002', text: 'груши' }
+  const base = {
+    request_id: 'pair-task-plan-00001', text: 'купить фрукты', due_at_ms: Date.parse('2026-03-07T17:00:00Z'),
+    assignee: 'partner', planning: { repeat: 'daily', reminder: 'hour', time_zone: 'America/Los_Angeles' },
+    checklist: [firstItem, secondItem]
+  }
+  const created = await change(first, 'task.add', base)
+  assert.equal(created.task_planning, true)
+  assert.equal(created.tasks[0].remind_at_ms, undefined)
+  const { id } = created.tasks[0]
+  const assigned = (await api('GET', '/pair/content', undefined, second)).tasks[0]
+  assert.equal(assigned.remind_at_ms, Date.parse('2026-03-07T16:00:00Z'))
+  await change(first, 'task.check', { id, item_id: firstItem.id, done: true })
+  await change(second, 'task.check', { id, item_id: secondItem.id, done: true })
+  const retry = await change(first, 'task.add', base)
+  assert.deepEqual(retry.tasks[0].checklist.map(item => item.done), [true, true])
+  const legacyEdit = await change(first, 'task.edit', {
+    id, revision: 0, text: 'фрукты на неделю', due_at_ms: base.due_at_ms, assignee: 'partner'
+  })
+  assert.deepEqual(legacyEdit.tasks[0].planning, base.planning)
+  assert.equal(legacyEdit.tasks[0].checklist.length, 2)
+  const changedItems = await change(first, 'task.edit', {
+    id, revision: 1, text: 'фрукты на неделю', due_at_ms: base.due_at_ms,
+    assignee: 'partner', planning: base.planning, checklist: [{ ...firstItem, text: 'зелёные яблоки' }, secondItem]
+  })
+  assert.equal(changedItems.tasks[0].checklist[0].done, true)
+  const complete = await change(second, 'task.set', { id, done: true, revision: 2 })
+  assert.equal(complete.tasks.length, 2)
+  const [, next] = complete.tasks
+  assert.equal(next.due_at_ms, Date.parse('2026-03-08T16:00:00Z'))
+  assert.equal(next.remind_at_ms, Date.parse('2026-03-08T15:00:00Z'))
+  assert.deepEqual(next.checklist.map(item => item.done), [false, false])
+  assert.equal(complete.tasks[0].remind_at_ms, undefined)
+  assert.equal((await change(second,'task.set',{id, done:true, revision:2})).tasks.length, 2)
+  const undo = await change(second, 'task.undo', { id, revision: complete.undo_task_revision })
+  assert.equal(undo.tasks.length, 1)
+  assert.equal(undo.tasks[0].done, false)
+  const again = await change(second,'task.set',{id, done:true, revision:undo.tasks[0].revision})
+  const successor = again.tasks[1]
+  await change(first,'task.check',{id:successor.id, item_id:firstItem.id, done:true})
+  const refused = await change(second, 'task.undo', {id, revision:again.undo_task_revision}, 409)
+  assert.equal(refused.error, 'next_task_changed')
+  const view = await api('GET','/pair/content',undefined,first)
+  assert.equal(view.tasks[0].done, true)
+  assert.equal(view.tasks[1].checklist[0].done, true)
+  await change(first,'task.add',{request_id:'pair-task-plan-00002',text:'без срока',planning:base.planning},400)
+  await api('DELETE', '/pair/membership', undefined, first)
+})
+
+test('monthly series keeps its day after a shorter month and skips missed dates', () => {
+  const plan = taskPlan({ repeat:'monthly', reminder:'previous_evening', time_zone:'America/Los_Angeles' }, '2026-01-31', null)
+  const first = nextTaskDeadline({ ...plan, due_day:'2026-01-31', due_at_ms:null }, Date.parse('2026-01-31T20:00:00Z'))
+  assert.equal(first.dueDay, '2026-02-28')
+  assert.equal(first.remindAt, Date.parse('2026-02-28T03:00:00Z'))
+  const following = nextTaskDeadline({ ...plan, due_day:first.dueDay, due_at_ms:null }, Date.parse('2026-02-28T20:00:00Z'))
+  assert.equal(following.dueDay, '2026-03-31')
+  const late = nextTaskDeadline({ ...plan, due_day:first.dueDay, due_at_ms:null }, Date.parse('2026-05-01T18:00:00Z'))
+  assert.equal(late.dueDay, '2026-05-31')
 })
 
 test('a photo album is received once with one caption and ordered downloads', { timeout: 5000 }, async t => {

@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { ApiError, createApi, locationAreaRetention, object, requireThat } from './api.js'
+import { ApiError, createApi, locationAreaRetention, object, pairContentBodyLimit, requireThat } from './api.js'
 import { schema } from './schema.js'
 import { createTelegramAuth, invitePage, telegramSchema } from './telegram.js'
 
@@ -19,7 +19,7 @@ function html(body, status = 200) {
   })
 }
 
-async function readJson(request) {
+async function readJson(request, maxBytes = 8192) {
   const reader = request.body?.getReader()
   requireThat(reader, 400, 'invalid_body')
   let length = 0
@@ -29,11 +29,11 @@ async function readJson(request) {
       const { done, value } = await reader.read()
       if (done) break
       length += value.byteLength
-      requireThat(length <= 8192, 413, 'body_too_large')
+      requireThat(length <= maxBytes, 413, 'body_too_large')
       chunks.push(value)
     }
   } finally {
-    if (length > 8192) await reader.cancel().catch(() => {})
+    if (length > maxBytes) await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
   try {
@@ -186,7 +186,7 @@ export class TogetherPair extends DurableObject {
       }
       const handler = this.api.routes.get(request.method + ' ' + path)
       requireThat(handler, 404, 'not_found')
-      return json(await handler(identity, () => readJson(request)))
+      return json(await handler(identity, () => readJson(request, path === '/v1/pair/content' ? pairContentBodyLimit : undefined)))
     } catch (error) {
       if (error instanceof ApiError) return json({ error: error.message, reason: error.reason }, error.status)
       console.error('Together request failed', error.name)

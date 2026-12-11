@@ -62,6 +62,18 @@ export const schema = `
       completed_at_ms INTEGER, completed_by TEXT REFERENCES users(id),
       revision INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS task_planning (
+      entry_id INTEGER PRIMARY KEY REFERENCES pair_entries(id) ON DELETE CASCADE,
+      repeat_rule TEXT NOT NULL, remind_rule TEXT NOT NULL, time_zone TEXT,
+      anchor_day INTEGER, local_time TEXT, remind_at_ms INTEGER,
+      previous_entry_id INTEGER UNIQUE REFERENCES pair_entries(id) ON DELETE SET NULL,
+      previous_completion_revision INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS task_checklist (
+      entry_id INTEGER NOT NULL REFERENCES pair_entries(id) ON DELETE CASCADE,
+      item_id TEXT NOT NULL, position INTEGER NOT NULL, text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (entry_id, item_id)
+    );
     CREATE TABLE IF NOT EXISTS chat_message_times (
       entry_id INTEGER PRIMARY KEY REFERENCES pair_entries(id) ON DELETE CASCADE,
       sent_at_ms INTEGER NOT NULL
