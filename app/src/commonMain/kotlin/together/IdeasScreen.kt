@@ -26,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -139,12 +138,8 @@ internal fun Ideas(
 
 @Composable
 internal fun IdeaHeaderButton(modifier: Modifier, back: Boolean, dark: Boolean, onClick: () -> Unit) {
-    val tint = when {
-        back && dark -> Color(0xFF75DEA5)
-        back -> Color(0xFF137747)
-        dark -> Color(0xFFFF939E)
-        else -> Color(0xFFBD2D41)
-    }
+    val colors = MaterialTheme.colorScheme
+    val tint = if (dark) lerp(colors.primary, colors.onPrimary, .38f) else colors.primary
     val label = if (back) "назад к папкам" else "новая папка"
     val mirrorArrow = back && LocalLayoutDirection.current == LayoutDirection.Rtl
     Surface(
@@ -154,7 +149,7 @@ internal fun IdeaHeaderButton(modifier: Modifier, back: Boolean, dark: Boolean, 
             role = Role.Button
         },
         shape = SquircleShape(16.dp),
-        color = lerp(MaterialTheme.colorScheme.surface, tint, if (dark) .16f else .10f),
+        color = colors.secondaryContainer,
         border = BorderStroke(1.dp, tint.copy(alpha = .30f)),
     ) {
         Box(contentAlignment = Alignment.Center) {
