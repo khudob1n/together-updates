@@ -15,7 +15,7 @@ internal object MapDefaults {
                 "lightPreset":"${if (dark) "night" else "day"}",
                 "showPlaceLabels":false,"showRoadLabels":false,
                 "showPointOfInterestLabels":false,"showTransitLabels":false,"showLandmarkIcons":false,
-                "show3dBuildings":false,"show3dTrees":false,"show3dLandmarks":false
+                "show3dBuildings":true,"show3dTrees":true,"show3dLandmarks":true
             }}],
             "layers":[
                 {
