@@ -79,6 +79,9 @@ import together.ui.Avatar
 import together.ui.rememberAvatar
 import together.ui.accentIconTint
 import together.ui.togetherTypography
+import together.account.MapPartner
+import together.account.PartnerMapPoint
+import together.account.rememberMapPartner
 
 private enum class Appearance(val key: String, val accent: Color, val dark: Boolean) {
     BlueLight("blue-light", Color(0xFF2352E5), false),
@@ -108,8 +111,8 @@ private data class Palette(val appearance: Appearance) {
 }
 
 private val LocalPalette = staticCompositionLocalOf { Palette(Appearance.BlueLight) }
-private val ControlShape = SquircleShape(18.dp)
-private val CardShape = SquircleShape(24.dp)
+internal val ControlShape = SquircleShape(18.dp)
+internal val CardShape = SquircleShape(24.dp)
 private val TabMotion = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessMedium,
@@ -157,7 +160,7 @@ private class SelectedTabPainter(val tab: Tab, val original: Painter) : Painter(
 @Composable
 internal fun TogetherApp(
     account: Account,
-    mapContent: @Composable (Modifier, Boolean, Boolean, String, Boolean, String, ImageBitmap?) -> Unit,
+    mapContent: @Composable (Modifier, Boolean, Boolean, String, Boolean, String, ImageBitmap?, PartnerMapPoint?, Int) -> Unit,
     initialAppearance: String = "blue-light",
     onAppearanceChanged: (String) -> Unit = {},
     profileName: String? = null,
@@ -185,9 +188,6 @@ internal fun TogetherApp(
             if (demoMode) add(false to "встречаемся в саду у реки в 12:00?")
         }
     }
-    val ideas = remember(demoMode) {
-        mutableStateListOf<String>().apply { if (demoMode) add("устроить пикник у реки") }
-    }
     val tasks = remember(demoMode) {
         mutableStateListOf<Pair<String, Boolean>>().apply {
             if (demoMode) addAll(listOf("подтвердить место встречи" to true, "собрать корзину для пикника" to false))
@@ -213,7 +213,10 @@ internal fun TogetherApp(
                 Box(Modifier.fillMaxSize()) {
                     // Keep the native map mounted so its camera and loaded tiles survive tab changes.
                     val accentHex = if (appearance.key.startsWith("pink")) "E52352" else "2352E5"
-                    mapContent(Modifier.matchParentSize(), appearance.dark, mapActive, accentHex, demoMode, displayName, avatar)
+                    val partner = if (tab == Tab.Map && !demoMode) rememberMapPartner(account) else MapPartner()
+                    var focusRequest by remember { mutableIntStateOf(0) }
+                    mapContent(Modifier.matchParentSize(), appearance.dark, mapActive, accentHex, demoMode,
+                        displayName, avatar, partner.point, focusRequest)
                     Box(Modifier.matchParentSize().drawBehind {
                         drawRect(palette.background, alpha = mapCover)
                     })
@@ -245,7 +248,11 @@ internal fun TogetherApp(
                                         val (title, checked) = tasks[index]
                                         tasks[index] = title to !checked
                                     }
-                                    Tab.Ideas -> Ideas(ideas, topSpace) { ideas.add(it) }
+                                    Tab.Ideas -> Ideas(
+                                        accountKey = account.signedInEmail.takeUnless { demoMode } ?: "demo",
+                                        topSpace = topSpace,
+                                        border = BorderStroke(1.dp, palette.border),
+                                    )
                                     Tab.Profile -> Profile(displayName, avatar, topSpace, save = {
                                         if (!demoMode && onProfileNameChanged != null) onProfileNameChanged(it) else name = it
                                     }, extras = {
@@ -274,6 +281,21 @@ internal fun TogetherApp(
                             }
                         }
                         TogetherTabBar(tab) { tab = it }
+                    }
+                    if (tab == Tab.Map && (partner.point != null || partner.status != null)) {
+                        Box(Modifier.align(Alignment.BottomStart).windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(start = 16.dp, end = 80.dp, bottom = 132.dp)) {
+                            if (partner.point != null) {
+                                FilledTonalButton(onClick = { focusRequest++ }, shape = SquircleShape(16.dp)) {
+                                    Text("к партнёру")
+                                }
+                            } else {
+                                Surface(shape = SquircleShape(12.dp)) {
+                                    Text(partner.status.orEmpty(), Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                     }
                     Box(
                         Modifier.fillMaxWidth()
@@ -507,7 +529,7 @@ private fun Chat(messages: List<Pair<Boolean, String>>, topSpace: Dp, send: (Str
 }
 
 @Composable
-private fun EntryField(label: String, action: String, modifier: Modifier, submit: (String) -> Unit) {
+internal fun EntryField(label: String, action: String, modifier: Modifier, submit: (String) -> Unit) {
     var draft by remember { mutableStateOf("") }
     Row(
         modifier,
@@ -564,22 +586,6 @@ private fun Tasks(tasks: List<Pair<String, Boolean>>, topSpace: Dp, add: (String
             }
         }
         EntryField("новая задача", "добавить", Modifier.padding(horizontal = 24.dp), add)
-    }
-}
-
-@Composable
-private fun Ideas(ideas: List<String>, topSpace: Dp, add: (String) -> Unit) {
-    val palette = LocalPalette.current
-    Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topSpace, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (ideas.isEmpty()) item { Text("пока нет идей", color = palette.label) }
-            items(ideas) { idea -> ProfileSection(null) { Text(idea) } }
-        }
-        EntryField("новая идея", "добавить", Modifier.padding(horizontal = 24.dp), add)
     }
 }
 

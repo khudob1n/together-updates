@@ -10,13 +10,14 @@ import kotlinx.coroutines.launch
 import platform.UIKit.UIViewController
 import together.account.AccountSettings
 import together.account.rememberAccount
+import together.account.PartnerMapPoint
 
 @OptIn(ExperimentalForeignApi::class)
 fun MainViewController(
     initialAppearance: String,
     onAppearanceChanged: (String) -> Unit,
     mapViewControllerFactory: (String, String, String) -> UIViewController,
-    updateMapState: (UIViewController, String, String, String, String, String?) -> Unit,
+    updateMapState: (UIViewController, String, String, String, String, String?, PartnerMapPoint?, Int) -> Unit,
     readSession: () -> String?,
     writeSession: (String?) -> Unit,
 ): UIViewController = ComposeUIViewController {
@@ -24,7 +25,7 @@ fun MainViewController(
     val accountScope = rememberCoroutineScope()
     TogetherApp(
         account = account,
-        mapContent = { modifier, dark, active, accentHex, demo, name, _ ->
+        mapContent = { modifier, dark, active, accentHex, demo, name, _, partner, focusRequest ->
             val mode = if (dark) "dark" else "light"
             val visibility = when {
                 !active -> "hidden"
@@ -33,7 +34,8 @@ fun MainViewController(
             }
             UIKitViewController(
                 factory = { mapViewControllerFactory(mode, visibility, accentHex) },
-                update = { updateMapState(it, mode, visibility, accentHex, name, account.avatarUrl.takeUnless { demo }) },
+                update = { updateMapState(it, mode, visibility, accentHex, name, account.avatarUrl.takeUnless { demo },
+                    partner, focusRequest) },
                 modifier = modifier,
                 properties = UIKitInteropProperties(
                     interactionMode = UIKitInteropInteractionMode.NonCooperative,

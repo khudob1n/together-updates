@@ -157,6 +157,12 @@ internal class Account(
         if (pair != null) invitation = null
     }
 
+    suspend fun readMapPartner(): MapPartner {
+        val token = session ?: return MapPartner()
+        val snapshot = api.request("pair/state", session = token)
+        return if (session == token) snapshot.mapPartner() else MapPartner()
+    }
+
     private fun clearSession() {
         saveSession(null)
         session = null

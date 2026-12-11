@@ -27,6 +27,43 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     required init?(coder: NSCoder) { fatalError("Use init(mode:visibility:accentHex:)") }
 
     private var marker: ViewAnnotation?
+    private var partnerMarker: ViewAnnotation?
+    private let partnerLabel = UILabel()
+    private var lastPartnerFocus = 0
+
+    func applyPartner(_ point: PartnerMapPoint?, focusRequest: Int) {
+        let shouldFocus = focusRequest != lastPartnerFocus
+        lastPartnerFocus = focusRequest
+        guard isActive, !isDemo, let point, let map = view as? MapView else {
+            partnerMarker?.remove()
+            partnerMarker = nil
+            return
+        }
+        let coordinate = CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
+        partnerLabel.text = point.name
+        partnerLabel.accessibilityLabel = "метка партнёра: " + point.name
+        if let partnerMarker {
+            partnerMarker.annotatedFeature = .geometry(Point(coordinate))
+        } else {
+            partnerLabel.frame = CGRect(x: 0, y: 0, width: 124, height: 34)
+            partnerLabel.font = .preferredFont(forTextStyle: .subheadline)
+            partnerLabel.textAlignment = .center
+            partnerLabel.textColor = .label
+            partnerLabel.backgroundColor = .secondarySystemBackground
+            partnerLabel.layer.cornerRadius = 12
+            partnerLabel.clipsToBounds = true
+            let annotation = ViewAnnotation(coordinate: coordinate, view: partnerLabel)
+            annotation.allowOverlap = true
+            annotation.variableAnchors = [ViewAnnotationAnchorConfig(anchor: .bottom, offsetY: 28)]
+            map.viewAnnotations.add(annotation)
+            partnerMarker = annotation
+        }
+        if shouldFocus {
+            let target = CameraOptions(center: coordinate, zoom: max(map.mapboxMap.cameraState.zoom, 15))
+            if UIAccessibility.isReduceMotionEnabled { map.mapboxMap.setCamera(to: target) }
+            else { map.camera.fly(to: target, duration: 0.95) }
+        }
+    }
     private var station: CLLocation?
     private var arrivedAt: TimeInterval = 0
     private var markerTimer: Timer?
@@ -431,10 +468,11 @@ struct TogetherScreen: UIViewControllerRepresentable {
             initialAppearance: initialAppearance,
             onAppearanceChanged: onAppearanceChanged,
             mapViewControllerFactory: { TogetherMapViewController(mode: $0, visibility: $1, accentHex: $2) },
-            updateMapState: { controller, mode, visibility, accentHex, name, avatarURL in
+            updateMapState: { controller, mode, visibility, accentHex, name, avatarURL, partner, focusRequest in
                 guard let map = controller as? TogetherMapViewController else { return }
                 map.apply(mode: mode, visibility: visibility, accentHex: accentHex)
                 map.applyProfile(name: name, avatarURL: avatarURL)
+                map.applyPartner(partner, focusRequest: Int(focusRequest.intValue))
             },
             readSession: TogetherSession.read,
             writeSession: TogetherSession.write

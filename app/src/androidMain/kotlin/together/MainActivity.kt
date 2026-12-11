@@ -76,8 +76,8 @@ class MainActivity : ComponentActivity() {
             TogetherApp(
                 account = account,
                 openTelegram = ::openTelegram,
-                mapContent = { modifier, dark, active, _, demo, name, avatar ->
-                    AndroidMap(modifier, dark, active, demo, name, avatar)
+                mapContent = { modifier, dark, active, _, demo, name, avatar, partner, focusRequest ->
+                    AndroidMap(modifier, dark, active, demo, name, avatar, partner, focusRequest)
                 },
                 initialAppearance = appearance,
                 onAppearanceChanged = { chosen ->

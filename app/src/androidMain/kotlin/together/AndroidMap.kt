@@ -73,6 +73,8 @@ import kotlinx.coroutines.delay
 import together.ui.SquircleShape
 import together.ui.Avatar
 import together.ui.AvatarShape
+import together.ui.rememberAvatar
+import together.account.PartnerMapPoint
 
 private fun hasLocationPermission(context: Context): Boolean =
     context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -91,7 +93,7 @@ private fun MapView.centerOnLocation(point: Point) {
 @Composable
 internal fun AndroidMap(
     modifier: Modifier, dark: Boolean, active: Boolean, demo: Boolean,
-    name: String, avatar: ImageBitmap?,
+    name: String, avatar: ImageBitmap?, partner: PartnerMapPoint?, focusRequest: Int,
 ) {
     val context = LocalContext.current
     val token = context.getString(R.string.mapbox_public_token)
@@ -248,6 +250,15 @@ internal fun AndroidMap(
         if (active && foreground && permitted && !demo && map != null && point != null) {
             MapLocationMarker(map, point, name, avatar, elapsedMinutes)
         }
+        if (active && foreground && !demo && map != null && partner != null) {
+            val coordinate = Point.fromLngLat(partner.longitude, partner.latitude)
+            MapLocationMarker(map, coordinate, partner.name, rememberAvatar(partner.avatarUrl), minutes = null)
+        }
+        LaunchedEffect(focusRequest) {
+            if (focusRequest > 0 && partner != null) {
+                map?.centerOnLocation(Point.fromLngLat(partner.longitude, partner.latitude))
+            }
+        }
 
         if (active && !demo) Column(
             modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.safeDrawing)
@@ -301,7 +312,7 @@ internal fun AndroidMap(
 }
 
 @Composable
-private fun MapLocationMarker(map: MapView, point: Point, name: String, avatar: ImageBitmap?, minutes: Long) {
+private fun MapLocationMarker(map: MapView, point: Point, name: String, avatar: ImageBitmap?, minutes: Long?) {
     val parent = rememberCompositionContext()
     val currentName by rememberUpdatedState(name)
     val currentAvatar by rememberUpdatedState(avatar)
@@ -324,8 +335,8 @@ private fun MapLocationMarker(map: MapView, point: Point, name: String, avatar: 
             allowOverlap(true)
             allowOverlapWithPuck(true)
             annotationAnchor {
-                anchor(ViewAnnotationAnchor.TOP)
-                offsetY(anchorOffset)
+                anchor(if (minutes == null) ViewAnnotationAnchor.BOTTOM else ViewAnnotationAnchor.TOP)
+                if (minutes != null) offsetY(anchorOffset)
             }
         })
         onDispose {
@@ -339,9 +350,11 @@ private fun MapLocationMarker(map: MapView, point: Point, name: String, avatar: 
 }
 
 @Composable
-private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, minutes: Long) {
+private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, minutes: Long?) {
     Column(
-        modifier = Modifier.width(92.dp).semantics { contentDescription = "моя метка на карте" },
+        modifier = Modifier.width(if (minutes == null) 118.dp else 92.dp).semantics {
+            contentDescription = if (minutes == null) "метка партнёра: $name" else "моя метка на карте"
+        },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
@@ -351,10 +364,11 @@ private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, minutes: L
             shadowElevation = 2.dp,
         ) { Avatar(name, avatar, Modifier.size(44.dp)) }
         Surface(shape = SquircleShape(9.dp), shadowElevation = 2.dp) {
-            val time = if (minutes < 1) "< 1 мин"
+            val label = if (minutes == null) name else if (minutes < 1) "< 1 мин"
             else if (minutes < 60) "$minutes мин"
             else "${minutes / 60} ч ${minutes % 60} мин"
-            Text(time, Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+            Text(label, Modifier.padding(horizontal = 5.dp, vertical = 2.dp), maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelSmall)
         }
     }
