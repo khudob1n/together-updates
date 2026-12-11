@@ -49,7 +49,7 @@ export function createApi({
   const route = (method, path, handler) => routes.set(method + ' ' + path, handler)
 
   function checkEmail(email) {
-    requireThat(!isTelegramIdentity(email) && (!allowedEmails || allowedEmails.has(email)), 403, 'email_not_allowed')
+    requireThat(!isTelegramIdentity(email) && !email.endsWith('@demo.together.invalid') && (!allowedEmails || allowedEmails.has(email)), 403, 'email_not_allowed')
     return email
   }
 
@@ -223,40 +223,105 @@ export function createApi({
     return { cancelled: true }
   })
 
+  // The caller owns the transaction so a demo identity and its membership are created together.
+  function acceptInvite(userId, token) {
+    const invite = get('SELECT * FROM invites WHERE token_hash = ? AND expires_at > ?', hash(token), now())
+    requireThat(invite, 404, 'invite_unavailable')
+    requireThat(userId !== invite.user_id, 409, 'own_invite')
+    requireThat(!activePair(userId) && !activePair(invite.user_id), 409, 'already_paired')
+    const pairId = randomUUID()
+    run('INSERT INTO pairs (id, created_at) VALUES (?, ?)', pairId, now())
+    run('INSERT INTO pair_members (pair_id, user_id) VALUES (?, ?), (?, ?)', pairId, userId, pairId, invite.user_id)
+    run('DELETE FROM invites WHERE user_id IN (?, ?)', userId, invite.user_id)
+    return pairId
+  }
+
   route('POST', '/v1/pair/invites/accept', async (request, read) => {
     const token = shortText((await read()).token, 64)
     const { user_id } = authenticate(request)
-    return transaction(() => {
-      const invite = get('SELECT * FROM invites WHERE token_hash = ? AND expires_at > ?', hash(token), now())
-      requireThat(invite, 404, 'invite_unavailable')
-      requireThat(user_id !== invite.user_id, 409, 'own_invite')
-      requireThat(!activePair(user_id) && !activePair(invite.user_id), 409, 'already_paired')
-      const pairId = randomUUID()
-      run('INSERT INTO pairs (id, created_at) VALUES (?, ?)', pairId, now())
-      run('INSERT INTO pair_members (pair_id, user_id) VALUES (?, ?), (?, ?)', pairId, user_id, pairId, invite.user_id)
-      run('DELETE FROM invites WHERE user_id IN (?, ?)', user_id, invite.user_id)
-      return { pair_id: pairId }
-    })
+    return transaction(() => ({ pair_id: acceptInvite(user_id, token) }))
   })
 
-  route('DELETE', '/v1/pair/membership', request => {
-    const { user_id } = authenticate(request)
-    const pair = activePair(user_id)
-    if (!pair) return { ended: true }
+  function endPair(pairId) {
     transaction(() => {
       const time = now()
-      run('UPDATE pairs SET ended_at = ? WHERE id = ?', time, pair.pair_id)
-      run('UPDATE pair_members SET left_at = ? WHERE pair_id = ?', time, pair.pair_id)
-      run('DELETE FROM latest_locations WHERE pair_id = ?', pair.pair_id)
-      run('DELETE FROM location_settings WHERE pair_id = ?', pair.pair_id)
+      run('DELETE FROM latest_locations WHERE pair_id = ?', pairId)
+      run('DELETE FROM location_settings WHERE pair_id = ?', pairId)
+      const demo = get('SELECT user_id FROM demo_sessions WHERE pair_id = ?', pairId)
+      if (demo) {
+        run('DELETE FROM demo_sessions WHERE pair_id = ?', pairId)
+        run('DELETE FROM pair_members WHERE pair_id = ?', pairId)
+        run('DELETE FROM pairs WHERE id = ?', pairId)
+        run('DELETE FROM users WHERE id = ?', demo.user_id)
+      } else {
+        run('UPDATE pairs SET ended_at = ? WHERE id = ?', time, pairId)
+        run('UPDATE pair_members SET left_at = ? WHERE pair_id = ?', time, pairId)
+      }
     })
     for (const socket of clients()) {
-      if (socket.pairId !== pair.pair_id) continue
-      if (findSession(socket.tokenHash)) send(socket, { type: 'pair.ended', pair_id: pair.pair_id })
+      if (socket.pairId !== pairId) continue
+      if (findSession(socket.tokenHash)) send(socket, { type: 'pair.ended', pair_id: pairId })
       socket.close(4003, 'Pair ended')
     }
     return { ended: true }
+  }
+
+  route('DELETE', '/v1/pair/membership', request => {
+    const pair = activePair(authenticate(request).user_id)
+    return pair ? endPair(pair.pair_id) : { ended: true }
   })
+
+  function demoKey(request) {
+    const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.authorization ?? '')
+    requireThat(match, 401, 'unauthorized')
+    return hash(match[1])
+  }
+
+  function demoSession(request) {
+    const demo = get('SELECT * FROM demo_sessions WHERE token_hash = ? AND expires_at > ?', demoKey(request), now())
+    requireThat(demo, 401, 'demo_ended')
+    return demo
+  }
+
+  function demoState(demo) {
+    return {
+      name: get('SELECT name FROM users WHERE id = ?', demo.user_id).name,
+      expires_at: iso(demo.expires_at),
+      location: locationStatus(demo.pair_id, demo.user_id)
+    }
+  }
+
+  route('POST', '/v1/demo/pair', async (request, read) => {
+    limit('demo-join:' + request.address, 30, 15 * minute)
+    const key = demoKey(request)
+    const token = (await read()).token
+    requireThat(typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token), 400, 'invalid_invite')
+    return transaction(() => {
+      const existing = get('SELECT * FROM demo_sessions WHERE token_hash = ?', key)
+      if (existing) {
+        requireThat(existing.expires_at > now() && existing.invite_hash === hash(token), 409, 'already_paired')
+        return demoState(existing)
+      }
+      const user = randomUUID()
+      run('INSERT INTO users (id,email,name) VALUES (?,?,?)', user, user + '@demo.together.invalid', 'Демо · Саша')
+      const pair = acceptInvite(user, token)
+      const expires = now() + 60 * minute
+      run('INSERT INTO demo_sessions (token_hash,invite_hash,user_id,pair_id,expires_at) VALUES (?,?,?,?,?)',
+        key, hash(token), user, pair, expires)
+      return demoState({ user_id: user, pair_id: pair, expires_at: expires })
+    })
+  })
+
+  route('GET', '/v1/demo/state', request => demoState(demoSession(request)))
+
+  route('PATCH', '/v1/demo/profile', async (request, read) => {
+    const name = shortText((await read()).name, 64)
+    const demo = demoSession(request)
+    run('UPDATE users SET name = ? WHERE id = ?', 'Демо · ' + name, demo.user_id)
+    return demoState(demo)
+  })
+
+  route('DELETE', '/v1/demo/pair', request => endPair(demoSession(request).pair_id))
 
   function locationStatus(pairId, userId) {
     if (!get('SELECT 1 FROM location_settings WHERE pair_id = ? AND user_id = ?', pairId, userId)) {
@@ -290,7 +355,10 @@ export function createApi({
   route('PATCH', '/v1/me/location-sharing', async (request, read) => {
     const { enabled } = await read()
     requireThat(typeof enabled === 'boolean', 400, 'invalid_enabled')
-    const { user_id } = authenticate(request)
+    return setSharing(authenticate(request).user_id, enabled)
+  })
+
+  function setSharing(user_id, enabled) {
     const { pair_id, partner_id } = requirePair(user_id)
     if (enabled) {
       const result = run(`
@@ -306,7 +374,7 @@ export function createApi({
       notify(partner_id, pair_id, { type: 'location.hidden', reason: 'sharing_disabled' })
     }
     return { enabled }
-  })
+  }
 
   function saveLocation(userId, input, socketPairId) {
     const { pair_id, partner_id } = requirePair(userId)
@@ -337,6 +405,22 @@ export function createApi({
     notify(partner_id, pair_id, { type: 'location.updated', location: locationFields(point) })
     return { accepted: true }
   }
+
+  route('PUT', '/v1/demo/location', async (request, read) => {
+    const { lat, lon } = await read()
+    const demo = demoSession(request)
+    limit('demo-point:' + demo.user_id, 120, minute)
+    requireThat(Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180, 400, 'invalid_location')
+    setSharing(demo.user_id, true)
+    const result = saveLocation(demo.user_id, { lat, lon, accuracy_m: 10, captured_at: iso(now()) }, demo.pair_id)
+    requireThat(result.accepted, 409, 'point_repeated')
+    return demoState(demo)
+  })
+  route('DELETE', '/v1/demo/location', request => {
+    const demo = demoSession(request)
+    setSharing(demo.user_id, false)
+    return demoState(demo)
+  })
 
   route('PUT', '/v1/me/location', async (request, read) => {
     const input = await read()
@@ -383,6 +467,7 @@ export function createApi({
 
   function expireSessions() {
     const time = now()
+    for (const demo of all('SELECT pair_id FROM demo_sessions WHERE expires_at <= ?', time)) endPair(demo.pair_id)
     run('DELETE FROM email_codes WHERE expires_at <= ?', time)
     run('DELETE FROM invites WHERE expires_at <= ?', time)
     run('DELETE FROM sessions WHERE expires_at <= ?', time)

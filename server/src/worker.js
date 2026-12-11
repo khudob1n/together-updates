@@ -214,11 +214,14 @@ export class TogetherPair extends DurableObject {
           UNION ALL SELECT MIN(expires_at) FROM rate_limits
         )
       `).one()
-      const { expiry: loginExpiry } = this.sql.exec(
-        'SELECT MIN(expires_at) AS expiry FROM telegram_logins'
-      ).one()
-      const expiry = apiExpiry === null ? loginExpiry
-        : loginExpiry === null ? apiExpiry : Math.min(apiExpiry, loginExpiry)
+      const { expiry: participantExpiry } = this.sql.exec(`
+        SELECT MIN(expiry) AS expiry FROM (
+          SELECT MIN(expires_at) AS expiry FROM telegram_logins
+          UNION ALL SELECT MIN(expires_at) FROM demo_sessions
+        )
+      `).one()
+      const expiry = apiExpiry === null ? participantExpiry
+        : participantExpiry === null ? apiExpiry : Math.min(apiExpiry, participantExpiry)
       if (expiry !== null && await this.ctx.storage.getAlarm() !== expiry) {
         await this.ctx.storage.setAlarm(expiry)
       }

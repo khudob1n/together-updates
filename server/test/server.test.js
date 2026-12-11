@@ -157,3 +157,37 @@ test('invite cancellation and expiry, competing acceptance, device session revoc
   assert.equal((await socket.closed)[0], 4001)
   await api('GET', '/me', undefined, a, 401)
 })
+
+test('invitation-scoped demo can drive only its own test participant', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { api, login, advance } = await fixture(t)
+  const phone = await login('phone@example.test')
+  const demo = { access_token: 'd'.repeat(43) }
+  const other = { access_token: 'e'.repeat(43) }
+  const token = (await api('POST', '/pair/invites', {}, phone)).token
+  await api('POST', '/demo/pair', { token: 'x'.repeat(43) }, demo, 404)
+  const first = await api('POST', '/demo/pair', { token }, demo)
+  assert.deepEqual(await api('POST', '/demo/pair', { token }, demo), first)
+  await api('POST', '/demo/pair', { token }, other, 404)
+  await api('GET', '/me', undefined, demo, 401)
+  await api('GET', '/pair/location', undefined, demo, 401)
+  await api('PATCH', '/demo/profile', { name: 'Аня' }, other, 401)
+  await api('PATCH', '/demo/profile', { name: 'Аня' }, demo)
+  assert.equal((await api('GET', '/pair/state', undefined, phone)).pair.partner.name, 'Демо · Аня')
+  await api('PUT', '/demo/location', { lat: 45, lon: 39 }, demo)
+  assert.equal((await api('GET', '/pair/location', undefined, phone)).location.lat, 45)
+  await api('DELETE', '/demo/location', undefined, demo)
+  assert.equal((await api('GET', '/pair/location', undefined, phone)).status, 'not_sharing')
+  await api('DELETE', '/pair/membership', undefined, phone)
+  await api('GET', '/demo/state', undefined, demo, 401)
+  const again = (await api('POST', '/pair/invites', {}, phone)).token
+  await api('POST', '/demo/pair', { token: again }, demo)
+  await api('DELETE', '/demo/pair', undefined, demo)
+  assert.equal((await api('GET', '/pair/state', undefined, phone)).pair, null)
+  const last = (await api('POST', '/pair/invites', {}, phone)).token
+  await api('POST', '/demo/pair', { token: last }, demo)
+  advance(60 * 60_000)
+  await api('PATCH', '/demo/profile', { name: 'Поздно' }, demo, 401)
+  t.mock.timers.tick(30_000)
+  assert.equal((await api('GET', '/pair/state', undefined, phone)).pair, null)
+})

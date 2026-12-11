@@ -21,7 +21,7 @@ async function body(request) {
 
 export function createApp({
   databasePath, otpSecret, sendCode, inviteUrl = 'together://invite',
-  locationTtl = 15 * minute, sweepInterval = 1000, now = Date.now
+  locationTtl, sweepInterval = 1000, now = Date.now
 }) {
   const db = openDatabase(databasePath)
   const run = (sql, ...args) => db.prepare(sql).run(...args)

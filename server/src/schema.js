@@ -25,6 +25,11 @@ export const schema = `
       token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_invite ON invites(user_id);
+    CREATE TABLE IF NOT EXISTS demo_sessions (
+      token_hash TEXT PRIMARY KEY, invite_hash TEXT NOT NULL, user_id TEXT NOT NULL UNIQUE REFERENCES users(id),
+      pair_id TEXT NOT NULL UNIQUE REFERENCES pairs(id), expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS demo_expiry ON demo_sessions(expires_at);
     CREATE TABLE IF NOT EXISTS location_settings (
       pair_id TEXT NOT NULL, user_id TEXT NOT NULL, enabled_at INTEGER NOT NULL,
       last_captured_at INTEGER,
