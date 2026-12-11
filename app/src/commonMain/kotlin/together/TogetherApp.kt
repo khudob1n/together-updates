@@ -81,7 +81,6 @@ private data class Palette(val appearance: Appearance) {
     val ink = if (appearance.dark) Color.White else Color(0xFF20232D)
     val muted = if (appearance.dark) Color(0xFFAEB4C6) else Color(0xFF596071)
     val label = if (appearance.dark) Color.White else muted
-    val tone = if (appearance.dark) Color.White else appearance.accent
     val accentSurface = lerp(panel, appearance.accent, if (appearance.dark) .25f else .10f)
 
     fun colors() = if (appearance.dark) {
@@ -296,7 +295,7 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
     val tabHeight = 52.dp
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val palette = LocalPalette.current
-    val indicatorColor = palette.accentSurface
+    val inactiveIconColor = if (palette.appearance.dark) Color(0xFFA8A8A8) else Color(0xFF707070)
     var draggedIndex by remember { mutableStateOf<Float?>(null) }
     val selectTab by rememberUpdatedState(onSelect)
     val indicatorIndex by animateFloatAsState(
@@ -326,7 +325,7 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                         val pulse = 4f * arrival * (1f - arrival)
                         scaleY = 1f + .022f * pulse * pulse
                     }
-                    .background(indicatorColor, tabShape),
+                    .background(palette.appearance.accent, tabShape),
             )
             Row(
                 modifier = Modifier.fillMaxWidth().selectableGroup()
@@ -351,11 +350,10 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
             ) {
                 tabs.forEach { item ->
                     val selected = item == selectedTab
-                    val iconColor = when {
-                        selected -> palette.appearance.accent
-                        palette.appearance.dark -> Color(0xFFA8A8A8)
-                        else -> Color(0xFF707070)
-                    }
+                    val emphasis = if (selected) {
+                        (1f - abs(indicatorIndex - item.ordinal)).coerceIn(0f, 1f)
+                    } else 0f
+                    val iconColor = lerp(inactiveIconColor, Color.White, emphasis)
                     val iconTint = remember(iconColor) { accentIconTint(iconColor) }
                     val iconSelection by animateFloatAsState(
                         targetValue = if (selected) 1f else 0f,
@@ -397,14 +395,10 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = 5.dp)
                                 .graphicsLayer {
-                                    alpha = if (selected) {
-                                        (1f - abs(indicatorIndex - item.ordinal)).coerceIn(0f, 1f)
-                                    } else {
-                                        0f
-                                    }
+                                    alpha = emphasis
                                 }
                                 .clearAndSetSemantics {},
-                            color = palette.tone,
+                            color = Color.White,
                             style = MaterialTheme.typography.labelSmall,
                             textAlign = TextAlign.Center,
                         )
