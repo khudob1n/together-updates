@@ -1,6 +1,10 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 
 const minute = 60_000
+const attachmentLimit = 20 * 1024 * 1024
+const attachmentBudget = 512 * 1024 * 1024
+const attachmentChunk = 512 * 1024
+const reactionEmojis = new Set(['❤️', '👍', '😂', '😮', '😢', '🔥'])
 const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const iso = value => new Date(value).toISOString()
@@ -30,6 +34,26 @@ function shortText(value, max) {
   return value.trim()
 }
 
+async function readAttachment(body, size) {
+  const chunks = []
+  let length = 0
+  for await (const bytes of body) {
+    requireThat(length + bytes.byteLength <= size, 413, 'file_too_large')
+    let offset = 0
+    while (offset < bytes.byteLength) {
+      const position = length % attachmentChunk
+      if (position === 0) chunks.push(new Uint8Array(Math.min(attachmentChunk, size - length)))
+      const chunk = chunks.at(-1)
+      const count = Math.min(chunk.byteLength - position, bytes.byteLength - offset)
+      chunk.set(bytes.subarray(offset, offset + count), position)
+      offset += count
+      length += count
+    }
+  }
+  requireThat(length === size, 400, 'invalid_attachment')
+  return chunks
+}
+
 function isTelegramIdentity(email) {
   return /^[a-f0-9]{64}@telegram\.together\.invalid$/.test(email)
 }
@@ -46,6 +70,7 @@ export function createApi({
 }) {
   const { run, get, all, transaction } = db
   const routes = new Map()
+  const uploading = new Set()
   const route = (method, path, handler) => routes.set(method + ' ' + path, handler)
 
   function checkEmail(email) {
@@ -288,13 +313,29 @@ export function createApi({
     const content = { pair_id: pairId, messages: [], tasks: [], folders: [] }
     if (!pairId) return content
     const folders = new Map()
-    const rows = all(`SELECT id, kind, text, author_id, done, folder_id FROM pair_entries
-      WHERE pair_id = ? AND deleted = 0 ORDER BY id`, pairId)
+    const reactions = new Map()
+    for (const row of all(`
+      SELECT r.entry_id, r.emoji, COUNT(*) AS count, MAX(r.user_id = ?) AS mine
+      FROM chat_reactions r JOIN pair_entries e ON e.id = r.entry_id
+      WHERE e.pair_id = ? GROUP BY r.entry_id, r.emoji ORDER BY r.emoji`, userId, pairId)) {
+      if (!reactions.has(row.entry_id)) reactions.set(row.entry_id, [])
+      reactions.get(row.entry_id).push({ emoji: row.emoji, count: row.count, mine: Boolean(row.mine) })
+    }
+    const rows = all(`SELECT e.*, a.kind AS attachment_kind, a.name, a.mime, a.size
+      FROM pair_entries e LEFT JOIN chat_attachments a ON a.entry_id = e.id
+      WHERE e.pair_id = ? AND e.deleted = 0 ORDER BY e.id`, pairId)
     for (const row of rows) {
       switch (row.kind) {
-        case 'message':
-          content.messages.push({ id: row.id, text: row.text, mine: row.author_id === userId })
+        case 'message': {
+          const message = { id: row.id, text: row.text || row.name, mine: row.author_id === userId }
+          if (row.attachment_kind) {
+            message.caption = row.text
+            message.attachment = { kind: row.attachment_kind, name: row.name, mime: row.mime, size: row.size }
+          }
+          if (reactions.has(row.id)) message.reactions = reactions.get(row.id)
+          content.messages.push(message)
           break
+        }
         case 'task':
           content.tasks.push({ id: row.id, text: row.text, done: Boolean(row.done) })
           break
@@ -317,6 +358,16 @@ export function createApi({
     limit('content:' + userId, 120, minute)
     const { action, id } = input
     transaction(() => {
+      if (action === 'message.react') {
+        const { emoji } = input
+        requireThat(Number.isSafeInteger(id) && (emoji === null || reactionEmojis.has(emoji)), 400, 'invalid_action')
+        requireThat(get("SELECT id FROM pair_entries WHERE pair_id=? AND id=? AND kind='message' AND deleted=0", pairId, id),
+          404, 'entry_missing')
+        if (emoji === null) run('DELETE FROM chat_reactions WHERE entry_id=? AND user_id=?', id, userId)
+        else run(`INSERT INTO chat_reactions (entry_id,user_id,emoji) VALUES (?,?,?)
+          ON CONFLICT(entry_id,user_id) DO UPDATE SET emoji=excluded.emoji`, id, userId, emoji)
+        return
+      }
       if (action === 'task.set') {
         requireThat(typeof input.done === 'boolean' && Number.isSafeInteger(id), 400, 'invalid_action')
         requireThat(get("SELECT id FROM pair_entries WHERE pair_id=? AND id=? AND kind='task' AND deleted=0", pairId, id),
@@ -339,7 +390,10 @@ export function createApi({
       const previous = get('SELECT kind,text,folder_id FROM pair_entries WHERE pair_id=? AND author_id=? AND request_id=?',
         pairId, userId, input.request_id)
       if (previous) {
-        requireThat(previous.kind === kind && previous.text === text && previous.folder_id === folderId, 409, 'request_conflict')
+        requireThat(previous.kind === kind && previous.text === text && previous.folder_id === folderId &&
+          !get(`SELECT a.entry_id FROM chat_attachments a JOIN pair_entries e ON e.id=a.entry_id
+            WHERE e.pair_id=? AND e.author_id=? AND e.request_id=?`, pairId, userId, input.request_id),
+          409, 'request_conflict')
         return
       }
       if (kind === 'idea') {
@@ -363,6 +417,84 @@ export function createApi({
     editContent(pair_id, user_id, input)
     return contentState(pair_id, user_id)
   })
+
+  function attachmentPair(request, claimedPair) {
+    const { user_id } = authenticate(request)
+    const { pair_id } = requirePair(user_id)
+    requireThat(claimedPair === pair_id, 409, 'pair_changed')
+    return { user_id, pair_id }
+  }
+
+  async function uploadAttachment(request, metadata, body) {
+    requireThat(typeof metadata === 'string' && metadata.length <= 8192, 400, 'invalid_attachment')
+    const query = new URLSearchParams(metadata)
+    const { user_id, pair_id } = attachmentPair(request, query.get('pair_id'))
+    const kind = query.get('kind')
+    const name = shortText(query.get('name'), 160)
+    const text = (query.get('caption') ?? '').trim()
+    const mime = query.get('mime') ?? ''
+    const size = Number(query.get('size'))
+    const requestId = query.get('request_id') ?? ''
+    requireThat(Number.isSafeInteger(size) && size > 0 && size <= attachmentLimit, 413, 'file_too_large')
+    requireThat(text.length <= 500 && name !== '.' && name !== '..' && !/[\/\\\u0000-\u001f]/u.test(name) &&
+      /^[a-z0-9][a-z0-9.+-]{0,62}\/[a-z0-9][a-z0-9.+_-]{0,126}$/.test(mime) &&
+      (kind === 'document' || (kind === 'photo' && mime.startsWith('image/')) ||
+        (kind === 'video' && mime.startsWith('video/')) || (kind === 'voice' && mime === 'audio/mp4')),
+    400, 'invalid_attachment')
+    requireThat(/^[a-zA-Z0-9-]{16,64}$/.test(requestId), 400, 'invalid_request_id')
+    limit('attachments:' + user_id, 12, minute)
+    requireThat(uploading.size < 2 && !uploading.has(user_id), 429, 'upload_in_progress')
+    uploading.add(user_id)
+    try {
+      const chunks = await readAttachment(body, size)
+      attachmentPair(request, pair_id)
+      transaction(() => {
+        const previous = get(`SELECT e.id, e.text, a.kind, a.name, a.mime, a.size
+          FROM pair_entries e LEFT JOIN chat_attachments a ON a.entry_id=e.id
+          WHERE e.pair_id=? AND e.author_id=? AND e.request_id=?`, pair_id, user_id, requestId)
+        if (previous) {
+          requireThat(previous.text === text && previous.kind === kind && previous.name === name &&
+            previous.mime === mime && previous.size === size, 409, 'request_conflict')
+          return
+        }
+        const { used } = get(`SELECT COALESCE(SUM(a.size), 0) AS used FROM chat_attachments a
+          JOIN pair_entries e ON e.id=a.entry_id WHERE e.pair_id=?`, pair_id)
+        requireThat(used + size <= attachmentBudget, 409, 'attachment_storage_full')
+        const { id } = get(`INSERT INTO pair_entries (pair_id,author_id,request_id,kind,text)
+          VALUES (?,?,?,'message',?) RETURNING id`, pair_id, user_id, requestId, text)
+        run('INSERT INTO chat_attachments VALUES (?,?,?,?,?)', id, kind, name, mime, size)
+        chunks.forEach((bytes, part) => run('INSERT INTO chat_attachment_chunks VALUES (?,?,?)',
+          id, part, bytes.buffer))
+      })
+      return contentState(pair_id, user_id)
+    } finally {
+      uploading.delete(user_id)
+    }
+  }
+
+  function downloadAttachment(request, query) {
+    const { pair_id } = attachmentPair(request, query.get('pair_id'))
+    const id = Number(query.get('id'))
+    requireThat(Number.isSafeInteger(id) && id > 0, 400, 'invalid_attachment')
+    const attachment = get(`SELECT a.size FROM chat_attachments a JOIN pair_entries e ON e.id=a.entry_id
+      WHERE e.pair_id=? AND e.id=? AND e.deleted=0`, pair_id, id)
+    requireThat(attachment, 404, 'entry_missing')
+    let part = 0
+    return new Response(new ReadableStream({
+      pull(controller) {
+        const chunk = get('SELECT bytes FROM chat_attachment_chunks WHERE entry_id=? AND part=?', id, part++)
+        requireThat(chunk, 404, 'entry_missing')
+        controller.enqueue(new Uint8Array(chunk.bytes))
+        if (part * attachmentChunk >= attachment.size) controller.close()
+      },
+    }), { headers: {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(attachment.size),
+      'Content-Disposition': 'attachment',
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff'
+    } })
+  }
   route('POST', '/v1/demo/content', async (request, read) => {
     const input = await read()
     const demo = demoSession(request)
@@ -565,5 +697,6 @@ export function createApi({
     }
   }
 
-  return { routes, authenticate, requirePair, send, receive, expireLocations, expireSessions, issueSession }
+  return { routes, authenticate, requirePair, send, receive, expireLocations, expireSessions, issueSession,
+    uploadAttachment, downloadAttachment }
 }

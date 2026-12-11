@@ -17,6 +17,10 @@
     </array>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>чтобы по твоему нажатию показать твоё местоположение на карте</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>чтобы записывать голосовые сообщения и звук для видео в чате</string>
+    <key>NSCameraUsageDescription</key>
+    <string>чтобы записывать видео для чата по твоему нажатию</string>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
 </dict>

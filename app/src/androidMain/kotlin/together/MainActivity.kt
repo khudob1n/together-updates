@@ -38,6 +38,7 @@ import together.account.SessionStore
 import together.account.rememberAccount
 import together.account.receiveTogetherLink
 import together.account.ApiFailure
+import together.chat.AndroidChatMedia
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import together.ui.SquircleShape
@@ -45,6 +46,7 @@ import together.update.AppUpdates
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+    private val chatMedia = AndroidChatMedia(this)
     private val updates by lazy { AppUpdates(this) }
     private var readyUpdate by mutableStateOf<File?>(null)
     private var checkingUpdate by mutableStateOf(false)
@@ -75,6 +77,7 @@ class MainActivity : ComponentActivity() {
             }
             TogetherApp(
                 account = account,
+                chatMedia = chatMedia,
                 openTelegram = ::openTelegram,
                 mapContent = { modifier, dark, active, _, demo, name, avatar, partner, focusRequest ->
                     AndroidMap(modifier, dark, active, demo, name, avatar, partner, focusRequest)

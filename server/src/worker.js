@@ -136,6 +136,13 @@ export class TogetherPair extends DurableObject {
       address: request.headers.get('CF-Connecting-IP') ?? 'unknown'
     }
     try {
+      if (path === '/v1/pair/chat/attachment') {
+        if (request.method === 'PUT') {
+          requireThat(request.body, 400, 'invalid_attachment')
+          return json(await this.api.uploadAttachment(identity, request.headers.get('X-Together-Attachment'), request.body))
+        }
+        if (request.method === 'GET') return this.api.downloadAttachment(identity, url.searchParams)
+      }
       if (request.method === 'POST' && (path === '/v1/auth/telegram/start' || path === '/v1/auth/telegram/android/start')) {
         this.limit('telegram-start:' + identity.address, 15, 15 * 60_000)
         return json(await this.telegram.start(path.endsWith('/android/start')))

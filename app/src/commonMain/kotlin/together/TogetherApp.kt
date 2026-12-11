@@ -30,7 +30,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -85,6 +84,13 @@ import together.account.rememberPairContent
 import together.account.MapPartner
 import together.account.PartnerMapPoint
 import together.account.rememberMapPartner
+import together.chat.ChatComposer
+import together.chat.ChatDraft
+import together.chat.ChatMedia
+import together.chat.ChatMediaFailure
+import together.chat.ChatMessage
+import together.chat.ChatReaction
+import together.chat.ChatScreen
 
 private enum class Appearance(val key: String, val accent: Color, val dark: Boolean) {
     BlueLight("blue-light", Color(0xFF2352E5), false),
@@ -163,6 +169,7 @@ private class SelectedTabPainter(val tab: Tab, val original: Painter) : Painter(
 @Composable
 internal fun TogetherApp(
     account: Account,
+    chatMedia: ChatMedia,
     mapContent: @Composable (Modifier, Boolean, Boolean, String, Boolean, String, ImageBitmap?, PartnerMapPoint?, Int) -> Unit,
     initialAppearance: String = "blue-light",
     onAppearanceChanged: (String) -> Unit = {},
@@ -187,10 +194,11 @@ internal fun TogetherApp(
     val displayName = if (demoMode) name else profileName ?: name
     val avatar = rememberAvatar(account.avatarUrl.takeUnless { demoMode })
     val messages = remember(demoMode, account.signedInEmail) {
-        mutableStateListOf<Pair<Boolean, String>>().apply {
-            if (demoMode) add(false to "встречаемся в саду у реки в 12:00?")
+        mutableStateListOf<ChatMessage>().apply {
+            if (demoMode) add(ChatMessage(1, false, "встречаемся в саду у реки в 12:00?"))
         }
     }
+    val localAttachments = remember(demoMode, account.signedInEmail) { mutableMapOf<Long, ChatDraft>() }
     val tasks = remember(demoMode, account.signedInEmail) {
         mutableStateListOf<Pair<String, Boolean>>().apply {
             if (demoMode) addAll(listOf("подтвердить место встречи" to true, "собрать корзину для пикника" to false))
@@ -211,6 +219,7 @@ internal fun TogetherApp(
                 val content = rememberPairContent(account, !demoMode && tab in listOf(Tab.Chat, Tab.Tasks, Tab.Ideas))
                 val snapshot = content.data.takeUnless { demoMode }
                 val sharedPair = snapshot?.pairId
+                val chatComposer = remember(ideasAccountKey, sharedPair) { ChatComposer() }
                 val scope = rememberCoroutineScope()
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(content.error) {
@@ -260,9 +269,41 @@ internal fun TogetherApp(
                                 if (loading) {
                                     CircularProgressIndicator(Modifier.align(Alignment.Center))
                                 } else when (screen) {
-                                    Tab.Chat -> Chat(if (sharedPair != null) snapshot.messages else messages, topSpace) { text ->
-                                        if (sharedPair != null) content.edit(sharedPair, "message.add", text)
-                                        else messages.add(true to text)
+                                    Tab.Chat -> key(chatComposer) {
+                                        ChatScreen(
+                                            messages = if (sharedPair != null) snapshot.messages else messages,
+                                            topSpace = topSpace,
+                                            composer = chatComposer,
+                                            media = chatMedia,
+                                            shared = sharedPair != null || demoMode,
+                                            send = { text, draft, requestId ->
+                                                if (sharedPair != null) {
+                                                    if (draft == null) content.edit(sharedPair, "message.add", text)
+                                                    else content.sendAttachment(sharedPair, requestId, text, draft)
+                                                } else {
+                                                    if (draft != null && localAttachments.values.sumOf { it.attachment.size } +
+                                                        draft.attachment.size > 60 * 1024 * 1024
+                                                    ) throw ChatMediaFailure("хранилище вложений этого чата заполнено")
+                                                    val id = (messages.lastOrNull()?.id ?: 0L) + 1
+                                                    if (draft != null) localAttachments[id] = draft
+                                                    messages.add(ChatMessage(id, true, text, draft?.attachment))
+                                                }
+                                            },
+                                            load = { message ->
+                                                if (sharedPair != null) content.loadAttachment(sharedPair, message)
+                                                else localAttachments[message.id] ?: throw ChatMediaFailure("вложение недоступно")
+                                            },
+                                            react = { id, emoji ->
+                                                if (sharedPair != null) content.edit(sharedPair, "message.react", id = id, emoji = emoji)
+                                                else {
+                                                    val index = messages.indexOfFirst { it.id == id }
+                                                    if (index >= 0) messages[index] = messages[index].copy(
+                                                        reactions = listOfNotNull(emoji?.let { ChatReaction(it, 1, true) }),
+                                                    )
+                                                    index >= 0
+                                                }
+                                            },
+                                        )
                                     }
                                     Tab.Tasks -> Tasks(if (sharedPair != null) snapshot.tasks.map { it.text to it.done } else tasks,
                                         topSpace, add = { text ->
@@ -540,44 +581,6 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun Chat(messages: List<Pair<Boolean, String>>, topSpace: Dp, send: suspend (String) -> Boolean) {
-    val palette = LocalPalette.current
-    val scroll = rememberLazyListState()
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) scroll.scrollToItem(messages.lastIndex)
-    }
-    Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (messages.isEmpty()) {
-                Text(
-                    "пока нет сообщений",
-                    Modifier.align(Alignment.Center).padding(top = topSpace),
-                    color = palette.label,
-                )
-            } else {
-                LazyColumn(
-                    Modifier.fillMaxSize(), state = scroll,
-                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topSpace, bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
-                ) {
-                    items(messages) { (mine, message) ->
-                        Box(Modifier.fillMaxWidth()) {
-                            Surface(
-                                modifier = Modifier.align(if (mine) Alignment.CenterEnd else Alignment.CenterStart)
-                                    .widthIn(max = 280.dp),
-                                color = if (mine) palette.accentSurface else palette.panel,
-                                shape = ControlShape,
-                            ) { Text(message, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
-                        }
-                    }
-                }
-            }
-        }
-        EntryField("сообщение", "отправить", Modifier.padding(horizontal = 24.dp), send)
     }
 }
 

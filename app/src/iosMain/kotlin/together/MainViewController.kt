@@ -1,6 +1,7 @@
 package together
 
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
 import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitViewController
@@ -11,6 +12,8 @@ import platform.UIKit.UIViewController
 import together.account.AccountSettings
 import together.account.rememberAccount
 import together.account.PartnerMapPoint
+import together.chat.ChatMediaIos
+import together.chat.IosChatMedia
 
 @OptIn(ExperimentalForeignApi::class)
 fun MainViewController(
@@ -20,11 +23,13 @@ fun MainViewController(
     updateMapState: (UIViewController, String, String, String, String, String?, PartnerMapPoint?, Int) -> Unit,
     readSession: () -> String?,
     writeSession: (String?) -> Unit,
+    chatMedia: ChatMediaIos,
 ): UIViewController = ComposeUIViewController {
     val account = rememberAccount(readSession, writeSession)
     val accountScope = rememberCoroutineScope()
     TogetherApp(
         account = account,
+        chatMedia = remember(chatMedia) { IosChatMedia(chatMedia) },
         mapContent = { modifier, dark, active, accentHex, demo, name, _, partner, focusRequest ->
             val mode = if (dark) "dark" else "light"
             val visibility = when {

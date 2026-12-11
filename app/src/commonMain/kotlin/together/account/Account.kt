@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.ktor.http.HttpMethod
+import together.chat.ChatDraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
@@ -157,10 +158,20 @@ internal class Account(
         if (pair != null) invitation = null
     }
 
-    suspend fun requestContent(command: JsonObject? = null): JsonObject {
+    suspend fun requestContent(command: JsonObject? = null): JsonObject = contentRequest { token ->
+        api.request("pair/content", if (command == null) HttpMethod.Get else HttpMethod.Post, token, command)
+    }
+
+    suspend fun uploadAttachment(pairId: String, requestId: String, caption: String, draft: ChatDraft): JsonObject =
+        contentRequest { api.uploadAttachment(it, pairId, requestId, caption, draft) }
+
+    suspend fun downloadAttachment(pairId: String, id: Long): ByteArray =
+        contentRequest { api.downloadAttachment(it, pairId, id) }
+
+    private suspend fun <T> contentRequest(request: suspend (String) -> T): T {
         val token = session ?: throw ApiFailure(401, "unauthorized")
         val response = try {
-            api.request("pair/content", if (command == null) HttpMethod.Get else HttpMethod.Post, token, command)
+            request(token)
         } catch (error: ApiFailure) {
             if (error.status == 401 && session == token) clearSession()
             throw error

@@ -464,7 +464,8 @@ struct TogetherScreen: UIViewControllerRepresentable {
     let onAppearanceChanged: (String) -> Void
 
     func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController(
+        let chatMedia = TogetherChatMedia()
+        let controller = MainViewControllerKt.MainViewController(
             initialAppearance: initialAppearance,
             onAppearanceChanged: onAppearanceChanged,
             mapViewControllerFactory: { TogetherMapViewController(mode: $0, visibility: $1, accentHex: $2) },
@@ -475,8 +476,11 @@ struct TogetherScreen: UIViewControllerRepresentable {
                 map.applyPartner(partner, focusRequest: Int(focusRequest.intValue))
             },
             readSession: TogetherSession.read,
-            writeSession: TogetherSession.write
+            writeSession: TogetherSession.write,
+            chatMedia: chatMedia
         )
+        chatMedia.host = controller
+        return controller
     }
 
     func updateUIViewController(_ controller: UIViewController, context: Context) {}

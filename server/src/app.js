@@ -1,4 +1,6 @@
 import { createServer } from 'node:http'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { WebSocket, WebSocketServer } from 'ws'
 import { openDatabase } from './db.js'
 
@@ -24,7 +26,8 @@ export function createApp({
   locationTtl, sweepInterval = 1000, now = Date.now
 }) {
   const db = openDatabase(databasePath)
-  const run = (sql, ...args) => db.prepare(sql).run(...args)
+  const run = (sql, ...args) => db.prepare(sql).run(...args.map(value =>
+    value instanceof ArrayBuffer ? Buffer.from(value) : value))
   const get = (sql, ...args) => db.prepare(sql).get(...args)
   const all = (sql, ...args) => db.prepare(sql).all(...args)
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 8192, perMessageDeflate: false })
@@ -63,11 +66,25 @@ export function createApp({
     response.setHeader('Content-Type', 'application/json; charset=utf-8')
     let result
     try {
-      const path = new URL(request.url, 'http://localhost').pathname
+      const { pathname: path, searchParams } = new URL(request.url, 'http://localhost')
+      if (path === '/v1/pair/chat/attachment') {
+        if (request.method === 'PUT') {
+          result = await api.uploadAttachment(identity(request), request.headers['x-together-attachment'],
+            request.iterator({ destroyOnReturn: false }))
+          return response.end(JSON.stringify(result))
+        }
+        if (request.method === 'GET') {
+          const attachment = api.downloadAttachment(identity(request), searchParams)
+          response.writeHead(attachment.status, Object.fromEntries(attachment.headers))
+          await pipeline(Readable.fromWeb(attachment.body), response)
+          return
+        }
+      }
       const handler = api.routes.get(request.method + ' ' + path)
       requireThat(handler, 404, 'not_found')
       result = await handler(identity(request), () => body(request))
     } catch (error) {
+      if (response.headersSent || response.destroyed) return response.destroy()
       response.statusCode = error instanceof ApiError ? error.status : 500
       result = { error: error instanceof ApiError ? error.message : 'internal_error' }
       if (!(error instanceof ApiError)) console.error('HTTP request failed', error.code ?? error.name)
