@@ -279,8 +279,17 @@ internal class Account(
         api.request("pair/content", if (command == null) HttpMethod.Get else HttpMethod.Post, token, command, chatVersion)
     }
 
-    suspend fun reportPresence(): JsonObject = contentRequest { token ->
-        api.request("pair/presence", HttpMethod.Post, token)
+    suspend fun reportPresence(): JsonObject {
+        val pairId = pair?.text("id")
+        val response = contentRequest { api.request("pair/presence", HttpMethod.Post, it) }
+        val current = pair?.takeIf { pairId != null && it.text("id") == pairId }
+        val partner = current?.get("partner") as? JsonObject
+        val photo = (response["partner"] as? JsonObject)?.get("avatar_url")
+        if (current != null && partner != null && photo != null && partner["avatar_url"] != photo) {
+            pair = JsonObject(current + ("partner" to JsonObject(partner + ("avatar_url" to photo))))
+            persistProfile()
+        }
+        return response
     }
 
     suspend fun uploadAttachments(pairId: String, requestId: String, caption: String, drafts: List<ChatDraft>, replyTo: Long?): JsonObject =

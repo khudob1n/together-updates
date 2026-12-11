@@ -32,8 +32,9 @@ internal data class ChatPartner(
 @Composable
 internal fun rememberPairPresence(account: Account, enabled: Boolean, chatVisible: Boolean): PairPresence? {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var presence by remember(account, account.signedInEmail) { mutableStateOf<PairPresence?>(null) }
-    LaunchedEffect(account, account.signedInEmail, account.pair?.text("id"), lifecycle, enabled, chatVisible) {
+    val pairId = account.pair?.text("id")
+    var presence by remember(account, account.signedInEmail, pairId) { mutableStateOf<PairPresence?>(null) }
+    LaunchedEffect(account, account.signedInEmail, pairId, lifecycle, enabled, chatVisible) {
         if (enabled) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
                 try {

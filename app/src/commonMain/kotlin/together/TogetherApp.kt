@@ -110,6 +110,7 @@ import together.account.openTasksFromNotification
 import together.account.rememberTaskNotifications
 import together.account.rememberMapPartner
 import together.chat.ChatComposer
+import together.chat.ChatCacheScope
 import together.chat.ChatSendResult
 import together.chat.ChatDraft
 import together.chat.ChatDraftBytesLimit
@@ -314,6 +315,19 @@ internal fun TogetherApp(
                 val sharedPair = snapshot?.pairId
                 val sharedChat = content.chat.takeUnless { demoMode }
                 val chatPair = sharedChat?.pairId
+                val chatPartner = presence?.partner
+                val savedPartner = account.pair?.get("partner") as? JsonObject
+                val partnerPairId = account.pair?.text("id") ?: chatPair
+                val avatarOwner = account.cacheIdentity
+                val avatarScope = remember(avatarOwner, partnerPairId) {
+                    ChatCacheScope.create(avatarOwner, partnerPairId)
+                }
+                val partnerPhotoUrl = when {
+                    demoMode -> null
+                    presence != null -> chatPartner?.avatarUrl
+                    else -> savedPartner?.text("avatar_url")
+                }
+                val partnerPhoto = rememberAvatar(partnerPhotoUrl, chatDiskCache, avatarScope)
                 val canUseTasks = demoMode || sharedPair != null
                 val taskPlanning = demoMode || snapshot?.taskPlanning == true
                 val enableTaskNotifications = if (!demoMode && !taskNotifications.allowed) taskNotifications::requestPermission else null
@@ -716,8 +730,6 @@ internal fun TogetherApp(
                             },
                         ) { screen ->
                             Box(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 22.dp)) {
-                                val chatPartner = presence?.partner
-                                val savedPartner = account.pair?.get("partner") as? JsonObject
                                 val chatName = when {
                                     demoMode -> "Саша"
                                     presence != null -> chatPartner?.name
@@ -726,9 +738,6 @@ internal fun TogetherApp(
                                     }
                                 }
                                 if (screen == Tab.Chat && chatName != null) {
-                                    val photo = rememberAvatar(
-                                        (chatPartner?.avatarUrl ?: savedPartner?.text("avatar_url")).takeUnless { demoMode },
-                                    )
                                     Row(
                                         modifier = Modifier.align(Alignment.Center)
                                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -736,7 +745,7 @@ internal fun TogetherApp(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Avatar(chatName, photo, Modifier.size(48.dp))
+                                        Avatar(chatName, partnerPhoto, Modifier.size(48.dp))
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(3.dp),

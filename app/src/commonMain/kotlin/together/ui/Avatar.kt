@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -30,7 +31,12 @@ import io.ktor.http.isSuccess
 import io.ktor.http.encodedPath
 import io.ktor.http.takeFrom
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.decodeToImageBitmap
+import together.chat.AvatarByteLimit
+import together.chat.ChatCacheScope
+import together.chat.ChatDiskCache
 
 internal val AvatarShape = SquircleShape(14.dp)
 
@@ -41,7 +47,11 @@ private fun Url.isTelegramPhoto(): Boolean =
             host.endsWith(".telegram.org"))
 
 @Composable
-internal fun rememberAvatar(url: String?): ImageBitmap? {
+internal fun rememberAvatar(
+    url: String?,
+    disk: ChatDiskCache? = null,
+    scope: ChatCacheScope? = null,
+): ImageBitmap? {
     val http = remember {
         HttpClient {
             followRedirects = false
@@ -49,31 +59,44 @@ internal fun rememberAvatar(url: String?): ImageBitmap? {
         }
     }
     DisposableEffect(http) { onDispose { http.close() } }
-    val image by produceState<ImageBitmap?>(null, url) {
-        value = null
-        if (url == null) return@produceState
-        try {
-            var address = Url(url)
-            repeat(4) {
+    return key(url, disk, scope) {
+        val image by produceState<ImageBitmap?>(null) {
+            if (url == null) return@produceState
+            try {
+                var address = Url(url)
                 if (!address.isTelegramPhoto()) return@produceState
-                val redirect = http.prepareGet(address).execute { response ->
-                    if (response.status.isSuccess()) {
-                        val bytes = response.bodyAsChannel().readRemaining(1_048_577L).readByteArray()
-                        if (bytes.size <= 1_048_576) value = bytes.decodeToImageBitmap()
-                        null
-                    } else if (response.status.value in listOf(301, 302, 303, 307, 308)) {
-                        response.headers[HttpHeaders.Location]
-                    } else null
-                } ?: return@produceState
-                address = URLBuilder(address).takeFrom(redirect).build()
+                if (scope != null && disk != null) {
+                    value = disk.avatar(scope, url)?.decodeAvatar()
+                    if (value != null) return@produceState
+                }
+                repeat(4) {
+                    if (!address.isTelegramPhoto()) return@produceState
+                    val redirect = http.prepareGet(address).execute { response ->
+                        if (response.status.isSuccess()) {
+                            val bytes = response.bodyAsChannel().readRemaining(AvatarByteLimit + 1L).readByteArray()
+                            if (bytes.size in 1..AvatarByteLimit) {
+                                value = bytes.decodeAvatar()
+                                if (value != null && scope != null) disk?.saveAvatar(scope, url, bytes)
+                            }
+                            null
+                        } else if (response.status.value in listOf(301, 302, 303, 307, 308)) {
+                            response.headers[HttpHeaders.Location]
+                        } else null
+                    } ?: return@produceState
+                    address = URLBuilder(address).takeFrom(redirect).build()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep the initials when Telegram's photo is unavailable.
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // Keep the initials when Telegram's photo is unavailable.
         }
+        image
     }
-    return image
+}
+
+private suspend fun ByteArray.decodeAvatar(): ImageBitmap? = withContext(Dispatchers.Default) {
+    runCatching { decodeToImageBitmap() }.getOrNull()
 }
 
 @Composable

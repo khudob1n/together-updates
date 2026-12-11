@@ -10,6 +10,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
+internal const val AvatarByteLimit = 1024 * 1024
+
 internal data class ChatCacheFile(val name: String, val size: Long, val modifiedAt: Long)
 
 internal interface ChatCacheFiles {
@@ -30,6 +32,7 @@ internal fun rememberChatDiskCache(): ChatDiskCache {
 
 internal class ChatCacheScope private constructor(private val prefix: String) {
     val snapshot get() = "${prefix}history.json"
+    val avatar get() = "${prefix}avatar.cache"
     fun attachment(id: Long, position: Int) = "${prefix}$id.$position.bin"
 
     companion object {
@@ -52,6 +55,7 @@ internal class ChatDiskCache(private val files: ChatCacheFiles) {
         access {
             retainedFiles = buildSet {
                 add(scope.snapshot)
+                add(scope.avatar)
                 for (message in messages) {
                     if (message.photos.isNotEmpty()) {
                         message.photos.indices.forEach { add(scope.attachment(message.id, it)) }
@@ -64,6 +68,23 @@ internal class ChatDiskCache(private val files: ChatCacheFiles) {
             files.write(scope.snapshot, boundedHistory(snapshot))
             true
         } == true
+
+    suspend fun avatar(scope: ChatCacheScope, url: String): ByteArray? {
+        val key = avatarKey(url) ?: return null
+        return access {
+            val entry = files.read(scope.avatar, key.size + AvatarByteLimit) ?: return@access null
+            entry.takeIf { it.size > key.size && key.indices.all { index -> it[index] == key[index] } }
+                ?.copyOfRange(key.size, entry.size)
+        }
+    }
+
+    suspend fun saveAvatar(scope: ChatCacheScope, url: String, bytes: ByteArray) {
+        val key = avatarKey(url) ?: return
+        if (bytes.size in 1..AvatarByteLimit) access { files.write(scope.avatar, key + bytes) }
+    }
+
+    private fun avatarKey(url: String): ByteArray? =
+        url.takeIf { it.length in 1..2048 && '\u0000' !in it }?.encodeToByteArray()?.plus(0.toByte())
 
     suspend fun attachment(scope: ChatCacheScope, id: Long, position: Int, expectedBytes: Int): ByteArray? =
         access { files.read(scope.attachment(id, position), expectedBytes)?.takeIf { it.size == expectedBytes } }
