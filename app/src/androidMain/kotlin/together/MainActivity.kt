@@ -1,5 +1,10 @@
 package together
 
+import together.resources.Res
+import together.resources.chat_down
+import together.ui.ModalButton
+import together.ui.ModalDescription
+import together.ui.TogetherModal
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -15,11 +20,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -43,7 +45,6 @@ import together.account.openTasksFromNotification
 import together.chat.AndroidChatMedia
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
-import together.ui.SquircleShape
 import together.update.AppUpdates
 import java.io.File
 
@@ -119,29 +120,19 @@ class MainActivity : ComponentActivity() {
                 },
             ) {
                 readyUpdate?.let { apk ->
-                    AlertDialog(
-                        onDismissRequest = { readyUpdate = null },
-                        shape = SquircleShape(24.dp),
-                        title = { Text("обновление готово") },
-                        text = {
-                            Text("установите скачанную версию. после разрешения установки из этого источника будущие обновления могут устанавливаться в фоне.")
+                    val dismiss = { readyUpdate = null }
+                    TogetherModal(
+                        "обновление готово", Res.drawable.chat_down, dismiss,
+                        actions = {
+                            ModalButton("позже", dismiss, Modifier.weight(1f), secondary = true)
+                            ModalButton("установить", {
+                                dismiss()
+                                install(apk)
+                            }, Modifier.weight(1f))
                         },
-                        confirmButton = {
-                            TextButton(
-                                shape = SquircleShape(14.dp),
-                                onClick = {
-                                    readyUpdate = null
-                                    install(apk)
-                                },
-                            ) { Text("установить") }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                shape = SquircleShape(14.dp),
-                                onClick = { readyUpdate = null },
-                            ) { Text("позже") }
-                        },
-                    )
+                    ) {
+                        ModalDescription("установите скачанную версию. после разрешения установки из этого источника будущие обновления могут устанавливаться в фоне.")
+                    }
                 }
             }
         }

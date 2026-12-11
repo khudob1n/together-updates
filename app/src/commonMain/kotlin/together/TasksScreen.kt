@@ -3,6 +3,12 @@
 
 package together
 
+import together.resources.Res
+import together.resources.tab_tasks
+import together.ui.ModalButton
+import together.ui.ModalDescription
+import together.ui.TogetherDateModal
+import together.ui.TogetherModal
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -48,8 +54,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
@@ -780,52 +784,42 @@ internal fun TaskEditor(
         val selected = editor.day ?: Clock.System.now().toLocalDateTime(editor.zone).date
         val state = rememberDatePickerState(initialSelectedDateMillis = selected.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
             yearRange = 1900..2200)
-        DatePickerDialog(
-            onDismissRequest = { pickingDay = false },
-            shape = CardShape,
-            confirmButton = {
-                TextButton(enabled = state.selectedDateMillis != null, onClick = {
-                    editor.day = state.selectedDateMillis?.localDateTime(TimeZone.UTC)?.date
-                    pickingDay = false
-                }) { Text("выбрать") }
-            },
-            dismissButton = { TextButton(onClick = { pickingDay = false }) { Text("отмена") } },
-        ) { DatePicker(state = state) }
+        TogetherDateModal("дата задачи", Res.drawable.tab_tasks, state, { pickingDay = false }) {
+            editor.day = it.localDateTime(TimeZone.UTC).date
+            pickingDay = false
+        }
     }
     if (pickingTime) {
         val state = rememberTimePickerState(initialHour = editor.time?.hour ?: 18, initialMinute = editor.time?.minute ?: 0,
             is24Hour = true)
-        Dialog(onDismissRequest = { pickingTime = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.padding(12.dp).widthIn(max = 360.dp).fillMaxWidth(), shape = CardShape) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("время", Modifier.align(Alignment.Start).padding(bottom = 16.dp), style = MaterialTheme.typography.titleLarge)
-                    TimePicker(state = state, layoutType = TimePickerLayoutType.Vertical)
-                    Row(Modifier.align(Alignment.End)) {
-                        TextButton(onClick = { pickingTime = false }) { Text("отмена") }
-                        TextButton(onClick = {
-                            editor.time = LocalTime(state.hour, state.minute)
-                            editor.reminder = editor.activeReminder
-                            pickingTime = false
-                        }) { Text("выбрать") }
-                    }
-                }
-            }
+        val dismiss = { pickingTime = false }
+        TogetherModal(
+            "время задачи", Res.drawable.tab_tasks, dismiss, bodyPadding = 0.dp,
+            actions = {
+                ModalButton("отмена", dismiss, Modifier.weight(1f), secondary = true)
+                ModalButton("выбрать", {
+                    editor.time = LocalTime(state.hour, state.minute)
+                    editor.reminder = editor.activeReminder
+                    dismiss()
+                }, Modifier.weight(1f))
+            },
+        ) {
+            TimePicker(state = state, layoutType = TimePickerLayoutType.Vertical)
         }
     }
     if (confirmingDelete) {
-        AlertDialog(
-            onDismissRequest = { if (!saving) confirmingDelete = false },
-            shape = CardShape,
-            title = { Text("удалить задачу?") },
-            text = { Text("она исчезнет из списка у обоих") },
-            confirmButton = {
-                TextButton(enabled = !saving, onClick = { scope.launch { if (onDelete()) confirmingDelete = false } }) {
-                    Text("удалить", color = colors.error)
-                }
+        val dismiss = { confirmingDelete = false }
+        TogetherModal(
+            "удалить задачу?", Res.drawable.tab_tasks, dismiss, destructive = true, dismissEnabled = !saving,
+            actions = {
+                ModalButton("отмена", dismiss, Modifier.weight(1f), enabled = !saving, secondary = true)
+                ModalButton("удалить", {
+                    scope.launch { if (onDelete()) dismiss() }
+                }, Modifier.weight(1f), enabled = !saving, destructive = true)
             },
-            dismissButton = { TextButton(enabled = !saving, onClick = { confirmingDelete = false }) { Text("отмена") } },
-        )
+        ) {
+            ModalDescription("она исчезнет из списка у обоих")
+        }
     }
 }
 
@@ -841,16 +835,15 @@ private fun <T> TaskSettingMenu(
     onSelect: (T) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth()) {
-        TaskSetting(glyph, title, value, enabled, onClick = { open = true })
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            for ((option, label) in options) DropdownMenuItem(
-                text = { Text(label) },
-                onClick = {
+    TaskSetting(glyph, title, value, enabled, onClick = { open = true })
+    if (open) {
+        TogetherModal(title, Res.drawable.tab_tasks, onDismiss = { open = false }) {
+            for ((option, label) in options) {
+                ModalButton(label, {
                     open = false
                     onSelect(option)
-                },
-            )
+                }, Modifier.fillMaxWidth(), secondary = label != value)
+            }
         }
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
@@ -30,6 +31,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.CancellationException
+import together.ControlShape
+import together.screenEdgeFade
 import together.ui.SquircleShape
 
 @Composable
@@ -129,6 +132,8 @@ internal fun ChatVisualViewer(
     close: () -> Unit,
     openFile: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val viewerBackground = lerp(Color(0xFF15161A), colors.primary, .09f)
     val video = draft.attachment.kind == ChatMediaKind.Video
     var preview by remember(draft) { mutableStateOf(initialPreview) }
     var loadingPhoto by remember(draft) { mutableStateOf(!video && initialPreview?.frame == null) }
@@ -152,8 +157,17 @@ internal fun ChatVisualViewer(
         }
     }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color(0xFF15161A)).safeDrawingPadding()) {
-            IconButton(onClick = close) { ChatIcon(ChatGlyph.Close, "закрыть просмотр", Color.White) }
+        Column(Modifier.fillMaxSize().background(viewerBackground).safeDrawingPadding()) {
+            Box(
+                Modifier.fillMaxWidth().background(screenEdgeFade(viewerBackground))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Surface(
+                    shape = ControlShape, color = Color.White.copy(alpha = .12f), contentColor = Color.White,
+                ) {
+                    IconButton(onClick = close) { ChatIcon(ChatGlyph.Close, "закрыть просмотр", Color.White) }
+                }
+            }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val frame = preview?.frame
                 if (frame != null) {
@@ -176,9 +190,12 @@ internal fun ChatVisualViewer(
             }
             if (video && !failed) {
                 val duration = preview?.durationMillis ?: 0L
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                        .background(Color.White.copy(alpha = .12f), ControlShape).padding(end = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     IconButton(onClick = {
                         if (ended) {
                             position = 0

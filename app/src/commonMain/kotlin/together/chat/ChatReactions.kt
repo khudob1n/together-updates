@@ -15,12 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +47,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import together.ControlShape
+import together.ui.ModalShape
 import together.ui.SquircleShape
 
 @Composable
@@ -72,17 +71,24 @@ internal fun ChatReactionPicker(
                 scaleX = .92f + .08f * progress
                 scaleY = scaleX
             },
-            shape = SquircleShape(23.dp),
+            shape = ModalShape,
             color = colors.surface,
             shadowElevation = 6.dp,
         ) {
-            Column(Modifier.width(IntrinsicSize.Max)) {
-                Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                Modifier.width(IntrinsicSize.Max).padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Row(
+                    Modifier.background(lerp(colors.surface, colors.secondaryContainer, .54f), ControlShape)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
                     chatReactions.forEach { (emoji, name) ->
                         val selected = emoji == current
                         Box(
                             Modifier.size(44.dp).clip(ControlShape)
-                                .then(if (selected) Modifier.background(colors.secondaryContainer) else Modifier)
+                                .then(if (selected) Modifier.background(colors.secondaryContainer, ControlShape) else Modifier)
                                 .selectable(selected = selected, role = Role.Button, onClick = {
                                     react(emoji.takeUnless { selected })
                                 })
@@ -93,8 +99,7 @@ internal fun ChatReactionPicker(
                         }
                     }
                 }
-                HorizontalDivider(Modifier.padding(horizontal = 10.dp), color = colors.outline.copy(alpha = .16f))
-                Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), content = actions)
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp), content = actions)
             }
         }
     }
@@ -103,9 +108,14 @@ internal fun ChatReactionPicker(
 @Composable
 internal fun ChatMessageMenuAction(label: String, onClick: () -> Unit, destructive: Boolean = false) {
     val colors = MaterialTheme.colorScheme
-    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)) {
-        Text(label, Modifier.fillMaxWidth(), color = if (destructive) colors.error else colors.onSurface,
-            style = MaterialTheme.typography.bodyMedium)
+    val fill = if (destructive) lerp(colors.surface, colors.error, .11f) else colors.background
+    Surface(
+        onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp), shape = ControlShape,
+        color = fill, contentColor = if (destructive) colors.error else colors.onSurface,
+    ) {
+        Box(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 

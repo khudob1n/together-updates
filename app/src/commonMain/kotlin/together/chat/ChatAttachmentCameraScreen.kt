@@ -28,7 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import together.ControlShape
-import together.CardShape
+import together.ui.ModalShape
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -150,7 +150,8 @@ internal fun ChatAttachmentCameraScreen(
         sheetState = sheet,
         sheetMaxWidth = Dp.Unspecified,
         containerColor = colors.background,
-        shape = CardShape,
+        shape = ModalShape,
+        scrimColor = colors.scrim.copy(alpha = .46f),
         dragHandle = null,
     ) {
         Box(
@@ -245,7 +246,11 @@ internal fun ChatAttachmentCameraScreen(
                     color = if (recording) colors.error else if (ready && !saving) colors.primary else colors.secondaryContainer,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        if (recording) Box(Modifier.size(26.dp).background(colors.onError, ControlShape))
+                        if (recording) {
+                            Box(Modifier.size(26.dp).background(colors.onError, ControlShape))
+                        } else if (ready && !saving) {
+                            Box(Modifier.size(45.dp).background(colors.onPrimary, CircleShape))
+                        }
                     }
                 }
             }

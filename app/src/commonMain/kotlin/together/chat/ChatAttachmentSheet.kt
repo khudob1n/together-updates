@@ -37,6 +37,8 @@ import kotlinx.coroutines.launch
 import together.ControlShape
 import together.TogetherTabs
 import together.inactiveTabIconColor
+import together.screenEdgeFade
+import together.ui.ModalShape
 
 private const val GalleryPageSize = 72
 
@@ -182,9 +184,14 @@ internal fun ChatAttachmentSheet(
     }
     if (cameraOpen) return
 
+    val colors = MaterialTheme.colorScheme
+    val headerHeight = 48.dp
     ModalBottomSheet(
         onDismissRequest = close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = ModalShape,
+        containerColor = colors.background,
+        scrimColor = colors.scrim.copy(alpha = .46f),
         dragHandle = null,
     ) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(.5f)) {
@@ -193,7 +200,7 @@ internal fun ChatAttachmentSheet(
             val footerInset = with(LocalDensity.current) { footerHeight.toDp() }
             if (showReview) {
                 Column(Modifier.matchParentSize().padding(bottom = footerInset)) {
-                    AttachmentReviewHeader(!picking, back = { reviewing = false; error = null })
+                    Spacer(Modifier.height(headerHeight))
                     val pageState = rememberPagerState(pageCount = { choices.size })
                     HorizontalPager(
                         state = pageState,
@@ -231,11 +238,11 @@ internal fun ChatAttachmentSheet(
                     when (tab) {
                         AttachmentTab.Gallery -> when {
                             allowed == null || (allowed == true && items.isEmpty() && more && !galleryError) -> {
-                                CircularProgressIndicator(Modifier.padding(bottom = footerInset).size(24.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(Modifier.padding(top = headerHeight, bottom = footerInset).size(24.dp), strokeWidth = 2.dp)
                             }
                             items.isEmpty() -> {
                                 Column(
-                                    Modifier.padding(bottom = footerInset).padding(24.dp),
+                                    Modifier.padding(top = headerHeight, bottom = footerInset).padding(horizontal = 24.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
@@ -246,6 +253,7 @@ internal fun ChatAttachmentSheet(
                                     )
                                     FilledTonalButton(
                                         onClick = { pickSource(ChatMediaSource.Library) }, enabled = !picking,
+                                        shape = ControlShape,
                                     ) { Text("открыть галерею") }
                                 }
                             }
@@ -253,7 +261,7 @@ internal fun ChatAttachmentSheet(
                                 columns = GridCells.Fixed(3),
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(
-                                    start = 10.dp, top = 6.dp, end = 10.dp, bottom = footerInset + 6.dp,
+                                    start = 10.dp, top = headerHeight + 4.dp, end = 10.dp, bottom = footerInset + 6.dp,
                                 ),
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -280,13 +288,50 @@ internal fun ChatAttachmentSheet(
                         AttachmentTab.Camera -> Unit
                         AttachmentTab.Files -> FilledTonalButton(
                             { pickSource(ChatMediaSource.Documents) }, enabled = !picking,
-                            modifier = Modifier.padding(bottom = footerInset),
+                            modifier = Modifier.padding(top = headerHeight, bottom = footerInset),
+                            shape = ControlShape,
                         ) { Text("выбрать файл") }
                     }
                 }
             }
+            Box(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(headerHeight)
+                    .background(screenEdgeFade(colors.background)).padding(horizontal = 8.dp),
+            ) {
+                ChatBackButton(
+                    back = {
+                        if (showReview) {
+                            reviewing = false
+                            error = null
+                        } else close()
+                    },
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    enabled = !picking,
+                )
+                if (showReview) {
+                    Text("предпросмотр", Modifier.align(Alignment.Center).semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium)
+                } else {
+                    Box(
+                        Modifier.align(Alignment.TopCenter).padding(top = 9.dp).size(30.dp, 4.dp)
+                            .background(colors.onSurfaceVariant.copy(alpha = .34f), CircleShape),
+                    )
+                }
+                if (choices.isNotEmpty()) {
+                    Text(
+                        choices.size.toString(),
+                        Modifier.align(Alignment.CenterEnd).background(colors.secondaryContainer, ControlShape)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .semantics { contentDescription = "выбрано: ${choices.size}" },
+                        color = colors.onSecondaryContainer,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { footerHeight = it.height },
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(screenEdgeFade(colors.background, fromBottom = true))
+                    .onSizeChanged { footerHeight = it.height }.padding(bottom = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (picking) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -331,15 +376,6 @@ internal fun ChatAttachmentSheet(
             viewer = null
             runPicker { media.preview(draft) }
         })
-    }
-}
-
-@Composable
-private fun AttachmentReviewHeader(enabled: Boolean, back: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(48.dp)) {
-        ChatBackButton(back, Modifier.align(Alignment.CenterStart), enabled)
-        Text("предпросмотр", Modifier.align(Alignment.Center).semantics { heading() },
-            style = MaterialTheme.typography.titleMedium)
     }
 }
 

@@ -1,5 +1,9 @@
 package together.chat
 
+import together.resources.Res
+import together.resources.tab_chat
+import together.ui.ModalButton
+import together.ui.TogetherModal
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -935,25 +939,22 @@ internal fun ChatScreen(
         },
     )
     deleting?.takeIf { chatVisible }?.let { message ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("удалить сообщение?") },
-            text = {
-                Column {
-                    TextButton(onClick = {
-                        deleting = null
-                        updateMessage(ChatMessageAction.Hide, message.id)
-                    }) { Text("только у меня") }
-                    if (message.mine) {
-                        TextButton(onClick = {
-                            deleting = null
-                            updateMessage(ChatMessageAction.Delete, message.id)
-                        }) { Text("у всех", color = colors.error) }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { deleting = null }) { Text("отмена") } },
-        )
+        val dismiss = { deleting = null }
+        TogetherModal(
+            "удалить сообщение?", Res.drawable.tab_chat, dismiss, destructive = true,
+            actions = { ModalButton("отмена", dismiss, Modifier.fillMaxWidth(), secondary = true) },
+        ) {
+            ModalButton("только у меня", {
+                dismiss()
+                updateMessage(ChatMessageAction.Hide, message.id)
+            }, Modifier.fillMaxWidth(), secondary = true)
+            if (message.mine) {
+                ModalButton("у всех", {
+                    dismiss()
+                    updateMessage(ChatMessageAction.Delete, message.id)
+                }, Modifier.fillMaxWidth(), destructive = true)
+            }
+        }
     }
 }
 

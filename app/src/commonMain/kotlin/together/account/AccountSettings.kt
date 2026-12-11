@@ -2,11 +2,15 @@
 
 package together.account
 
+import together.resources.Res
+import together.resources.tab_profile
+import together.ui.ModalButton
+import together.ui.ModalDescription
+import together.ui.TogetherModal
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -36,7 +40,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import together.ProfileSection
-import together.CardShape
 import together.ControlShape
 import together.filledInputColors
 import kotlin.time.Clock
@@ -136,40 +139,34 @@ internal fun PairSettings(account: Account) {
             inviteToConfirm = null
             if (incomingInvite == invite) pendingInvitation.value = null
         }
-        AlertDialog(
-            onDismissRequest = dismiss,
-            shape = CardShape,
-            title = { Text("принять приглашение?") },
-            text = { Text("вы и отправитель свяжете свои аккаунты в пару.") },
-            confirmButton = {
-                TextButton(enabled = enabled, onClick = {
+        TogetherModal(
+            "принять приглашение?", Res.drawable.tab_profile, dismiss,
+            actions = {
+                ModalButton("отмена", dismiss, Modifier.weight(1f), secondary = true)
+                ModalButton("создать пару", {
                     dismiss()
-                    scope.launch {
-                        if (account.accept(invite)) inviteInput = ""
-                    }
-                }) { Text("создать пару") }
+                    scope.launch { if (account.accept(invite)) inviteInput = "" }
+                }, Modifier.weight(1f), enabled = enabled)
             },
-            dismissButton = { TextButton(onClick = dismiss) { Text("отмена") } },
-        )
+        ) {
+            ModalDescription("вы и отправитель свяжете свои аккаунты в пару.")
+        }
     }
 
     if (confirmLeave) {
-        AlertDialog(
-            onDismissRequest = { confirmLeave = false },
-            shape = CardShape,
-            title = { Text("выйти из пары?") },
-            text = { Text("пара будет завершена для обоих участников.") },
-            confirmButton = {
-                TextButton(
-                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
-                    onClick = {
-                        confirmLeave = false
-                        scope.launch { account.leavePair() }
-                    },
-                ) { Text("выйти") }
+        val dismiss = { confirmLeave = false }
+        TogetherModal(
+            "выйти из пары?", Res.drawable.tab_profile, dismiss, destructive = true,
+            actions = {
+                ModalButton("отмена", dismiss, Modifier.weight(1f), secondary = true)
+                ModalButton("выйти", {
+                    dismiss()
+                    scope.launch { account.leavePair() }
+                }, Modifier.weight(1f), destructive = true)
             },
-            dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("отмена") } },
-        )
+        ) {
+            ModalDescription("пара будет завершена для обоих участников.")
+        }
     }
 }
 

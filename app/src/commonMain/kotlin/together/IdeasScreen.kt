@@ -1,5 +1,11 @@
 package together
 
+import androidx.compose.ui.graphics.luminance
+import together.resources.Res
+import together.resources.tab_ideas
+import together.ui.ModalButton
+import together.ui.ModalDescription
+import together.ui.TogetherModal
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
@@ -8,8 +14,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextField
 import androidx.compose.material3.Surface
@@ -136,24 +140,25 @@ internal fun Ideas(
         }
     }
     if (deleting && folder != null) {
-        AlertDialog(
-            onDismissRequest = { deleting = false },
-            shape = CardShape,
-            title = { Text("Удалить папку?") },
-            text = { Text("«${folder.name}» и все идеи внутри будут удалены.") },
-            dismissButton = { TextButton(onClick = { deleting = false }) { Text("отмена") } },
-            confirmButton = {
-                TextButton(onClick = {
+        val saving = shared?.saving == true
+        val dismiss = { deleting = false }
+        TogetherModal(
+            "удалить папку?", Res.drawable.tab_ideas, dismiss, destructive = true, dismissEnabled = !saving,
+            actions = {
+                ModalButton("отмена", dismiss, Modifier.weight(1f), enabled = !saving, secondary = true)
+                ModalButton("удалить", {
                     scope.launch {
                         if (folder.id < 0 && shared != null && pairId != null) {
                             if (!shared.edit(pairId, "folder.remove", id = -folder.id)) return@launch
                         } else save(localFolders.filterNot { it.id == folder.id })
                         onFolderChange(null)
-                        deleting = false
+                        dismiss()
                     }
-                }) { Text("удалить", color = MaterialTheme.colorScheme.error) }
+                }, Modifier.weight(1f), enabled = !saving, destructive = true)
             },
-        )
+        ) {
+            ModalDescription("«${folder.name}» и все идеи внутри будут удалены.")
+        }
     }
 }
 
@@ -242,28 +247,26 @@ internal fun HeaderActionButton(
 @Composable
 private fun FolderNameDialog(onDismiss: () -> Unit, saving: Boolean, create: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = CardShape,
-        title = { Text("Новая папка") },
-        text = {
-            TextField(
-                value = name,
-                onValueChange = { name = it.take(64) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("название папки") },
-                singleLine = true,
-                shape = ControlShape,
-                colors = filledInputColors(),
-            )
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
+    TogetherModal(
+        "новая папка", Res.drawable.tab_ideas, onDismiss, dismissEnabled = !saving,
+        headerAction = {
+            HeaderActionButton(
+                Modifier, HeaderGlyph.Confirm, "создать папку", dark,
+                enabled = !saving && name.isNotBlank(), prominent = true,
+            ) { create(name.trim()) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("отмена") } },
-        confirmButton = {
-            Button(enabled = !saving && name.isNotBlank(), shape = ControlShape, onClick = { create(name.trim()) }) {
-                Text("создать")
-            }
-        },
-    )
+    ) {
+        TextField(
+            value = name,
+            onValueChange = { name = it.take(64) },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("название папки") },
+            singleLine = true,
+            shape = ControlShape,
+            colors = filledInputColors(),
+        )
+    }
 }
 
 @Composable
