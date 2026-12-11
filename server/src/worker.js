@@ -216,25 +216,19 @@ export class TogetherPair extends DurableObject {
   async scheduleExpiry() {
     // A single alarm serves all expiry events. Read and set it without an interleaving request.
     await this.ctx.blockConcurrencyWhile(async () => {
-      const { expiry: apiExpiry } = this.sql.exec(`
-        SELECT MIN(expiry) AS expiry FROM (
-          SELECT MIN(expires_at) AS expiry FROM latest_locations
-          UNION ALL SELECT MIN(COALESCE(last_area_fix, observed_at) + ?) FROM location_activity
-          UNION ALL SELECT MIN(expires_at) FROM email_codes
-          UNION ALL SELECT MIN(expires_at) FROM invites
-          UNION ALL SELECT MIN(expires_at) FROM sessions
-          UNION ALL SELECT MIN(expires_at) FROM rate_limits
-        )
+      const expiries = this.sql.exec(`
+        SELECT
+          (SELECT MIN(expires_at) FROM latest_locations) AS latest_location,
+          (SELECT MIN(COALESCE(last_area_fix, observed_at) + ?) FROM location_activity) AS location_activity,
+          (SELECT MIN(expires_at) FROM email_codes) AS email_code,
+          (SELECT MIN(expires_at) FROM invites) AS invite,
+          (SELECT MIN(expires_at) FROM sessions) AS session,
+          (SELECT MIN(expires_at) FROM rate_limits) AS rate_limit,
+          (SELECT MIN(expires_at) FROM telegram_logins) AS telegram_login,
+          (SELECT MIN(expires_at) FROM demo_sessions) AS demo_session
       `, locationAreaRetention).one()
-      const { expiry: participantExpiry } = this.sql.exec(`
-        SELECT MIN(expiry) AS expiry FROM (
-          SELECT MIN(expires_at) AS expiry FROM telegram_logins
-          UNION ALL SELECT MIN(expires_at) FROM demo_sessions
-        )
-      `).one()
-      const expiry = apiExpiry === null ? participantExpiry
-        : participantExpiry === null ? apiExpiry : Math.min(apiExpiry, participantExpiry)
-      if (expiry !== null && await this.ctx.storage.getAlarm() !== expiry) {
+      const expiry = Math.min(...Object.values(expiries).filter(time => time !== null))
+      if (Number.isFinite(expiry) && await this.ctx.storage.getAlarm() !== expiry) {
         await this.ctx.storage.setAlarm(expiry)
       }
     })
