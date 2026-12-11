@@ -111,8 +111,8 @@ private data class Palette(val appearance: Appearance) {
 }
 
 private val LocalPalette = staticCompositionLocalOf { Palette(Appearance.BlueLight) }
-internal val ControlShape = SquircleShape(18.dp)
-internal val CardShape = SquircleShape(24.dp)
+private val ControlShape = SquircleShape(18.dp)
+private val CardShape = SquircleShape(24.dp)
 private val TabMotion = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessMedium,
@@ -188,6 +188,9 @@ internal fun TogetherApp(
             if (demoMode) add(false to "встречаемся в саду у реки в 12:00?")
         }
     }
+    val ideas = remember(demoMode) {
+        mutableStateListOf<String>().apply { if (demoMode) add("устроить пикник у реки") }
+    }
     val tasks = remember(demoMode) {
         mutableStateListOf<Pair<String, Boolean>>().apply {
             if (demoMode) addAll(listOf("подтвердить место встречи" to true, "собрать корзину для пикника" to false))
@@ -248,11 +251,7 @@ internal fun TogetherApp(
                                         val (title, checked) = tasks[index]
                                         tasks[index] = title to !checked
                                     }
-                                    Tab.Ideas -> Ideas(
-                                        accountKey = account.signedInEmail.takeUnless { demoMode } ?: "demo",
-                                        topSpace = topSpace,
-                                        border = BorderStroke(1.dp, palette.border),
-                                    )
+                                    Tab.Ideas -> Ideas(ideas, topSpace) { ideas.add(it) }
                                     Tab.Profile -> Profile(displayName, avatar, topSpace, save = {
                                         if (!demoMode && onProfileNameChanged != null) onProfileNameChanged(it) else name = it
                                     }, extras = {
@@ -529,7 +528,7 @@ private fun Chat(messages: List<Pair<Boolean, String>>, topSpace: Dp, send: (Str
 }
 
 @Composable
-internal fun EntryField(label: String, action: String, modifier: Modifier, submit: (String) -> Unit) {
+private fun EntryField(label: String, action: String, modifier: Modifier, submit: (String) -> Unit) {
     var draft by remember { mutableStateOf("") }
     Row(
         modifier,
@@ -586,6 +585,22 @@ private fun Tasks(tasks: List<Pair<String, Boolean>>, topSpace: Dp, add: (String
             }
         }
         EntryField("новая задача", "добавить", Modifier.padding(horizontal = 24.dp), add)
+    }
+}
+
+@Composable
+private fun Ideas(ideas: List<String>, topSpace: Dp, add: (String) -> Unit) {
+    val palette = LocalPalette.current
+    Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topSpace, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (ideas.isEmpty()) item { Text("пока нет идей", color = palette.label) }
+            items(ideas) { idea -> ProfileSection(null) { Text(idea) } }
+        }
+        EntryField("новая идея", "добавить", Modifier.padding(horizontal = 24.dp), add)
     }
 }
 
