@@ -4,11 +4,13 @@ import android.Manifest
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
 import android.location.Location
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup.LayoutParams
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -32,13 +34,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -50,22 +52,27 @@ import com.mapbox.common.SettingsServiceFactory
 import com.mapbox.common.SettingsServiceStorageType
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
+import com.mapbox.maps.ImageHolder
 import com.mapbox.maps.MapInitOptions
 import com.mapbox.maps.MapView
+import com.mapbox.maps.ViewAnnotationAnchor
+import com.mapbox.maps.plugin.LocationPuck2D
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
 import com.mapbox.maps.plugin.animation.flyTo
 import com.mapbox.maps.plugin.attribution.attribution
 import com.mapbox.maps.plugin.compass.compass
 import com.mapbox.maps.plugin.locationcomponent.OnIndicatorPositionChangedListener
-import com.mapbox.maps.plugin.locationcomponent.createDefault2DPuck
 import com.mapbox.maps.plugin.locationcomponent.location
 import com.mapbox.maps.plugin.logo.logo
 import com.mapbox.maps.plugin.scalebar.scalebar
+import com.mapbox.maps.viewannotation.ViewAnnotationUpdateMode
+import com.mapbox.maps.viewannotation.annotationAnchor
+import com.mapbox.maps.viewannotation.geometry
+import com.mapbox.maps.viewannotation.viewAnnotationOptions
 import kotlinx.coroutines.delay
 import together.ui.SquircleShape
 import together.ui.Avatar
 import together.ui.AvatarShape
-import kotlin.math.roundToInt
 
 private fun hasLocationPermission(context: Context): Boolean =
     context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -107,17 +114,6 @@ internal fun AndroidMap(
     var station by remember { mutableStateOf<Point?>(null) }
     var arrivedAt by remember { mutableLongStateOf(0L) }
     var elapsedMinutes by remember { mutableLongStateOf(0L) }
-    var screenPoint by remember { mutableStateOf<Offset?>(null) }
-    DisposableEffect(view) {
-        val map = view?.mapboxMap
-        val subscription = map?.subscribeCameraChanged {
-            position?.let { point ->
-                val pixel = map.pixelForCoordinate(point)
-                screenPoint = Offset(pixel.x.toFloat(), pixel.y.toFloat())
-            }
-        }
-        onDispose { subscription?.cancel() }
-    }
     LaunchedEffect(arrivedAt, active, foreground) {
         while (arrivedAt != 0L && active && foreground) {
             elapsedMinutes = (SystemClock.elapsedRealtime() - arrivedAt) / 60_000
@@ -195,7 +191,14 @@ internal fun AndroidMap(
                     attribution.position = Gravity.BOTTOM or Gravity.END
                     compass.enabled = false
                     scalebar.enabled = false
-                    location.locationPuck = createDefault2DPuck(withBearing = false)
+                    viewAnnotationManager.setViewAnnotationUpdateMode(ViewAnnotationUpdateMode.MAP_SYNCHRONIZED)
+                    // Keep the location provider active while the avatar replaces the default puck.
+                    val transparent = ImageHolder.from(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888))
+                    location.locationPuck = LocationPuck2D(
+                        topImage = transparent,
+                        bearingImage = transparent,
+                        shadowImage = transparent,
+                    )
                     location.addOnIndicatorPositionChangedListener(OnIndicatorPositionChangedListener { point ->
                         if (!isActive || !foreground || !permitted) return@OnIndicatorPositionChangedListener
                         position = point
@@ -211,8 +214,6 @@ internal fun AndroidMap(
                             arrivedAt = SystemClock.elapsedRealtime()
                             elapsedMinutes = 0L
                         }
-                        val pixel = mapboxMap.pixelForCoordinate(point)
-                        screenPoint = Offset(pixel.x.toFloat(), pixel.y.toFloat())
                         if (awaitingFix) {
                             centerOnLocation(point)
                             awaitingFix = false
@@ -242,31 +243,10 @@ internal fun AndroidMap(
             },
         )
 
-        val marker = screenPoint
-        if (active && foreground && permitted && !demo && position != null &&
-            marker != null && marker.x.isFinite() && marker.y.isFinite()
-        ) {
-            val horizontalOffset = with(density) { 46.dp.roundToPx() }
-            val verticalOffset = with(density) { 22.dp.roundToPx() }
-            Column(
-                Modifier.offset { IntOffset(marker.x.roundToInt() - horizontalOffset, marker.y.roundToInt() - verticalOffset) }
-                    .width(92.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Surface(
-                    shape = AvatarShape,
-                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
-                    shadowElevation = 2.dp,
-                ) { Avatar(name, avatar, Modifier.size(44.dp)) }
-                Surface(shape = SquircleShape(9.dp), shadowElevation = 2.dp) {
-                    val time = if (elapsedMinutes < 1) "< 1 мин"
-                    else if (elapsedMinutes < 60) "$elapsedMinutes мин"
-                    else "${elapsedMinutes / 60} ч ${elapsedMinutes % 60} мин"
-                    Text(time, Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall)
-                }
-            }
+        val map = view
+        val point = position
+        if (active && foreground && permitted && !demo && map != null && point != null) {
+            MapLocationMarker(map, point, name, avatar, elapsedMinutes)
         }
 
         if (active && !demo) Column(
@@ -316,6 +296,66 @@ internal fun AndroidMap(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MapLocationMarker(map: MapView, point: Point, name: String, avatar: ImageBitmap?, minutes: Long) {
+    val parent = rememberCompositionContext()
+    val currentName by rememberUpdatedState(name)
+    val currentAvatar by rememberUpdatedState(avatar)
+    val currentMinutes by rememberUpdatedState(minutes)
+    val anchorOffset = with(LocalDensity.current) { 22.dp.toPx().toDouble() }
+    val marker = remember(map, parent) {
+        ComposeView(map.context).apply {
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+            // Ask Mapbox to attach the ComposeView before measuring it.
+            setTag(com.mapbox.maps.R.id.composeView, true)
+            setParentCompositionContext(parent)
+            setContent { LocationMarkerContent(currentName, currentAvatar, currentMinutes) }
+        }
+    }
+
+    val manager = map.viewAnnotationManager
+    DisposableEffect(manager, marker, anchorOffset) {
+        manager.addViewAnnotation(marker, viewAnnotationOptions {
+            geometry(point)
+            allowOverlap(true)
+            allowOverlapWithPuck(true)
+            annotationAnchor {
+                anchor(ViewAnnotationAnchor.TOP)
+                offsetY(anchorOffset)
+            }
+        })
+        onDispose {
+            manager.removeViewAnnotation(marker)
+            marker.disposeComposition()
+        }
+    }
+    LaunchedEffect(manager, marker, point) {
+        manager.updateViewAnnotation(marker, viewAnnotationOptions { geometry(point) })
+    }
+}
+
+@Composable
+private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, minutes: Long) {
+    Column(
+        modifier = Modifier.width(92.dp).semantics { contentDescription = "моя метка на карте" },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Surface(
+            shape = AvatarShape,
+            border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+            shadowElevation = 2.dp,
+        ) { Avatar(name, avatar, Modifier.size(44.dp)) }
+        Surface(shape = SquircleShape(9.dp), shadowElevation = 2.dp) {
+            val time = if (minutes < 1) "< 1 мин"
+            else if (minutes < 60) "$minutes мин"
+            else "${minutes / 60} ч ${minutes % 60} мин"
+            Text(time, Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall)
         }
     }
 }
