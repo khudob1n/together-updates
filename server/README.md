@@ -39,6 +39,8 @@ pnpm test
 | --- | --- | --- |
 | `POST /v1/auth/start` | `email` | Срок кода 10 минут, повторная отправка через минуту |
 | `POST /v1/auth/verify` | `email`, шестизначный `code`, необязательные `device_name` и ранее выданный `device_id` | `user`, `access_token`, `device_id`, `expires_at` |
+| `POST /v1/auth/telegram/exchange` | `poll_token` из начала входа через Telegram | После подтверждения возвращает сессию существующего пользователя или состояние `registration_required` и имя для формы |
+| `POST /v1/auth/telegram/register` | Подтверждённый `poll_token`, `name`, `gender` (`female`, `male`, `other`), `birth_date` (`ГГГГ-ММ-ДД`) | Создаёт аккаунт и возвращает сессию. Подтверждение Telegram действует 15 минут. Дата рождения и пол хранятся отдельно от данных, доступных партнёру |
 | `GET /v1/me` | | Профиль, текущее устройство и список устройств |
 | `PATCH /v1/me` | `name`, `avatar_url` по отдельности или вместе | Профиль. Укажите `null`, чтобы убрать аватар |
 | `DELETE /v1/me/sessions` | `device_id` | Отзывает сессии устройства и закрывает его сокеты |

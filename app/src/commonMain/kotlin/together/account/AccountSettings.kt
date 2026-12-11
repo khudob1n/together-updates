@@ -2,18 +2,8 @@
 
 package together.account
 
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
@@ -31,14 +21,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -46,7 +32,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -211,78 +196,6 @@ internal fun AccountSettings(account: Account) {
                 colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
                 onClick = { scope.launch { account.signOut() } },
             ) { Text("выйти") }
-        }
-    }
-}
-
-@Composable
-internal fun AccountSignIn(
-    account: Account,
-    openTelegram: (suspend (String) -> String?)?,
-    onDemo: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val browser = LocalUriHandler.current
-    val incomingInvite by pendingInvitation.collectAsState()
-    var signIn by remember { mutableStateOf<Job?>(null) }
-    val demoHold = remember { mutableStateOf(false) }
-    val enterDemo by rememberUpdatedState(onDemo)
-
-    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
-        Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("together", style = MaterialTheme.typography.displaySmall)
-            if (account.hasStoredSession) {
-                val status = account.message ?: "Проверяем вход…"
-                Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                if (!account.busy && account.message != null) {
-                    FilledTonalButton(onClick = { scope.launch { account.refresh() } }) {
-                        Text("повторить")
-                    }
-                }
-            } else {
-                Text(
-                    if (incomingInvite != null) "Войдите, чтобы принять приглашение."
-                    else "Войдите, чтобы открыть Together."
-                )
-                Button(
-                    modifier = Modifier.pointerInput(account.busy) {
-                        if (account.busy) return@pointerInput
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            demoHold.value = false
-                            val released = withTimeoutOrNull(5_000L) {
-                                waitForUpOrCancellation(PointerEventPass.Initial)
-                                true
-                            }
-                            if (released == null) {
-                                demoHold.value = true
-                                enterDemo()
-                            }
-                        }
-                    },
-                    enabled = !account.busy,
-                    onClick = {
-                        if (!demoHold.value) {
-                            signIn = scope.launch { account.signInWithTelegram(browser::openUri, openTelegram) }
-                        }
-                    },
-                ) { Text("войти через Telegram") }
-                if (openTelegram != null && !account.busy) {
-                    TextButton(onClick = {
-                        signIn = scope.launch { account.signInWithTelegram(browser::openUri, null) }
-                    }) { Text("войти в браузере") }
-                }
-                if (signIn?.isActive == true && account.busy) {
-                    TextButton(onClick = { signIn?.cancel() }) { Text("отмена") }
-                }
-                (account.message ?: if (account.busy) "подключаемся…" else null)?.let {
-                    Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                }
-            }
         }
     }
 }

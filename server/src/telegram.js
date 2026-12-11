@@ -24,6 +24,20 @@ function telegramPicture(value) {
 const random = () => randomBytes(32).toString('base64url')
 const digest = value => createHash('sha256').update(value).digest('base64url')
 const validToken = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value)
+const registrationLifetime = 15 * 60_000
+const genders = new Set(['male', 'female', 'other'])
+
+function registrationDetails(input) {
+  const name = typeof input.name === 'string' ? input.name.trim() : ''
+  requireThat(name.length > 0 && name.length <= 100, 400, 'invalid_name')
+  requireThat(genders.has(input.gender), 400, 'invalid_gender')
+  const birthDate = input.birth_date
+  requireThat(typeof birthDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(birthDate), 400, 'invalid_birth_date')
+  const timestamp = Date.parse(birthDate)
+  requireThat(Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === birthDate &&
+    birthDate >= '1900-01-01' && birthDate <= new Date().toISOString().slice(0, 10), 400, 'invalid_birth_date')
+  return { name, gender: input.gender, birthDate }
+}
 
 export function createTelegramAuth({ sql, transaction, issueSession, env }) {
   const clientId = env.TELEGRAM_CLIENT_ID
@@ -100,8 +114,13 @@ export function createTelegramAuth({ sql, transaction, issueSession, env }) {
       const email = identity + '@telegram.together.invalid'
       const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 100) : null
       transaction(() => {
+        const now = Date.now()
+        const verified = sql.exec(`
+          UPDATE telegram_logins SET email = ?, name = ?, expires_at = ?
+          WHERE state_hash = ? AND expires_at > ?
+        `, email, name, now + registrationLifetime, stateHash, now)
+        requireThat(verified.rowsWritten === 1, 400, 'invalid_login')
         sql.exec('INSERT OR REPLACE INTO telegram_login_photos VALUES (?, ?)', stateHash, telegramPicture(payload.picture))
-        sql.exec('UPDATE telegram_logins SET email = ?, name = ? WHERE state_hash = ?', email, name, stateHash)
       })
     } catch (error) {
       const code = error instanceof ApiError ? error.message : 'telegram_login_failed'
@@ -110,7 +129,7 @@ export function createTelegramAuth({ sql, transaction, issueSession, env }) {
     }
   }
 
-  function exchange(token) {
+  function withLogin(token, operation) {
     requireThat(enabled && validToken(token), 400, 'invalid_login')
     const pollHash = digest(token)
     return transaction(() => {
@@ -120,13 +139,41 @@ export function createTelegramAuth({ sql, transaction, issueSession, env }) {
         WHERE poll_hash = ? AND expires_at > ?
       `, pollHash, Date.now()).toArray()[0]
       requireThat(login, 400, 'invalid_login')
-      if (login.failure) return { state: 'failed', error: login.failure }
-      if (!login.email) return { state: 'pending' }
-      sql.exec('DELETE FROM telegram_logins WHERE poll_hash = ?', pollHash)
-      return { state: 'complete', ...issueSession(login.email, 'Телефон', undefined, login.name, login.has_photo ? login.url : undefined) }
+      return operation(login, pollHash)
     })
   }
-  return { start, complete, exchange }
+
+  function signIn(login, pollHash, name = login.name) {
+    const session = issueSession(login.email, 'Телефон', undefined, name, login.has_photo ? login.url : undefined)
+    sql.exec('DELETE FROM telegram_logins WHERE poll_hash = ?', pollHash)
+    return { state: 'complete', ...session }
+  }
+
+  function accountExists(email) {
+    return sql.exec('SELECT 1 FROM users WHERE email = ?', email).toArray().length > 0
+  }
+
+  function exchange(token) {
+    return withLogin(token, (login, pollHash) => {
+      if (login.failure) return { state: 'failed', error: login.failure }
+      if (!login.email) return { state: 'pending' }
+      if (!accountExists(login.email)) return { state: 'registration_required', name: login.name }
+      return signIn(login, pollHash)
+    })
+  }
+
+  function register(input) {
+    return withLogin(input.poll_token, (login, pollHash) => {
+      requireThat(login.email && !login.failure, 400, 'invalid_login')
+      if (accountExists(login.email)) return signIn(login, pollHash)
+      const { name, gender, birthDate } = registrationDetails(input)
+      const session = signIn(login, pollHash, name)
+      sql.exec('INSERT INTO user_registration (user_id, gender, birth_date) VALUES (?, ?, ?)',
+        session.user.id, gender, birthDate)
+      return session
+    })
+  }
+  return { start, complete, exchange, register }
 }
 
 export const telegramSchema = `

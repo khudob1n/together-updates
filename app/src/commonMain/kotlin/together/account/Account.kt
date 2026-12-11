@@ -22,6 +22,8 @@ import kotlin.time.TimeSource
 
 internal data class PairInvitation(val url: String, val code: String?, val codeExpiresAt: Instant?)
 
+internal class TelegramRegistration(val suggestedName: String, val pollToken: String)
+
 internal class Account(
     private val api: TogetherApi,
     private val saveSession: (String?) -> Unit,
@@ -40,6 +42,8 @@ internal class Account(
     var busy by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
+        private set
+    var registration by mutableStateOf<TelegramRegistration?>(null)
         private set
     private var session by mutableStateOf<String?>(null)
     val hasStoredSession get() = session != null
@@ -106,11 +110,12 @@ internal class Account(
                 message = "Подтвердите вход в Telegram."
                 val code = openTelegram(url)
                 if (code != null) {
+                    val pollToken = requireNotNull(nativeLogin.text("poll_token"))
                     val reply = api.request("auth/telegram/android/complete", HttpMethod.Post, body = buildJsonObject {
-                        put("poll_token", requireNotNull(nativeLogin.text("poll_token")))
+                        put("poll_token", pollToken)
                         put("code", code)
                     })
-                    finishSignIn(reply)
+                    check(handleTelegramReply(reply, pollToken))
                     return@perform
                 }
             }
@@ -126,21 +131,45 @@ internal class Account(
             val reply = api.request("auth/telegram/exchange", HttpMethod.Post, body = buildJsonObject {
                 put("poll_token", pollToken)
             })
-            when (reply.text("state")) {
-                "complete" -> {
-                    finishSignIn(reply)
-                    return@perform
-                }
-                "failed" -> throw ApiFailure(403, reply.text("error") ?: "telegram_login_failed")
-                "pending" -> Unit
-                else -> error("Unexpected authentication state")
-            }
+            if (handleTelegramReply(reply, pollToken)) return@perform
         }
         message = "Время входа истекло. Попробуйте ещё раз."
     }
 
+    private suspend fun handleTelegramReply(reply: JsonObject, pollToken: String): Boolean {
+        when (reply.text("state")) {
+            "complete" -> finishSignIn(reply)
+            "registration_required" -> {
+                registration = TelegramRegistration(reply.text("name").orEmpty(), pollToken)
+                message = null
+            }
+            "failed" -> throw ApiFailure(403, reply.text("error") ?: "telegram_login_failed")
+            "pending" -> return false
+            else -> error("Unexpected authentication state")
+        }
+        return true
+    }
+
+    suspend fun register(name: String, gender: String, birthDate: String) = perform {
+        val pending = registration ?: return@perform
+        val reply = api.request("auth/telegram/register", HttpMethod.Post, body = buildJsonObject {
+            put("poll_token", pending.pollToken)
+            put("name", name.trim())
+            put("gender", gender)
+            put("birth_date", birthDate)
+        })
+        finishSignIn(reply)
+    }
+
+    fun cancelRegistration() {
+        if (busy) return
+        registration = null
+        message = null
+    }
+
     private suspend fun finishSignIn(reply: JsonObject) {
         val token = requireNotNull(reply.text("access_token"))
+        registration = null
         saveSession(token)
         session = token
         applyProfile(reply)
@@ -305,11 +334,15 @@ internal class Account(
             throw error
         } catch (error: ApiFailure) {
             if (error.status == 401 && session != null) clearSession()
+            if (error.code == "invalid_login") registration = null
             message = when (error.code) {
                 "telegram_unconfigured" -> "Вход через Telegram пока не настроен."
                 "telegram_cancelled" -> "Вход через Telegram отменён."
                 "telegram_login_failed" -> "Не удалось подтвердить вход через Telegram."
                 "invalid_login" -> "Время входа истекло. Попробуйте ещё раз."
+                "invalid_name" -> "Введите имя длиной до 100 символов."
+                "invalid_gender" -> "Выберите пол."
+                "invalid_birth_date" -> "Укажите корректную дату рождения."
                 "resend_too_soon", "rate_limited" -> "Подождите немного и попробуйте снова."
                 "service_unconfigured" -> "Вход сейчас недоступен."
                 "invalid_invite" -> "Введите 6 цифр или вставьте ссылку-приглашение."

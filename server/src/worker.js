@@ -157,6 +157,10 @@ export class TogetherPair extends DurableObject {
         const { poll_token } = await readJson(request)
         return json(this.telegram.exchange(poll_token))
       }
+      if (request.method === 'POST' && path === '/v1/auth/telegram/register') {
+        this.limit('telegram-register:' + identity.address, 15, 15 * 60_000)
+        return json(this.telegram.register(await readJson(request)))
+      }
       if (request.method === 'GET' && path === '/v1/auth/telegram/callback') {
         try {
           await this.telegram.complete(url.searchParams.get('state'), url.searchParams.get('code'))

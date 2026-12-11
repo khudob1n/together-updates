@@ -48,7 +48,7 @@ import androidx.compose.ui.unit.dp
 import together.ui.SquircleShape
 
 @Composable
-internal expect fun IdeaFolderBackHandler(enabled: Boolean, onBack: () -> Unit)
+internal expect fun ScreenBackHandler(enabled: Boolean, onBack: () -> Unit)
 
 @Composable
 internal fun Ideas(
@@ -79,7 +79,7 @@ internal fun Ideas(
         localFolders = updated
     }
 
-    IdeaFolderBackHandler(enabled = folder != null && !creating && !deleting) { onFolderChange(null) }
+    ScreenBackHandler(enabled = folder != null && !creating && !deleting) { onFolderChange(null) }
     if (folder == null) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(126.dp),
@@ -157,14 +157,23 @@ internal fun Ideas(
     }
 }
 
+internal enum class HeaderGlyph { Back, AddFolder, Confirm }
+
 @Composable
-internal fun IdeaHeaderButton(modifier: Modifier, back: Boolean, dark: Boolean, onClick: () -> Unit) {
+internal fun HeaderActionButton(
+    modifier: Modifier,
+    glyph: HeaderGlyph,
+    label: String,
+    dark: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val tint = if (dark) lerp(colors.primary, colors.onPrimary, .38f) else colors.primary
-    val label = if (back) "назад к папкам" else "новая папка"
-    val mirrorArrow = back && LocalLayoutDirection.current == LayoutDirection.Rtl
+    val mirrorArrow = glyph == HeaderGlyph.Back && LocalLayoutDirection.current == LayoutDirection.Rtl
     Surface(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.size(48.dp).semantics {
             contentDescription = label
             role = Role.Button
@@ -177,31 +186,40 @@ internal fun IdeaHeaderButton(modifier: Modifier, back: Boolean, dark: Boolean, 
                 scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
                     scale(scaleX = if (mirrorArrow) -1f else 1f, scaleY = 1f, pivot = Offset(12f, 12f)) {
                         val icon = Path().apply {
-                            if (back) {
-                                moveTo(11f, 5f)
-                                lineTo(4f, 12f)
-                                lineTo(11f, 19f)
-                                moveTo(4f, 12f)
-                                lineTo(20f, 12f)
-                            } else {
-                                moveTo(4f, 5f)
-                                lineTo(9f, 5f)
-                                lineTo(12f, 8f)
-                                lineTo(20f, 8f)
-                                quadraticTo(22f, 8f, 22f, 10f)
-                                lineTo(22f, 18f)
-                                quadraticTo(22f, 20f, 20f, 20f)
-                                lineTo(4f, 20f)
-                                quadraticTo(2f, 20f, 2f, 18f)
-                                lineTo(2f, 7f)
-                                quadraticTo(2f, 5f, 4f, 5f)
-                                moveTo(12f, 11.5f)
-                                lineTo(12f, 16.5f)
-                                moveTo(9.5f, 14f)
-                                lineTo(14.5f, 14f)
+                            when (glyph) {
+                                HeaderGlyph.Back -> {
+                                    moveTo(11f, 5f)
+                                    lineTo(4f, 12f)
+                                    lineTo(11f, 19f)
+                                    moveTo(4f, 12f)
+                                    lineTo(20f, 12f)
+                                }
+                                HeaderGlyph.AddFolder -> {
+                                    moveTo(4f, 5f)
+                                    lineTo(9f, 5f)
+                                    lineTo(12f, 8f)
+                                    lineTo(20f, 8f)
+                                    quadraticTo(22f, 8f, 22f, 10f)
+                                    lineTo(22f, 18f)
+                                    quadraticTo(22f, 20f, 20f, 20f)
+                                    lineTo(4f, 20f)
+                                    quadraticTo(2f, 20f, 2f, 18f)
+                                    lineTo(2f, 7f)
+                                    quadraticTo(2f, 5f, 4f, 5f)
+                                    moveTo(12f, 11.5f)
+                                    lineTo(12f, 16.5f)
+                                    moveTo(9.5f, 14f)
+                                    lineTo(14.5f, 14f)
+                                }
+                                HeaderGlyph.Confirm -> {
+                                    moveTo(5f, 12f)
+                                    lineTo(10f, 17f)
+                                    lineTo(19f, 7f)
+                                }
                             }
                         }
-                        drawPath(icon, tint, style = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        drawPath(icon, if (enabled) tint else colors.onSurfaceVariant.copy(alpha = .45f),
+                            style = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
                 }
             }

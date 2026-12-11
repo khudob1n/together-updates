@@ -250,7 +250,7 @@ internal fun TogetherApp(
         MaterialTheme(colorScheme = palette.colors(), typography = togetherTypography()) {
             Surface(color = palette.background, contentColor = palette.ink) {
                 if (account.signedInEmail == null && !demoMode) {
-                    AccountSignIn(account, openTelegram) { demoMode = true }
+                    AccountSignIn(account, openTelegram, appearance.dark) { demoMode = true }
                     return@Surface
                 }
                 val ideasAccountKey = account.signedInEmail.takeUnless { demoMode } ?: "demo"
@@ -531,12 +531,13 @@ internal fun TogetherApp(
                                 }
                                 if (screen == Tab.Ideas && tab == Tab.Ideas) {
                                     val back = openIdeaFolder != null
-                                    IdeaHeaderButton(
+                                    HeaderActionButton(
                                         modifier = Modifier
                                             .align(if (back) Alignment.CenterStart else Alignment.CenterEnd)
                                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                                             .padding(horizontal = 24.dp),
-                                        back = back,
+                                        glyph = if (back) HeaderGlyph.Back else HeaderGlyph.AddFolder,
+                                        label = if (back) "назад к папкам" else "новая папка",
                                         dark = appearance.dark,
                                         onClick = {
                                             if (back) openIdeaFolder = null else creatingIdeaFolder = true

@@ -8,7 +8,7 @@ import platform.Foundation.NSUserDefaults
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal actual fun IdeaFolderBackHandler(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
+internal actual fun ScreenBackHandler(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
 
 @Composable
 internal actual fun rememberIdeaFolderStorage(): IdeaFolderStorage = remember {

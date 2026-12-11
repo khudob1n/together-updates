@@ -2,6 +2,11 @@ export const schema = `
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT, avatar_url TEXT
     );
+    CREATE TABLE IF NOT EXISTS user_registration (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      gender TEXT NOT NULL CHECK (gender IN ('male', 'female', 'other')),
+      birth_date TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS devices (
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL
     );
