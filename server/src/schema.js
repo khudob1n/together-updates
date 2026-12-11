@@ -30,6 +30,13 @@ export const schema = `
       pair_id TEXT NOT NULL UNIQUE REFERENCES pairs(id), expires_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS demo_expiry ON demo_sessions(expires_at);
+    CREATE TABLE IF NOT EXISTS pair_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, pair_id TEXT NOT NULL REFERENCES pairs(id),
+      author_id TEXT NOT NULL REFERENCES users(id), request_id TEXT NOT NULL,
+      kind TEXT NOT NULL, text TEXT NOT NULL, folder_id INTEGER, done INTEGER NOT NULL DEFAULT 0,
+      deleted INTEGER NOT NULL DEFAULT 0, UNIQUE(pair_id, author_id, request_id)
+    );
+    CREATE INDEX IF NOT EXISTS pair_entries_visible ON pair_entries(pair_id, deleted, id);
     CREATE TABLE IF NOT EXISTS location_settings (
       pair_id TEXT NOT NULL, user_id TEXT NOT NULL, enabled_at INTEGER NOT NULL,
       last_captured_at INTEGER,

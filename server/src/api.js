@@ -245,6 +245,7 @@ export function createApi({
   function endPair(pairId) {
     transaction(() => {
       const time = now()
+      run('DELETE FROM pair_entries WHERE pair_id = ?', pairId)
       run('DELETE FROM latest_locations WHERE pair_id = ?', pairId)
       run('DELETE FROM location_settings WHERE pair_id = ?', pairId)
       const demo = get('SELECT user_id FROM demo_sessions WHERE pair_id = ?', pairId)
@@ -283,10 +284,97 @@ export function createApi({
     return demo
   }
 
+  function contentState(pairId, userId) {
+    const content = { pair_id: pairId, messages: [], tasks: [], folders: [] }
+    if (!pairId) return content
+    const folders = new Map()
+    const rows = all(`SELECT id, kind, text, author_id, done, folder_id FROM pair_entries
+      WHERE pair_id = ? AND deleted = 0 ORDER BY id`, pairId)
+    for (const row of rows) {
+      switch (row.kind) {
+        case 'message':
+          content.messages.push({ id: row.id, text: row.text, mine: row.author_id === userId })
+          break
+        case 'task':
+          content.tasks.push({ id: row.id, text: row.text, done: Boolean(row.done) })
+          break
+        case 'folder': {
+          const folder = { id: row.id, name: row.text, ideas: [] }
+          folders.set(row.id, folder)
+          content.folders.push(folder)
+          break
+        }
+        case 'idea':
+          folders.get(row.folder_id)?.ideas.push(row.text)
+          break
+      }
+    }
+    return content
+  }
+
+  function editContent(pairId, userId, input) {
+    requireThat(input.pair_id === pairId, 409, 'pair_changed')
+    limit('content:' + userId, 120, minute)
+    const { action, id } = input
+    transaction(() => {
+      if (action === 'task.set') {
+        requireThat(typeof input.done === 'boolean' && Number.isSafeInteger(id), 400, 'invalid_action')
+        requireThat(get("SELECT id FROM pair_entries WHERE pair_id=? AND id=? AND kind='task' AND deleted=0", pairId, id),
+          404, 'entry_missing')
+        run('UPDATE pair_entries SET done=? WHERE pair_id=? AND id=?', Number(input.done), pairId, id)
+        return
+      }
+      if (action === 'folder.remove') {
+        requireThat(Number.isSafeInteger(id), 400, 'invalid_action')
+        requireThat(get("SELECT id FROM pair_entries WHERE pair_id=? AND id=? AND kind='folder'", pairId, id), 404, 'entry_missing')
+        run('UPDATE pair_entries SET deleted=1 WHERE pair_id=? AND (id=? OR folder_id=?)', pairId, id, id)
+        return
+      }
+      const kinds = { 'message.add': 'message', 'task.add': 'task', 'folder.add': 'folder', 'idea.add': 'idea' }
+      requireThat(Object.hasOwn(kinds, action), 400, 'invalid_action')
+      const kind = kinds[action]
+      const text = shortText(input.text, kind === 'folder' ? 64 : 500)
+      requireThat(typeof input.request_id === 'string' && /^[a-zA-Z0-9-]{16,64}$/.test(input.request_id), 400, 'invalid_request_id')
+      const folderId = kind === 'idea' ? id : null
+      const previous = get('SELECT kind,text,folder_id FROM pair_entries WHERE pair_id=? AND author_id=? AND request_id=?',
+        pairId, userId, input.request_id)
+      if (previous) {
+        requireThat(previous.kind === kind && previous.text === text && previous.folder_id === folderId, 409, 'request_conflict')
+        return
+      }
+      if (kind === 'idea') {
+        requireThat(Number.isSafeInteger(folderId) &&
+          get("SELECT id FROM pair_entries WHERE pair_id=? AND id=? AND kind='folder' AND deleted=0", pairId, folderId),
+          404, 'entry_missing')
+      }
+      run('INSERT INTO pair_entries (pair_id,author_id,request_id,kind,text,folder_id) VALUES (?,?,?,?,?,?)',
+        pairId, userId, input.request_id, kind, text, folderId)
+    })
+  }
+
+  route('GET', '/v1/pair/content', request => {
+    const { user_id } = authenticate(request)
+    return contentState(activePair(user_id)?.pair_id ?? null, user_id)
+  })
+  route('POST', '/v1/pair/content', async (request, read) => {
+    const input = await read()
+    const { user_id } = authenticate(request)
+    const { pair_id } = requirePair(user_id)
+    editContent(pair_id, user_id, input)
+    return contentState(pair_id, user_id)
+  })
+  route('POST', '/v1/demo/content', async (request, read) => {
+    const input = await read()
+    const demo = demoSession(request)
+    editContent(demo.pair_id, demo.user_id, input)
+    return demoState(demo)
+  })
+
   function demoState(demo) {
     return {
       name: get('SELECT name FROM users WHERE id = ?', demo.user_id).name,
       expires_at: iso(demo.expires_at),
+      content: contentState(demo.pair_id, demo.user_id),
       location: locationStatus(demo.pair_id, demo.user_id)
     }
   }

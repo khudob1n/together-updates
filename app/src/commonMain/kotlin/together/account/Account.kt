@@ -157,6 +157,18 @@ internal class Account(
         if (pair != null) invitation = null
     }
 
+    suspend fun requestContent(command: JsonObject? = null): JsonObject {
+        val token = session ?: throw ApiFailure(401, "unauthorized")
+        val response = try {
+            api.request("pair/content", if (command == null) HttpMethod.Get else HttpMethod.Post, token, command)
+        } catch (error: ApiFailure) {
+            if (error.status == 401 && session == token) clearSession()
+            throw error
+        }
+        if (session != token) throw ApiFailure(401, "unauthorized")
+        return response
+    }
+
     suspend fun readMapPartner(): MapPartner {
         val token = session ?: return MapPartner()
         val snapshot = api.request("pair/state", session = token)

@@ -16,6 +16,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import together.account.PairContentStore
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +53,7 @@ internal expect fun IdeaFolderBackHandler(enabled: Boolean, onBack: () -> Unit)
 
 @Composable
 internal fun Ideas(
+    shared: PairContentStore?,
     accountKey: String,
     openFolderId: Long?,
     onFolderChange: (Long?) -> Unit,
@@ -58,13 +63,20 @@ internal fun Ideas(
     border: BorderStroke,
 ) {
     val storage = rememberIdeaFolderStorage()
-    var folders by remember(storage, accountKey) { mutableStateOf(storage.load(accountKey)) }
+    var localFolders by remember(storage, accountKey) { mutableStateOf(storage.load(accountKey)) }
     var deleting by rememberSaveable(accountKey) { mutableStateOf(false) }
+    val folders = shared?.data?.folders.orEmpty() + localFolders
+    val pairId = shared?.data?.pairId
+    val scope = rememberCoroutineScope()
     val folder = folders.firstOrNull { it.id == openFolderId }
+
+    LaunchedEffect(openFolderId, folder?.id) {
+        if (openFolderId != null && folder == null) onFolderChange(null)
+    }
 
     fun save(updated: List<IdeaFolder>) {
         storage.save(accountKey, updated)
-        folders = updated
+        localFolders = updated
     }
 
     IdeaFolderBackHandler(enabled = folder != null && !creating && !deleting) { onFolderChange(null) }
@@ -82,7 +94,7 @@ internal fun Ideas(
                 }
             }
             items(folders, key = { it.id }) { item ->
-                FolderCard(item, border) { onFolderChange(item.id) }
+                FolderCard(item, border, showOwnership = pairId != null) { onFolderChange(item.id) }
             }
         }
     } else {
@@ -106,16 +118,25 @@ internal fun Ideas(
                 items(folder.ideas) { idea -> ProfileSection(null) { Text(idea) } }
             }
             EntryField("новая идея", "добавить", Modifier.padding(horizontal = 24.dp)) { idea ->
-                save(folders.map { if (it.id == folder.id) it.copy(ideas = it.ideas + idea) else it })
+                if (folder.id < 0 && shared != null && pairId != null) {
+                    shared.edit(pairId, "idea.add", idea, -folder.id)
+                } else {
+                    save(localFolders.map { if (it.id == folder.id) it.copy(ideas = it.ideas + idea) else it })
+                    true
+                }
             }
         }
     }
 
     if (creating) {
-        FolderNameDialog(onDismiss = onCreateDismiss) { name ->
-            val id = (folders.maxOfOrNull { it.id } ?: 0) + 1
-            save(folders + IdeaFolder(id, name, emptyList()))
-            onCreateDismiss()
+        FolderNameDialog(onDismiss = onCreateDismiss, saving = shared?.saving == true) { name ->
+            if (shared != null && pairId != null) {
+                scope.launch { if (shared.edit(pairId, "folder.add", name)) onCreateDismiss() }
+            } else {
+                val id = (localFolders.maxOfOrNull { it.id } ?: 0) + 1
+                save(localFolders + IdeaFolder(id, name, emptyList()))
+                onCreateDismiss()
+            }
         }
     }
     if (deleting && folder != null) {
@@ -127,9 +148,13 @@ internal fun Ideas(
             dismissButton = { TextButton(onClick = { deleting = false }) { Text("отмена") } },
             confirmButton = {
                 TextButton(onClick = {
-                    save(folders.filterNot { it.id == folder.id })
-                    onFolderChange(null)
-                    deleting = false
+                    scope.launch {
+                        if (folder.id < 0 && shared != null && pairId != null) {
+                            if (!shared.edit(pairId, "folder.remove", id = -folder.id)) return@launch
+                        } else save(localFolders.filterNot { it.id == folder.id })
+                        onFolderChange(null)
+                        deleting = false
+                    }
                 }) { Text("удалить", color = MaterialTheme.colorScheme.error) }
             },
         )
@@ -190,7 +215,7 @@ internal fun IdeaHeaderButton(modifier: Modifier, back: Boolean, dark: Boolean, 
 }
 
 @Composable
-private fun FolderNameDialog(onDismiss: () -> Unit, create: (String) -> Unit) {
+private fun FolderNameDialog(onDismiss: () -> Unit, saving: Boolean, create: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -208,7 +233,7 @@ private fun FolderNameDialog(onDismiss: () -> Unit, create: (String) -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("отмена") } },
         confirmButton = {
-            Button(enabled = name.isNotBlank(), shape = ControlShape, onClick = { create(name.trim()) }) {
+            Button(enabled = !saving && name.isNotBlank(), shape = ControlShape, onClick = { create(name.trim()) }) {
                 Text("создать")
             }
         },
@@ -216,7 +241,7 @@ private fun FolderNameDialog(onDismiss: () -> Unit, create: (String) -> Unit) {
 }
 
 @Composable
-private fun FolderCard(folder: IdeaFolder, border: BorderStroke, open: () -> Unit) {
+private fun FolderCard(folder: IdeaFolder, border: BorderStroke, showOwnership: Boolean, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = open,
@@ -252,7 +277,13 @@ private fun FolderCard(folder: IdeaFolder, border: BorderStroke, open: () -> Uni
                 folder.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            Text(ideaCount(folder.ideas.size), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            val count = ideaCount(folder.ideas.size)
+            val detail = when {
+                !showOwnership -> count
+                folder.id < 0 -> "общая · $count"
+                else -> "на устройстве · $count"
+            }
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }
 }

@@ -80,6 +80,8 @@ import together.ui.Avatar
 import together.ui.rememberAvatar
 import together.ui.accentIconTint
 import together.ui.togetherTypography
+import kotlinx.coroutines.launch
+import together.account.rememberPairContent
 import together.account.MapPartner
 import together.account.PartnerMapPoint
 import together.account.rememberMapPartner
@@ -184,12 +186,12 @@ internal fun TogetherApp(
     var name by remember(demoMode) { mutableStateOf(if (demoMode) "демо" else "анна") }
     val displayName = if (demoMode) name else profileName ?: name
     val avatar = rememberAvatar(account.avatarUrl.takeUnless { demoMode })
-    val messages = remember(demoMode) {
+    val messages = remember(demoMode, account.signedInEmail) {
         mutableStateListOf<Pair<Boolean, String>>().apply {
             if (demoMode) add(false to "встречаемся в саду у реки в 12:00?")
         }
     }
-    val tasks = remember(demoMode) {
+    val tasks = remember(demoMode, account.signedInEmail) {
         mutableStateListOf<Pair<String, Boolean>>().apply {
             if (demoMode) addAll(listOf("подтвердить место встречи" to true, "собрать корзину для пикника" to false))
         }
@@ -206,6 +208,14 @@ internal fun TogetherApp(
                 val ideasAccountKey = account.signedInEmail.takeUnless { demoMode } ?: "demo"
                 var openIdeaFolder by rememberSaveable(ideasAccountKey) { mutableStateOf<Long?>(null) }
                 var creatingIdeaFolder by rememberSaveable(ideasAccountKey) { mutableStateOf(false) }
+                val content = rememberPairContent(account, !demoMode && tab in listOf(Tab.Chat, Tab.Tasks, Tab.Ideas))
+                val snapshot = content.data.takeUnless { demoMode }
+                val sharedPair = snapshot?.pairId
+                val scope = rememberCoroutineScope()
+                val snackbar = remember { SnackbarHostState() }
+                LaunchedEffect(content.error) {
+                    content.error?.let { snackbar.showSnackbar(it); content.dismissError() }
+                }
                 val tabTransition = updateTransition(tab, label = "Tab change")
                 val mapCover by tabTransition.animateFloat(
                     transitionSpec = { tween(180) },
@@ -246,13 +256,29 @@ internal fun TogetherApp(
                             },
                         ) { screen ->
                             Box(Modifier.fillMaxSize()) {
-                                when (screen) {
-                                    Tab.Chat -> Chat(messages, topSpace) { messages.add(true to it) }
-                                    Tab.Tasks -> Tasks(tasks, topSpace, add = { tasks.add(it to false) }) { index ->
-                                        val (title, checked) = tasks[index]
-                                        tasks[index] = title to !checked
+                                val loading = !demoMode && snapshot == null && screen in listOf(Tab.Chat, Tab.Tasks, Tab.Ideas)
+                                if (loading) {
+                                    CircularProgressIndicator(Modifier.align(Alignment.Center))
+                                } else when (screen) {
+                                    Tab.Chat -> Chat(if (sharedPair != null) snapshot.messages else messages, topSpace) { text ->
+                                        if (sharedPair != null) content.edit(sharedPair, "message.add", text)
+                                        else messages.add(true to text)
+                                    }
+                                    Tab.Tasks -> Tasks(if (sharedPair != null) snapshot.tasks.map { it.text to it.done } else tasks,
+                                        topSpace, add = { text ->
+                                            if (sharedPair != null) content.edit(sharedPair, "task.add", text)
+                                            else tasks.add(text to false)
+                                        }) { index ->
+                                        if (sharedPair != null) {
+                                            val item = snapshot.tasks[index]
+                                            scope.launch { content.edit(sharedPair, "task.set", id = item.id, done = !item.done) }
+                                        } else {
+                                            val (title, checked) = tasks[index]
+                                            tasks[index] = title to !checked
+                                        }
                                     }
                                     Tab.Ideas -> Ideas(
+                                        shared = content.takeIf { sharedPair != null },
                                         accountKey = ideasAccountKey,
                                         openFolderId = openIdeaFolder,
                                         onFolderChange = { openIdeaFolder = it },
@@ -290,6 +316,8 @@ internal fun TogetherApp(
                         }
                         TogetherTabBar(tab) { tab = it }
                     }
+                    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(bottom = 94.dp))
                     if (tab == Tab.Map && (partner.point != null || partner.status != null)) {
                         Box(Modifier.align(Alignment.BottomStart).windowInsetsPadding(WindowInsets.safeDrawing)
                             .padding(start = 16.dp, end = 80.dp, bottom = 132.dp)) {
@@ -516,7 +544,7 @@ private fun TogetherTabBar(selectedTab: Tab, onSelect: (Tab) -> Unit) {
 }
 
 @Composable
-private fun Chat(messages: List<Pair<Boolean, String>>, topSpace: Dp, send: (String) -> Unit) {
+private fun Chat(messages: List<Pair<Boolean, String>>, topSpace: Dp, send: suspend (String) -> Boolean) {
     val palette = LocalPalette.current
     val scroll = rememberLazyListState()
     LaunchedEffect(messages.size) {
@@ -554,7 +582,9 @@ private fun Chat(messages: List<Pair<Boolean, String>>, topSpace: Dp, send: (Str
 }
 
 @Composable
-internal fun EntryField(label: String, action: String, modifier: Modifier, submit: (String) -> Unit) {
+internal fun EntryField(label: String, action: String, modifier: Modifier, submit: suspend (String) -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var sending by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     Row(
         modifier,
@@ -564,24 +594,29 @@ internal fun EntryField(label: String, action: String, modifier: Modifier, submi
         OutlinedTextField(
             value = draft,
             onValueChange = { draft = it.take(500) },
+            enabled = !sending,
             modifier = Modifier.weight(1f),
             label = { Text(label) },
             singleLine = true,
             shape = ControlShape,
         )
         Button(
-            enabled = draft.isNotBlank(),
+            enabled = !sending && draft.isNotBlank(),
             shape = ControlShape,
             onClick = {
-                submit(draft.trim())
-                draft = ""
+                sending = true
+                scope.launch {
+                    try {
+                        if (submit(draft.trim())) draft = ""
+                    } finally { sending = false }
+                }
             },
         ) { Text(action) }
     }
 }
 
 @Composable
-private fun Tasks(tasks: List<Pair<String, Boolean>>, topSpace: Dp, add: (String) -> Unit, toggle: (Int) -> Unit) {
+private fun Tasks(tasks: List<Pair<String, Boolean>>, topSpace: Dp, add: suspend (String) -> Boolean, toggle: (Int) -> Unit) {
     val palette = LocalPalette.current
     Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         LazyColumn(
