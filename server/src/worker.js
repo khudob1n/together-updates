@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { ApiError, createApi, object, requireThat } from './api.js'
+import { ApiError, createApi, locationAreaRetention, object, requireThat } from './api.js'
 import { schema } from './schema.js'
 import { createTelegramAuth, invitePage, telegramSchema } from './telegram.js'
 
@@ -219,12 +219,13 @@ export class TogetherPair extends DurableObject {
       const { expiry: apiExpiry } = this.sql.exec(`
         SELECT MIN(expiry) AS expiry FROM (
           SELECT MIN(expires_at) AS expiry FROM latest_locations
+          UNION ALL SELECT MIN(COALESCE(last_area_fix, observed_at) + ?) FROM location_activity
           UNION ALL SELECT MIN(expires_at) FROM email_codes
           UNION ALL SELECT MIN(expires_at) FROM invites
           UNION ALL SELECT MIN(expires_at) FROM sessions
           UNION ALL SELECT MIN(expires_at) FROM rate_limits
         )
-      `).one()
+      `, locationAreaRetention).one()
       const { expiry: participantExpiry } = this.sql.exec(`
         SELECT MIN(expiry) AS expiry FROM (
           SELECT MIN(expires_at) AS expiry FROM telegram_logins

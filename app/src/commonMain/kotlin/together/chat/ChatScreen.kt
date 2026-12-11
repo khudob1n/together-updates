@@ -859,28 +859,7 @@ internal fun ChatScreen(
             ) {
                 if (active != null) {
                     ComposerButton(ChatGlyph.Close, "отменить запись", enabled = true, onClick = ::cancelRecording)
-                    if (!active.video) {
-                        VoiceRecordingWave(media, active.started != null, recordedSeconds, Modifier.weight(1f))
-                    } else Column(
-                        Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = 4.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            when {
-                                active.started == null -> "включаем камеру…"
-                                active.dual && active.locked -> "запись с двух камер"
-                                active.locked -> "запись видео"
-                                else -> "влево — отменить, вверх — закрепить"
-                            },
-                            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
-                        )
-                        if (active.started != null) {
-                            Text(
-                                "${recordedSeconds / 60}:${(recordedSeconds % 60).toString().padStart(2, '0')}",
-                                style = MaterialTheme.typography.titleMedium, color = colors.error,
-                            )
-                        }
-                    }
+                    RecordingWave(media, active.video, active.started != null, recordedSeconds, Modifier.weight(1f))
                 } else if (editing != null) {
                     ComposerInput(composer.editInput, "сообщение", Modifier.weight(1f), enabled = !disabled)
                 } else {

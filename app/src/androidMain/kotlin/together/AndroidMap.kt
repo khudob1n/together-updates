@@ -4,10 +4,11 @@ import android.Manifest
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.os.Build
-import android.os.SystemClock
 import android.location.Location
+import android.location.LocationManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams
@@ -42,6 +43,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.location.LocationListenerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -52,17 +54,13 @@ import com.mapbox.common.SettingsServiceFactory
 import com.mapbox.common.SettingsServiceStorageType
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
-import com.mapbox.maps.ImageHolder
 import com.mapbox.maps.MapInitOptions
 import com.mapbox.maps.MapView
 import com.mapbox.maps.ViewAnnotationAnchor
-import com.mapbox.maps.plugin.LocationPuck2D
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
 import com.mapbox.maps.plugin.animation.flyTo
 import com.mapbox.maps.plugin.attribution.attribution
 import com.mapbox.maps.plugin.compass.compass
-import com.mapbox.maps.plugin.locationcomponent.OnIndicatorPositionChangedListener
-import com.mapbox.maps.plugin.locationcomponent.location
 import com.mapbox.maps.plugin.logo.logo
 import com.mapbox.maps.plugin.scalebar.scalebar
 import com.mapbox.maps.viewannotation.ViewAnnotationUpdateMode
@@ -74,7 +72,9 @@ import together.ui.SquircleShape
 import together.ui.Avatar
 import together.ui.AvatarShape
 import together.ui.rememberAvatar
-import together.account.PartnerMapPoint
+import together.account.MapLocationSample
+import together.account.MapPointDetails
+import together.account.MapTracking
 
 private fun hasLocationPermission(context: Context): Boolean =
     context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -93,7 +93,7 @@ private fun MapView.centerOnLocation(point: Point) {
 @Composable
 internal fun AndroidMap(
     modifier: Modifier, dark: Boolean, active: Boolean, demo: Boolean,
-    name: String, avatar: ImageBitmap?, partner: PartnerMapPoint?, focusRequest: Int,
+    name: String, avatar: ImageBitmap?, tracking: MapTracking,
 ) {
     val context = LocalContext.current
     val token = context.getString(R.string.mapbox_public_token)
@@ -105,7 +105,11 @@ internal fun AndroidMap(
     }
 
     val owner = LocalLifecycleOwner.current
-    val isActive by rememberUpdatedState(active)
+    val isActive by rememberUpdatedState(active && !demo)
+    val sendSample by rememberUpdatedState(tracking::publish)
+    val sharing by rememberUpdatedState(tracking.sharing)
+    val partner = tracking.partner
+    val focusRequest = tracking.focusRequest
     var styleDark by remember { mutableStateOf(dark) }
     var view by remember { mutableStateOf<MapView?>(null) }
     var permitted by remember { mutableStateOf(hasLocationPermission(context)) }
@@ -113,15 +117,7 @@ internal fun AndroidMap(
     var awaitingFix by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var position by remember { mutableStateOf<Point?>(null) }
-    var station by remember { mutableStateOf<Point?>(null) }
-    var arrivedAt by remember { mutableLongStateOf(0L) }
-    var elapsedMinutes by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(arrivedAt, active, foreground) {
-        while (arrivedAt != 0L && active && foreground) {
-            elapsedMinutes = (SystemClock.elapsedRealtime() - arrivedAt) / 60_000
-            delay(1_000)
-        }
-    }
+    var permissionRequest by remember { mutableIntStateOf(0) }
     val shape = RoundedCornerShape(18.dp)
     val density = LocalDensity.current
     val insets = WindowInsets.safeDrawing
@@ -136,10 +132,7 @@ internal fun AndroidMap(
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     foreground = false
-                    view?.location?.enabled = false
                     position = null
-                    station = null
-                    arrivedAt = 0L
                 }
                 else -> Unit
             }
@@ -154,13 +147,60 @@ internal fun AndroidMap(
         if (permitted) awaitingFix = true
         else notice = "разреши доступ к геопозиции в настройках телефона"
     }
+    LaunchedEffect(tracking.permissionRequest, active, foreground) {
+        if (active && foreground && !demo && tracking.permissionRequest != permissionRequest) {
+            permissionRequest = tracking.permissionRequest
+            permitted = hasLocationPermission(context)
+            if (!permitted) permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        }
+    }
+
+    DisposableEffect(context, active, foreground, permitted, demo, tracking.sharing) {
+        if (!active || !foreground || !permitted || demo) return@DisposableEffect onDispose {}
+        val manager = context.getSystemService(LocationManager::class.java)
+        val battery = context.getSystemService(BatteryManager::class.java)
+        var previous: Location? = null
+        val listener = LocationListenerCompat { fix ->
+            if (!isActive || !foreground || !fix.hasAccuracy() || fix.accuracy < 0 ||
+                System.currentTimeMillis() - fix.time !in -5_000L..30_000L) return@LocationListenerCompat
+            val older = previous
+            if (older != null && (fix.time <= older.time ||
+                (fix.time - older.time < 10_000 && fix.accuracy > maxOf(100f, older.accuracy * 2)))) {
+                return@LocationListenerCompat
+            }
+            previous = fix
+            val point = Point.fromLngLat(fix.longitude, fix.latitude)
+            position = point
+            if (awaitingFix) {
+                view?.centerOnLocation(point)
+                awaitingFix = false
+                notice = null
+            }
+            if (sharing) sendSample(MapLocationSample(
+                fix.latitude, fix.longitude, fix.accuracy.toDouble(), fix.time,
+                if (fix.hasSpeed()) fix.speed.toDouble() else -1.0,
+                battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1,
+            ))
+        }
+        val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val providers = if (fine) listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            else listOf(LocationManager.NETWORK_PROVIDER)
+        for (provider in providers) {
+            try {
+                manager?.requestLocationUpdates(provider, 3_000L, 0f, listener, Looper.getMainLooper())
+            } catch (_: IllegalArgumentException) {
+                // The device does not offer this provider.
+            } catch (_: SecurityException) {
+                // The permission can be revoked while the effect is being started.
+            }
+        }
+        onDispose { manager?.removeUpdates(listener) }
+    }
     LaunchedEffect(active) {
         if (!active) {
             awaitingFix = false
             notice = null
             position = null
-            station = null
-            arrivedAt = 0L
         }
     }
     LaunchedEffect(awaitingFix, foreground, active) {
@@ -194,39 +234,10 @@ internal fun AndroidMap(
                     compass.enabled = false
                     scalebar.enabled = false
                     viewAnnotationManager.setViewAnnotationUpdateMode(ViewAnnotationUpdateMode.MAP_SYNCHRONIZED)
-                    // Keep the location provider active while the avatar replaces the default puck.
-                    val transparent = ImageHolder.from(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888))
-                    location.locationPuck = LocationPuck2D(
-                        topImage = transparent,
-                        bearingImage = transparent,
-                        shadowImage = transparent,
-                    )
-                    location.addOnIndicatorPositionChangedListener(OnIndicatorPositionChangedListener { point ->
-                        if (!isActive || !foreground || !permitted) return@OnIndicatorPositionChangedListener
-                        position = point
-                        val anchor = station
-                        val distance = FloatArray(1)
-                        if (anchor != null) {
-                            Location.distanceBetween(
-                                anchor.latitude(), anchor.longitude(), point.latitude(), point.longitude(), distance,
-                            )
-                        }
-                        if (anchor == null || distance[0] > 45f) {
-                            station = point
-                            arrivedAt = SystemClock.elapsedRealtime()
-                            elapsedMinutes = 0L
-                        }
-                        if (awaitingFix) {
-                            centerOnLocation(point)
-                            awaitingFix = false
-                            notice = null
-                        }
-                    })
                     mapboxMap.loadStyle(MapDefaults.standardStyleJson(dark))
                 }
             },
             onRelease = {
-                it.location.enabled = false
                 it.onDestroy()
                 if (view === it) view = null
             },
@@ -240,19 +251,17 @@ internal fun AndroidMap(
                     styleDark = dark
                     it.mapboxMap.loadStyle(MapDefaults.standardStyleJson(dark))
                 }
-                val showLocation = active && foreground && permitted && !demo
-                if (it.location.enabled != showLocation) it.location.enabled = showLocation
             },
         )
 
         val map = view
         val point = position
         if (active && foreground && permitted && !demo && map != null && point != null) {
-            MapLocationMarker(map, point, name, avatar, elapsedMinutes)
+            MapLocationMarker(map, point, name, avatar, own = true, details = tracking.ownDetails)
         }
         if (active && foreground && !demo && map != null && partner != null) {
             val coordinate = Point.fromLngLat(partner.longitude, partner.latitude)
-            MapLocationMarker(map, coordinate, partner.name, rememberAvatar(partner.avatarUrl), minutes = null)
+            MapLocationMarker(map, coordinate, partner.name, rememberAvatar(partner.avatarUrl), own = false, details = partner.details)
         }
         LaunchedEffect(focusRequest) {
             if (focusRequest > 0 && partner != null) {
@@ -312,11 +321,13 @@ internal fun AndroidMap(
 }
 
 @Composable
-private fun MapLocationMarker(map: MapView, point: Point, name: String, avatar: ImageBitmap?, minutes: Long?) {
+private fun MapLocationMarker(
+    map: MapView, point: Point, name: String, avatar: ImageBitmap?, own: Boolean, details: MapPointDetails?,
+) {
     val parent = rememberCompositionContext()
     val currentName by rememberUpdatedState(name)
     val currentAvatar by rememberUpdatedState(avatar)
-    val currentMinutes by rememberUpdatedState(minutes)
+    val currentDetails by rememberUpdatedState(details)
     val anchorOffset = with(LocalDensity.current) { 22.dp.toPx().toDouble() }
     val marker = remember(map, parent) {
         ComposeView(map.context).apply {
@@ -324,7 +335,7 @@ private fun MapLocationMarker(map: MapView, point: Point, name: String, avatar: 
             // Ask Mapbox to attach the ComposeView before measuring it.
             setTag(com.mapbox.maps.R.id.composeView, true)
             setParentCompositionContext(parent)
-            setContent { LocationMarkerContent(currentName, currentAvatar, currentMinutes) }
+            setContent { LocationMarkerContent(currentName, currentAvatar, own, currentDetails) }
         }
     }
 
@@ -335,8 +346,8 @@ private fun MapLocationMarker(map: MapView, point: Point, name: String, avatar: 
             allowOverlap(true)
             allowOverlapWithPuck(true)
             annotationAnchor {
-                anchor(if (minutes == null) ViewAnnotationAnchor.BOTTOM else ViewAnnotationAnchor.TOP)
-                if (minutes != null) offsetY(anchorOffset)
+                anchor(if (own) ViewAnnotationAnchor.TOP else ViewAnnotationAnchor.BOTTOM)
+                if (own) offsetY(anchorOffset)
             }
         })
         onDispose {
@@ -350,10 +361,10 @@ private fun MapLocationMarker(map: MapView, point: Point, name: String, avatar: 
 }
 
 @Composable
-private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, minutes: Long?) {
+private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, own: Boolean, details: MapPointDetails?) {
     Column(
-        modifier = Modifier.width(if (minutes == null) 118.dp else 92.dp).semantics {
-            contentDescription = if (minutes == null) "метка партнёра: $name" else "моя метка на карте"
+        modifier = Modifier.width(124.dp).semantics {
+            contentDescription = if (own) "моя метка на карте" else "метка партнёра: $name"
         },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -364,12 +375,21 @@ private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, minutes: L
             shadowElevation = 2.dp,
         ) { Avatar(name, avatar, Modifier.size(44.dp)) }
         Surface(shape = SquircleShape(9.dp), shadowElevation = 2.dp) {
-            val label = if (minutes == null) name else if (minutes < 1) "< 1 мин"
-            else if (minutes < 60) "$minutes мин"
-            else "${minutes / 60} ч ${minutes % 60} мин"
+            val label = if (own) details?.activity ?: name else name
             Text(label, Modifier.padding(horizontal = 5.dp, vertical = 2.dp), maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelSmall)
+        }
+        if (!own) details?.activity?.let { label ->
+            Surface(shape = SquircleShape(9.dp), shadowElevation = 2.dp) {
+                Text(label, Modifier.padding(horizontal = 5.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        details?.lowBattery?.let { battery ->
+            Surface(shape = SquircleShape(9.dp), shadowElevation = 2.dp) {
+                Text(battery, Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }

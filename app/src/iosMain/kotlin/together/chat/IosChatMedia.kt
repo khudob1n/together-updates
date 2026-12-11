@@ -74,6 +74,7 @@ interface ChatMediaIos {
     fun finishVideoNote(result: (ChatPickedFile?, String?) -> Unit)
     fun cancelVideoNote()
     fun videoNotePreviewReady(): Boolean
+    fun videoNoteRecordingLevel(): Float
     fun videoNotePreviewFrame(): NSData?
     fun makeVideoNoteCamera(): UIView
     fun makeVideoNotePlayer(path: String, circle: Boolean, fill: Boolean, legacyDual: Boolean, finished: (String?) -> Unit): UIView
@@ -268,6 +269,7 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
     override fun setVideoNoteZoom(ratio: Float) = native.setVideoNoteZoom(ratio)
 
     override fun videoNotePreviewReady(): Boolean = native.videoNotePreviewReady()
+    override fun videoNoteRecordingLevel(): Float = native.videoNoteRecordingLevel()
 
     override fun videoNotePreviewFrame(): ImageBitmap? = runCatching {
         native.videoNotePreviewFrame()?.copyBytes()?.takeIf { it.isNotEmpty() }?.decodeToImageBitmap()

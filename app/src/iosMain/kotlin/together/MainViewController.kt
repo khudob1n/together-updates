@@ -10,7 +10,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.launch
 import platform.UIKit.UIViewController
 import together.account.rememberAccount
-import together.account.PartnerMapPoint
+import together.account.MapTracking
 import together.chat.ChatMediaIos
 import together.chat.IosChatMedia
 
@@ -19,7 +19,7 @@ fun MainViewController(
     initialAppearance: String,
     onAppearanceChanged: (String) -> Unit,
     mapViewControllerFactory: (String, String, String) -> UIViewController,
-    updateMapState: (UIViewController, String, String, String, String, String?, PartnerMapPoint?, Int) -> Unit,
+    updateMapState: (UIViewController, String, String, String, String, String?, MapTracking) -> Unit,
     readSession: () -> String?,
     writeSession: (String?) -> Unit,
     chatMedia: ChatMediaIos,
@@ -29,7 +29,7 @@ fun MainViewController(
     TogetherApp(
         account = account,
         chatMedia = remember(chatMedia) { IosChatMedia(chatMedia) },
-        mapContent = { modifier, dark, active, accentHex, demo, name, _, partner, focusRequest ->
+        mapContent = { modifier, dark, active, accentHex, demo, name, _, tracking ->
             val mode = if (dark) "dark" else "light"
             val visibility = when {
                 !active -> "hidden"
@@ -39,7 +39,7 @@ fun MainViewController(
             UIKitViewController(
                 factory = { mapViewControllerFactory(mode, visibility, accentHex) },
                 update = { updateMapState(it, mode, visibility, accentHex, name, account.avatarUrl.takeUnless { demo },
-                    partner, focusRequest) },
+                    tracking) },
                 modifier = modifier,
                 properties = UIKitInteropProperties(
                     interactionMode = UIKitInteropInteractionMode.NonCooperative,

@@ -30,6 +30,53 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     private var partnerMarker: ViewAnnotation?
     private let partnerLabel = UILabel()
     private var lastPartnerFocus = 0
+    private var sharing = false
+    private var permissionRequest = 0
+    private var startedBatteryMonitoring = false
+    private var ownDetails: MapPointDetails?
+    private var tracking: MapTracking?
+
+    func applyTracking(_ tracking: MapTracking) {
+        self.tracking = tracking
+        ownDetails = tracking.ownDetails
+        updateMarkerDetails()
+        sharing = tracking.sharing
+        if !sharing { stopBatteryMonitoring() }
+        let request = Int(tracking.permissionRequest)
+        if request != permissionRequest {
+            permissionRequest = request
+            if sharing && isActive && !isDemo && locationRequest == .idle {
+                if locationManager.authorizationStatus == .notDetermined {
+                    locationRequest = .permission
+                    locationManager.requestWhenInUseAuthorization()
+                } else if locationManager.authorizationStatus == .denied || locationManager.authorizationStatus == .restricted {
+                    showLocationMessage("разреши доступ к геопозиции в настройках ios.")
+                }
+            }
+        }
+        startSharedTrackingIfNeeded()
+    }
+
+    private func startSharedTrackingIfNeeded() {
+        guard sharing, isActive, !isDemo, UIApplication.shared.applicationState == .active else { return }
+        let manager = locationManager
+        guard manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways else { return }
+        if !UIDevice.current.isBatteryMonitoringEnabled {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            startedBatteryMonitoring = true
+        }
+        if locationRequest == .idle {
+            locationRequest = .tracking
+            manager.startUpdatingLocation()
+        }
+    }
+
+    private func stopBatteryMonitoring() {
+        if startedBatteryMonitoring {
+            UIDevice.current.isBatteryMonitoringEnabled = false
+            startedBatteryMonitoring = false
+        }
+    }
 
     func applyPartner(_ point: PartnerMapPoint?, focusRequest: Int) {
         let shouldFocus = focusRequest != lastPartnerFocus
@@ -40,14 +87,20 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             return
         }
         let coordinate = CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
-        partnerLabel.text = point.name
-        partnerLabel.accessibilityLabel = "метка партнёра: " + point.name
+        let lines = [point.name, point.details.activity, point.details.lowBattery].compactMap { $0 }
+        let labelText = NSMutableAttributedString(string: lines.joined(separator: "\n"))
+        if let battery = point.details.lowBattery, let range = labelText.string.range(of: battery, options: .backwards) {
+            labelText.addAttribute(.foregroundColor, value: UIColor.systemRed, range: NSRange(range, in: labelText.string))
+        }
+        partnerLabel.attributedText = labelText
+        partnerLabel.accessibilityLabel = "метка партнёра: " + lines.joined(separator: ", ")
         if let partnerMarker {
             partnerMarker.annotatedFeature = .geometry(Point(coordinate))
         } else {
-            partnerLabel.frame = CGRect(x: 0, y: 0, width: 124, height: 34)
-            partnerLabel.font = .preferredFont(forTextStyle: .subheadline)
+            partnerLabel.frame = CGRect(x: 0, y: 0, width: 124, height: 62)
+            partnerLabel.font = .preferredFont(forTextStyle: .caption1)
             partnerLabel.textAlignment = .center
+            partnerLabel.numberOfLines = 3
             partnerLabel.textColor = .label
             partnerLabel.backgroundColor = .secondarySystemBackground
             partnerLabel.layer.cornerRadius = 12
@@ -64,18 +117,17 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             else { map.camera.fly(to: target, duration: 0.95) }
         }
     }
-    private var station: CLLocation?
-    private var arrivedAt: TimeInterval = 0
-    private var markerTimer: Timer?
     private var markerName = "я"
     private var photoURL: String?
     private var photoTask: URLSessionDataTask?
-    private let markerAvatar = UIImageView(frame: CGRect(x: 24, y: 0, width: 44, height: 44))
-    private let markerInitial = UILabel(frame: CGRect(x: 24, y: 0, width: 44, height: 44))
-    private let markerTime = UILabel(frame: CGRect(x: 0, y: 47, width: 92, height: 20))
+    private let markerAvatar = UIImageView(frame: CGRect(x: 40, y: 0, width: 44, height: 44))
+    private let markerInitial = UILabel(frame: CGRect(x: 40, y: 0, width: 44, height: 44))
+    private let markerTime = UILabel(frame: CGRect(x: 0, y: 47, width: 124, height: 20))
+    private let markerBattery = UILabel(frame: CGRect(x: 0, y: 70, width: 124, height: 20))
 
     func applyProfile(name: String, avatarURL: String?) {
         markerName = name
+        updateMarkerDetails()
         markerInitial.text = name.first.map { String($0).lowercased() } ?? "я"
         guard photoURL != avatarURL else { return }
         photoURL = avatarURL
@@ -187,6 +239,26 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         finishLocationRequest()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let notifications = NotificationCenter.default
+        notifications.addObserver(self, selector: #selector(resumed), name: UIApplication.didBecomeActiveNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(paused), name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    @objc private func resumed() {
+        if locationRequest == .permission,
+           locationManager.authorizationStatus == .authorizedWhenInUse || locationManager.authorizationStatus == .authorizedAlways {
+            requestFix(using: locationManager)
+        }
+        startSharedTrackingIfNeeded()
+    }
+
+    @objc private func paused() {
+        stopBatteryMonitoring()
+        if locationRequest != .permission { finishLocationRequest() }
     }
 
     private func addLocateButton(to map: MapView) {
@@ -306,9 +378,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         locationRequest = .idle
         marker?.remove()
         marker = nil
-        station = nil
-        markerTimer?.invalidate()
-        markerTimer = nil
+        stopBatteryMonitoring()
         fixTimeout?.invalidate()
         fixTimeout = nil
         locateButton?.isEnabled = true
@@ -320,6 +390,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             if locationRequest == .permission {
                 requestFix(using: manager)
             }
+            startSharedTrackingIfNeeded()
         case .denied, .restricted:
             if locationRequest != .idle {
                 finishLocationRequest()
@@ -335,7 +406,8 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard isActive, !isDemo, locationRequest == .fix || locationRequest == .tracking else { return }
+        guard isActive, !isDemo, UIApplication.shared.applicationState == .active,
+              locationRequest == .fix || locationRequest == .tracking else { return }
         let recenter = locationRequest == .fix
         guard
             let map = viewIfLoaded as? MapView,
@@ -352,6 +424,17 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         locateButton?.isEnabled = true
         locationRequest = .tracking
         updateMarker(on: map, fix: fix)
+        if sharing {
+            let level = UIDevice.current.batteryLevel
+            tracking?.publish(sample: MapLocationSample(
+                latitude: fix.coordinate.latitude,
+                longitude: fix.coordinate.longitude,
+                accuracyMeters: fix.horizontalAccuracy,
+                capturedAtMillis: Int64(fix.timestamp.timeIntervalSince1970 * 1000),
+                speedMetersPerSecond: fix.speed,
+                batteryPercent: level >= 0 ? Int32((level * 100).rounded()) : -1
+            ))
+        }
         guard recenter else { return }
         let target = CameraOptions(
             center: fix.coordinate,
@@ -365,14 +448,10 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     }
 
     private func updateMarker(on map: MapView, fix: CLLocation) {
-        if station.map({ fix.distance(from: $0) > 45 }) ?? true {
-            station = fix
-            arrivedAt = ProcessInfo.processInfo.systemUptime
-        }
         if let marker {
             marker.annotatedFeature = .geometry(Point(fix.coordinate))
         } else {
-            let view = UIView(frame: CGRect(x: 0, y: 0, width: 92, height: 67))
+            let view = UIView(frame: CGRect(x: 0, y: 0, width: 124, height: 90))
             view.isUserInteractionEnabled = false
             markerInitial.text = markerName.first.map { String($0).lowercased() } ?? "я"
             markerInitial.font = .preferredFont(forTextStyle: .headline)
@@ -390,24 +469,28 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             markerTime.backgroundColor = .secondarySystemBackground
             markerTime.layer.cornerRadius = 9
             markerTime.clipsToBounds = true
+            markerBattery.font = .preferredFont(forTextStyle: .caption2)
+            markerBattery.textAlignment = .center
+            markerBattery.textColor = .systemRed
+            markerBattery.backgroundColor = .secondarySystemBackground
+            markerBattery.layer.cornerRadius = 9
+            markerBattery.clipsToBounds = true
             view.addSubview(markerInitial)
             view.addSubview(markerAvatar)
             view.addSubview(markerTime)
+            view.addSubview(markerBattery)
             let annotation = ViewAnnotation(coordinate: fix.coordinate, view: view)
             annotation.allowOverlap = true
             map.viewAnnotations.add(annotation)
             marker = annotation
-            markerTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                self?.updateMarkerTime()
-            }
         }
-        updateMarkerTime()
+        updateMarkerDetails()
     }
 
-    private func updateMarkerTime() {
-        let minutes = Int((ProcessInfo.processInfo.systemUptime - arrivedAt) / 60)
-        markerTime.text = minutes < 1 ? "< 1 мин" :
-            minutes < 60 ? "\(minutes) мин" : "\(minutes / 60) ч \(minutes % 60) мин"
+    private func updateMarkerDetails() {
+        markerTime.text = ownDetails?.activity ?? markerName
+        markerBattery.text = ownDetails?.lowBattery
+        markerBattery.isHidden = ownDetails?.lowBattery == nil
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -469,11 +552,12 @@ struct TogetherScreen: UIViewControllerRepresentable {
             initialAppearance: initialAppearance,
             onAppearanceChanged: onAppearanceChanged,
             mapViewControllerFactory: { TogetherMapViewController(mode: $0, visibility: $1, accentHex: $2) },
-            updateMapState: { controller, mode, visibility, accentHex, name, avatarURL, partner, focusRequest in
+            updateMapState: { controller, mode, visibility, accentHex, name, avatarURL, tracking in
                 guard let map = controller as? TogetherMapViewController else { return }
                 map.apply(mode: mode, visibility: visibility, accentHex: accentHex)
                 map.applyProfile(name: name, avatarURL: avatarURL)
-                map.applyPartner(partner, focusRequest: Int(focusRequest.intValue))
+                map.applyPartner(tracking.partner, focusRequest: Int(tracking.focusRequest))
+                map.applyTracking(tracking)
             },
             readSession: TogetherSession.read,
             writeSession: TogetherSession.write,

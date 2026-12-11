@@ -309,6 +309,25 @@ internal class Account(
         return snapshot.mapPartner()
     }
 
+    suspend fun setMapSharing(pairId: String, enabled: Boolean) {
+        contentRequest { token -> api.request("me/location-sharing", HttpMethod.Patch, token, buildJsonObject {
+            put("pair_id", pairId)
+            put("enabled", enabled)
+        }) }
+    }
+
+    suspend fun publishMapLocation(pairId: String, sample: MapLocationSample) {
+        contentRequest { token -> api.request("me/location", HttpMethod.Put, token, buildJsonObject {
+            put("pair_id", pairId)
+            put("lat", sample.latitude)
+            put("lon", sample.longitude)
+            put("accuracy_m", sample.accuracyMeters)
+            put("captured_at", Instant.fromEpochMilliseconds(sample.capturedAtMillis).toString())
+            sample.speedMetersPerSecond.takeIf { it in 0.0..150.0 }?.let { put("speed_mps", it) }
+            sample.batteryPercent.takeIf { it in 0..100 }?.let { put("battery_percent", it) }
+        }) }
+    }
+
     private fun clearSession() {
         saveSession(null)
         session = null

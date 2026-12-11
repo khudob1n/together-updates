@@ -222,6 +222,7 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
         runCatching { videoRecorder.value.previewBitmap()?.asImageBitmap() }.getOrNull()
 
     override fun videoNotePreviewReady(): Boolean = videoRecorder.value.previewReady()
+    override fun videoNoteRecordingLevel(): Float = videoRecorder.value.recordingLevel()
 
     @Composable
     override fun VideoNoteCamera(modifier: Modifier) = videoRecorder.value.Preview(modifier)

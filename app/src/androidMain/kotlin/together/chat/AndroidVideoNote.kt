@@ -80,6 +80,7 @@ internal class AndroidVideoNoteRecorder(private val activity: ComponentActivity)
         var cameras = emptyList<Camera>()
         var discard = false
         var effect: Media3Effect? = null
+        var audioLevel = 0f
     }
 
     @Composable
@@ -90,6 +91,8 @@ internal class AndroidVideoNoteRecorder(private val activity: ComponentActivity)
     }
 
     fun previewReady() = previewView?.previewStreamState?.value == PreviewView.StreamState.STREAMING
+
+    fun recordingLevel() = active?.segment?.audioLevel ?: 0f
 
     fun previewBitmap() = previewView?.takeIf { previewReady() }?.bitmap
 
@@ -136,6 +139,7 @@ internal class AndroidVideoNoteRecorder(private val activity: ComponentActivity)
                 .setFileSizeLimit(ChatFileLimit.toLong())
                 .build()
             segment.recording = recorder.prepareRecording(activity, output).withAudioEnabled().start(main) { event ->
+                segment.audioLevel = event.recordingStats.audioStats.audioAmplitude.toFloat().coerceIn(0f, 1f)
                 when (event) {
                     is VideoRecordEvent.Start -> segment.started.complete(Unit)
                     is VideoRecordEvent.Finalize -> {

@@ -2,6 +2,9 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeE
 
 const minute = 60_000
 const day = 24 * 60 * minute
+export const locationAreaRetention = day
+const locationAreaRadius = 150
+const locationAreaMaxAccuracy = 100
 const inviteCodeLifetime = 10 * minute
 const onlineWindow = 45_000
 const presenceWriteInterval = 10_000
@@ -15,9 +18,49 @@ const secret = () => randomBytes(32).toString('base64url')
 const sixDigitCode = () => String(randomInt(1_000_000)).padStart(6, '0')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const iso = value => new Date(value).toISOString()
-const locationFields = ({ lat, lon, accuracy_m, captured_at, received_at, expires_at }) => ({
-  lat, lon, accuracy_m, captured_at: iso(captured_at), received_at: iso(received_at), expires_at: iso(expires_at)
+const locationFields = ({ lat, lon, accuracy_m, captured_at, received_at, expires_at, area_since, speed_mps, battery_percent }) => ({
+  lat, lon, accuracy_m, captured_at: iso(captured_at), received_at: iso(received_at), expires_at: iso(expires_at),
+  ...(area_since != null && accuracy_m <= locationAreaMaxAccuracy ? { area_since: iso(area_since) } : {}),
+  ...(speed_mps != null ? { speed_mps } : {}),
+  ...(battery_percent != null ? { battery_percent } : {}),
 })
+
+function distanceMeters(lat1, lon1, lat2, lon2) {
+  const radians = Math.PI / 180
+  const a = Math.sin((lat2 - lat1) * radians / 2) ** 2 +
+    Math.cos(lat1 * radians) * Math.cos(lat2 * radians) * Math.sin((lon2 - lon1) * radians / 2) ** 2
+  return 12_742_000 * Math.asin(Math.sqrt(Math.min(1, a)))
+}
+
+function activityFor(point, previous, area, measuredSpeed, battery) {
+  const { lat, lon, accuracy_m, captured_at } = point
+  const accurate = accuracy_m <= locationAreaMaxAccuracy
+  const sameArea = area?.last_area_fix != null && captured_at - area.last_area_fix <= locationAreaRetention
+  let anchorLat = sameArea ? area.anchor_lat : null
+  let anchorLon = sameArea ? area.anchor_lon : null
+  let since = sameArea ? area.area_since : null
+  let lastFix = sameArea ? area.last_area_fix : null
+  if (accurate) {
+    const threshold = locationAreaRadius + Math.min(accuracy_m, 40)
+    if (anchorLat == null || distanceMeters(anchorLat, anchorLon, lat, lon) > threshold) {
+      anchorLat = lat
+      anchorLon = lon
+      since = captured_at
+    }
+    lastFix = captured_at
+  }
+  let speed = measuredSpeed ?? null
+  if (speed == null && accurate && previous?.accuracy_m <= locationAreaMaxAccuracy) {
+    const seconds = (captured_at - previous.captured_at) / 1000
+    if (seconds >= 2 && seconds <= 120) {
+      const distance = distanceMeters(previous.lat, previous.lon, lat, lon)
+      const estimate = distance / seconds
+      if (distance > Math.max(12, previous.accuracy_m + accuracy_m) && estimate <= 150) speed = estimate
+    }
+  }
+  return { anchor_lat: anchorLat, anchor_lon: anchorLon, area_since: since, last_area_fix: lastFix,
+    observed_at: captured_at, speed_mps: speed, battery_percent: battery != null && battery <= 20 ? battery : null }
+}
 
 export class ApiError extends Error {
   constructor(status, code, reason) {
@@ -772,8 +815,9 @@ export function createApi({
     if (!get('SELECT 1 FROM location_settings WHERE pair_id = ? AND user_id = ?', pairId, userId)) {
       return { status: 'not_sharing' }
     }
-    const point = get('SELECT * FROM latest_locations WHERE pair_id = ? AND user_id = ? AND expires_at > ?',
-      pairId, userId, now())
+    const point = get(`SELECT l.*, a.area_since, a.speed_mps, a.battery_percent FROM latest_locations l
+      LEFT JOIN location_activity a ON a.pair_id = l.pair_id AND a.user_id = l.user_id AND a.observed_at = l.captured_at
+      WHERE l.pair_id = ? AND l.user_id = ? AND l.expires_at > ?`, pairId, userId, now())
     return point ? { status: 'available', location: locationFields(point) } : { status: 'no_data' }
   }
 
@@ -794,18 +838,20 @@ export function createApi({
       },
       location_sharing: Boolean(get('SELECT 1 FROM location_settings WHERE pair_id = ? AND user_id = ?',
         pair.pair_id, user_id)),
+      my_location: locationStatus(pair.pair_id, user_id),
       partner_location: locationStatus(pair.pair_id, pair.partner_id)
     }
   })
 
   route('PATCH', '/v1/me/location-sharing', async (request, read) => {
-    const { enabled } = await read()
+    const { enabled, pair_id } = await read()
     requireThat(typeof enabled === 'boolean', 400, 'invalid_enabled')
-    return setSharing(authenticate(request).user_id, enabled)
+    return setSharing(authenticate(request).user_id, enabled, pair_id)
   })
 
-  function setSharing(user_id, enabled) {
+  function setSharing(user_id, enabled, expectedPair) {
     const { pair_id, partner_id } = requirePair(user_id)
+    requireThat(expectedPair === undefined || expectedPair === pair_id, 409, 'pair_changed')
     if (enabled) {
       const result = run(`
         INSERT INTO location_settings (pair_id, user_id, enabled_at) VALUES (?, ?, ?)
@@ -825,11 +871,15 @@ export function createApi({
   function saveLocation(userId, input, socketPairId) {
     const { pair_id, partner_id } = requirePair(userId)
     if (socketPairId !== undefined) requireThat(socketPairId === pair_id, 403, 'pair_changed')
-    const { lat, lon, accuracy_m, captured_at, pair_id: inputPairId } = input
+    const { lat, lon, accuracy_m, captured_at, pair_id: inputPairId, speed_mps, battery_percent } = input
     requireThat(inputPairId === undefined || inputPairId === pair_id, 409, 'pair_changed')
     requireThat(Number.isFinite(lat) && lat >= -90 && lat <= 90 &&
       Number.isFinite(lon) && lon >= -180 && lon <= 180 &&
       Number.isFinite(accuracy_m) && accuracy_m >= 0, 400, 'invalid_location')
+    requireThat(speed_mps === undefined || (Number.isFinite(speed_mps) && speed_mps >= 0 && speed_mps <= 150),
+      400, 'invalid_speed')
+    requireThat(battery_percent === undefined || (Number.isInteger(battery_percent) && battery_percent >= 0 && battery_percent <= 100),
+      400, 'invalid_battery')
     const time = now()
     const captured = typeof captured_at === 'string' &&
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(captured_at)
@@ -842,13 +892,20 @@ export function createApi({
       return { accepted: false }
     }
     const point = { lat, lon, accuracy_m, captured_at: captured, received_at: time, expires_at: expires }
+    const previous = get('SELECT * FROM latest_locations WHERE pair_id = ? AND user_id = ?', pair_id, userId)
+    const area = get('SELECT * FROM location_activity WHERE pair_id = ? AND user_id = ?', pair_id, userId)
+    const activity = activityFor(point, previous, area, speed_mps, battery_percent)
     transaction(() => {
       run('INSERT OR REPLACE INTO latest_locations VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         pair_id, userId, lat, lon, accuracy_m, captured, time, expires)
+      run(`INSERT OR REPLACE INTO location_activity
+        (pair_id, user_id, anchor_lat, anchor_lon, area_since, last_area_fix, observed_at, speed_mps, battery_percent)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, pair_id, userId, activity.anchor_lat, activity.anchor_lon,
+        activity.area_since, activity.last_area_fix, activity.observed_at, activity.speed_mps, activity.battery_percent)
       run('UPDATE location_settings SET last_captured_at = ? WHERE pair_id = ? AND user_id = ?',
         captured, pair_id, userId)
     })
-    notify(partner_id, pair_id, { type: 'location.updated', location: locationFields(point) })
+    notify(partner_id, pair_id, { type: 'location.updated', location: locationFields({ ...point, ...activity }) })
     return { accepted: true }
   }
 
@@ -902,6 +959,7 @@ export function createApi({
 
   function expireLocations() {
     const time = now()
+    run('DELETE FROM location_activity WHERE COALESCE(last_area_fix, observed_at) <= ?', time - locationAreaRetention)
     const expired = all('DELETE FROM latest_locations WHERE expires_at <= ? RETURNING pair_id, user_id', time)
     for (const point of expired) {
       const pair = activePair(point.user_id)

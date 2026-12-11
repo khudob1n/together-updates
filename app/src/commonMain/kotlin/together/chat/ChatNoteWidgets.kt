@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,16 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -141,6 +137,10 @@ internal fun VideoNoteWidget(
     val accent = composerAccent()
     val duration = preview?.durationMillis ?: 0L
     val animatedProgress = rememberPlaybackProgress(positionMillis, duration, active && !paused && !loading, rate)
+    var scrubPosition by remember(duration, active) { mutableStateOf<Long?>(null) }
+    val ringProgress = remember(duration, active, animatedProgress) {
+        derivedStateOf { scrubPosition?.fractionOf(duration) ?: animatedProgress.value }
+    }
     val frame = preview?.frame
     val coverAlpha = animateFloatAsState(if (frame != null) 1f else 0f, tween(180), label = "Video cover")
     val noteSize by animateDpAsState(
@@ -161,91 +161,68 @@ internal fun VideoNoteWidget(
         dual -> DualVideoNoteShape
         else -> VideoNoteSquircleShape
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Box(
+        Modifier.size(noteSize).then(playbackActions).semantics { contentDescription = "видеосообщение" },
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
-            Modifier.size(noteSize).then(playbackActions).semantics { contentDescription = "видеосообщение" },
+            Modifier.size(noteSize - 12.dp).then(visualModifier).clip(shape).background(colors.secondaryContainer),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                Modifier.size(noteSize - 12.dp).then(visualModifier).clip(shape).background(colors.secondaryContainer),
-                contentAlignment = Alignment.Center,
+            if (frame != null) {
+                Image(
+                    frame,
+                    contentDescription = null,
+                    modifier = Modifier.matchParentSize().graphicsLayer { alpha = coverAlpha.value },
+                    contentScale = ContentScale.Crop,
+                )
+            }
+            video()
+            if (active && duration > 0 && onSeek != null) {
+                VideoNoteScrubber(
+                    Modifier.matchParentSize(), dual, legacyDual, duration, scrubPosition ?: positionMillis,
+                    ringProgress, accent, onPreview = { scrubPosition = it }, onSeek = onSeek,
+                )
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !active || paused || loading,
+                enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = .9f),
+                exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = .9f),
             ) {
-                if (frame != null) {
-                    Image(
-                        frame,
-                        contentDescription = null,
-                        modifier = Modifier.matchParentSize().graphicsLayer { alpha = coverAlpha.value },
-                        contentScale = ContentScale.Crop,
+                Surface(
+                    Modifier.size(46.dp),
+                    shape = ControlShape,
+                    color = if (frame != null || active) Color.Black.copy(alpha = .55f) else colors.primary,
+                    contentColor = Color.White,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Crossfade(loading, animationSpec = tween(140), label = "Video playback action") { waiting ->
+                            Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                                if (waiting) {
+                                    CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                } else ChatIcon(ChatGlyph.Play, null)
+                            }
+                        }
+                    }
+                }
+            }
+            if (duration > 0) {
+                Surface(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
+                    shape = CircleShape,
+                    color = if (frame != null || active) Color.Black.copy(alpha = .66f) else colors.surface,
+                    contentColor = if (frame != null || active) Color.White else colors.onSurface,
+                ) {
+                    Text(
+                        noteTime(if (active) (duration - (scrubPosition ?: positionMillis)).coerceAtLeast(0) else duration),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
-                video()
-                if (active && !paused) {
-                    Box(Modifier.matchParentSize().drawWithCache {
-                        val width = 2.5.dp.toPx()
-                        val inset = width / 2f + 1.dp.toPx()
-                        val frameBounds = if (dual) MainVideoNoteCircle.bounds(size) else Rect(Offset.Zero, size)
-                        val bounds = frameBounds.deflate(inset)
-                        val path = Path().apply {
-                            if (legacyDual) {
-                                addArc(bounds, -90f, 360f)
-                                close()
-                            } else {
-                                addNoteSquircle(bounds)
-                            }
-                        }
-                        val measure = PathMeasure().apply { setPath(path, forceClosed = false) }
-                        val progressPath = Path()
-                        onDrawBehind {
-                            progressPath.reset()
-                            if (measure.getSegment(0f, animatedProgress.value * measure.length, progressPath)) {
-                                drawPath(progressPath, accent, style = Stroke(width, cap = StrokeCap.Round))
-                            }
-                        }
-                    })
-                }
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = !active || paused || loading,
-                    enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = .9f),
-                    exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = .9f),
-                ) {
-                    Surface(
-                        Modifier.size(46.dp),
-                        shape = ControlShape,
-                        color = if (frame != null || active) Color.Black.copy(alpha = .55f) else colors.primary,
-                        contentColor = Color.White,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Crossfade(loading, animationSpec = tween(140), label = "Video playback action") { waiting ->
-                                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                                    if (waiting) {
-                                        CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                                    } else ChatIcon(ChatGlyph.Play, null)
-                                }
-                            }
-                        }
-                    }
-                }
-                if (duration > 0) {
-                    Surface(
-                        Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
-                        shape = CircleShape,
-                        color = if (frame != null || active) Color.Black.copy(alpha = .66f) else colors.surface,
-                        contentColor = if (frame != null || active) Color.White else colors.onSurface,
-                    ) {
-                        Text(
-                            noteTime(if (active) (duration - positionMillis).coerceAtLeast(0) else duration),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                }
-            }
-            if (onRateChange != null) {
-                NoteSpeedButton(rate, onRateChange, Modifier.align(Alignment.TopEnd))
             }
         }
-        if (active && duration > 0 && onSeek != null) {
-            NoteSeekBar(positionMillis, duration, accent, onSeek, Modifier.width(noteSize - 28.dp))
+        if (onRateChange != null) {
+            NoteSpeedButton(rate, onRateChange, Modifier.align(Alignment.TopEnd))
         }
     }
 }

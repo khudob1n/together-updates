@@ -140,6 +140,7 @@ internal interface ChatMedia {
     suspend fun finishVideoNote(): ChatDraft
     fun cancelVideoNote()
     fun videoNotePreviewReady(): Boolean
+    fun videoNoteRecordingLevel(): Float
     fun videoNotePreviewFrame(): ImageBitmap?
     @Composable fun VideoNoteCamera(modifier: Modifier)
     suspend fun inspectAttachment(draft: ChatDraft, photoMaxDimension: Int = 480): ChatAttachmentPreview

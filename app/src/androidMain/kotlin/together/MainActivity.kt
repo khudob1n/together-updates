@@ -79,8 +79,8 @@ class MainActivity : ComponentActivity() {
                 account = account,
                 chatMedia = chatMedia,
                 openTelegram = ::openTelegram,
-                mapContent = { modifier, dark, active, _, demo, name, avatar, partner, focusRequest ->
-                    AndroidMap(modifier, dark, active, demo, name, avatar, partner, focusRequest)
+                mapContent = { modifier, dark, active, _, demo, name, avatar, tracking ->
+                    AndroidMap(modifier, dark, active, demo, name, avatar, tracking)
                 },
                 initialAppearance = appearance,
                 onAppearanceChanged = { chosen ->

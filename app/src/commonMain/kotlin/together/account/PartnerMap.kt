@@ -1,62 +1,201 @@
+@file:OptIn(kotlin.time.ExperimentalTime::class)
+
 package together.account
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
+import kotlin.math.roundToInt
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 data class PartnerMapPoint(
     val name: String,
     val latitude: Double,
     val longitude: Double,
     val avatarUrl: String?,
+    val details: MapPointDetails,
 )
 
-internal data class MapPartner(val point: PartnerMapPoint? = null, val status: String? = null)
+data class MapPointDetails(val activity: String?, val lowBattery: String?)
+
+data class MapLocationSample(
+    val latitude: Double,
+    val longitude: Double,
+    val accuracyMeters: Double,
+    val capturedAtMillis: Long,
+    val speedMetersPerSecond: Double,
+    val batteryPercent: Int,
+)
+
+data class MapTracking(
+    val partner: PartnerMapPoint?,
+    val ownDetails: MapPointDetails?,
+    val sharing: Boolean,
+    val permissionRequest: Int,
+    val focusRequest: Int,
+    private val onLocation: (MapLocationSample) -> Unit,
+) {
+    fun publish(sample: MapLocationSample) = onLocation(sample)
+}
+
+internal data class MapPartner(
+    val pairId: String? = null,
+    val sharing: Boolean = false,
+    val ownDetails: MapPointDetails? = null,
+    val point: PartnerMapPoint? = null,
+    val status: String? = null,
+)
+
+private fun JsonObject.timestamp(key: String): Long? =
+    text(key)?.let { time -> runCatching { Instant.parse(time).toEpochMilliseconds() }.getOrNull() }
+
+private fun JsonObject.details(): MapPointDetails {
+    val speed = text("speed_mps")?.toDoubleOrNull()?.takeIf { it in .8..150.0 }
+    val captured = timestamp("captured_at")
+    val since = timestamp("area_since")
+    val minutes = if (captured != null && since != null) ((captured - since).coerceAtLeast(0) / 60_000) else null
+    val activity = when {
+        speed != null && captured != null && Clock.System.now().toEpochMilliseconds() - captured <= 45_000 ->
+            "${(speed * 3.6).roundToInt()} км/ч"
+        speed != null || minutes == null -> null
+        minutes < 1 -> "< 1 мин"
+        minutes < 60 -> "$minutes мин"
+        else -> "${minutes / 60} ч ${minutes % 60} мин"
+    }
+    val lowBattery = text("battery_percent")?.toIntOrNull()?.takeIf { it in 0..20 }?.let { "заряд $it%" }
+    return MapPointDetails(activity, lowBattery)
+}
+
+private fun JsonObject?.freshLocation(): JsonObject? {
+    val location = this ?: return null
+    val point = location.get("location") as? JsonObject ?: return null
+    val expiresAt = point.timestamp("expires_at") ?: return null
+    return point.takeIf { location.text("status") == "available" && expiresAt > Clock.System.now().toEpochMilliseconds() }
+}
 
 internal fun JsonObject.mapPartner(): MapPartner {
     val pair = this["pair"] as? JsonObject ?: return MapPartner()
-    val partner = pair["partner"] as? JsonObject ?: return MapPartner()
+    val pairId = pair.text("id") ?: return MapPartner()
+    val partner = pair["partner"] as? JsonObject
     val location = this["partner_location"] as? JsonObject
+    val base = MapPartner(
+        pairId = pairId,
+        sharing = text("location_sharing") == "true",
+        ownDetails = (this["my_location"] as? JsonObject).freshLocation()?.details(),
+    )
     if (location?.text("status") == "not_sharing") {
-        return MapPartner(status = "партнёр не делится геопозицией")
+        return base.copy(status = "партнёр не делится геопозицией")
     }
-    val point = location?.get("location") as? JsonObject
+    val point = location.freshLocation()
     val latitude = point?.text("lat")?.toDoubleOrNull()
     val longitude = point?.text("lon")?.toDoubleOrNull()
-    if (location?.text("status") != "available" || latitude == null || latitude !in -90.0..90.0 ||
+    if (point == null || latitude == null || latitude !in -90.0..90.0 ||
         longitude == null || longitude !in -180.0..180.0) {
-        return MapPartner(status = "ждём свежую точку партнёра")
+        return base.copy(status = "ждём свежую точку партнёра")
     }
-    return MapPartner(PartnerMapPoint(partner.text("name") ?: "партнёр", latitude, longitude, partner.text("avatar_url")))
+    return base.copy(point = PartnerMapPoint(partner?.text("name") ?: "партнёр",
+        latitude, longitude, partner?.text("avatar_url"), point.details()))
+}
+
+internal class MapPartnerStore(private val account: Account) {
+    var data by mutableStateOf(MapPartner())
+        private set
+    var changingSharing by mutableStateOf(false)
+        private set
+    var permissionRequest by mutableIntStateOf(0)
+        private set
+    private val lock = Mutex()
+    private val samples = MutableStateFlow<MapLocationSample?>(null)
+
+    suspend fun refresh() = lock.withLock {
+        val next = try {
+            account.readMapPartner()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MapPartner(status = "не удалось обновить геопозицию")
+        }
+        if (next.pairId != data.pairId || !next.sharing) clearSamples()
+        data = next
+    }
+
+    suspend fun changeSharing(pairId: String, enabled: Boolean): Boolean {
+        if (changingSharing || data.pairId != pairId) return false
+        changingSharing = true
+        clearSamples()
+        return try {
+            lock.withLock {
+                if (data.pairId != pairId) return@withLock false
+                account.setMapSharing(pairId, enabled)
+                data = data.copy(sharing = enabled, ownDetails = data.ownDetails.takeIf { enabled })
+                if (enabled) permissionRequest += 1
+                true
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        } finally {
+            changingSharing = false
+        }
+    }
+
+    fun offer(sample: MapLocationSample) {
+        if (data.sharing && !changingSharing) samples.value = sample
+    }
+
+    fun clearSamples() { samples.value = null }
+
+    suspend fun publish(pairId: String) {
+        samples.filterNotNull().collect { sample ->
+            if (data.pairId != pairId || !data.sharing || changingSharing) return@collect
+            if (Clock.System.now().toEpochMilliseconds() - sample.capturedAtMillis !in -5_000L..30_000L) return@collect
+            try {
+                account.publishMapLocation(pairId, sample)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A fresh fix will be sent again while the map and sharing are active.
+            }
+            delay(4_000)
+        }
+    }
 }
 
 @Composable
-internal fun rememberMapPartner(account: Account): MapPartner {
+internal fun rememberMapPartner(account: Account, active: Boolean): MapPartnerStore {
+    val store = remember(account, account.signedInEmail) { MapPartnerStore(account) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val partner by produceState(MapPartner(), account, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            try {
-                while (isActive) {
-                    value = try {
-                        account.readMapPartner()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        MapPartner(status = "не удалось обновить геопозицию")
-                    }
-                    delay(3_000)
-                }
-            } finally {
-                value = MapPartner()
+    LaunchedEffect(store, lifecycle, active) {
+        if (active) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                store.refresh()
+                delay(3_000)
             }
         }
     }
-    return partner
+    val pairId = store.data.pairId
+    val publishing = active && store.data.sharing && !store.changingSharing
+    LaunchedEffect(store, lifecycle, pairId, publishing) {
+        if (pairId != null && publishing) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try { store.publish(pairId) } finally { store.clearSamples() }
+        }
+    }
+    return store
 }

@@ -93,8 +93,7 @@ import together.account.rememberPairContent
 import together.account.rememberPairPresence
 import together.account.statusLabel
 import together.account.text
-import together.account.MapPartner
-import together.account.PartnerMapPoint
+import together.account.MapTracking
 import together.account.rememberMapPartner
 import together.chat.ChatComposer
 import together.chat.ChatSendResult
@@ -210,7 +209,7 @@ private class SelectedTabPainter(val tab: Tab, val original: Painter) : Painter(
 internal fun TogetherApp(
     account: Account,
     chatMedia: ChatMedia,
-    mapContent: @Composable (Modifier, Boolean, Boolean, String, Boolean, String, ImageBitmap?, PartnerMapPoint?, Int) -> Unit,
+    mapContent: @Composable (Modifier, Boolean, Boolean, String, Boolean, String, ImageBitmap?, MapTracking) -> Unit,
     initialAppearance: String = "blue-light",
     onAppearanceChanged: (String) -> Unit = {},
     profileName: String? = null,
@@ -282,10 +281,19 @@ internal fun TogetherApp(
                 Box(Modifier.fillMaxSize()) {
                     // Keep the native map mounted so its camera and loaded tiles survive tab changes.
                     val accentHex = if (appearance.key.startsWith("pink")) "E52352" else "2352E5"
-                    val partner = if (tab == Tab.Map && !demoMode) rememberMapPartner(account) else MapPartner()
+                    val mapVisible = tab == Tab.Map && !demoMode
+                    val mapStore = rememberMapPartner(account, active = mapVisible)
+                    val partner = mapStore.data
                     var focusRequest by remember { mutableIntStateOf(0) }
+                    val tracking = MapTracking(
+                        partner.point, partner.ownDetails,
+                        sharing = mapVisible && partner.sharing && !mapStore.changingSharing,
+                        permissionRequest = mapStore.permissionRequest,
+                        focusRequest = focusRequest,
+                        onLocation = mapStore::offer,
+                    )
                     mapContent(Modifier.matchParentSize(), appearance.dark, mapActive, accentHex, demoMode,
-                        displayName, avatar, partner.point, focusRequest)
+                        displayName, avatar, tracking)
                     Box(Modifier.matchParentSize().drawBehind {
                         drawRect(palette.background, alpha = mapCover)
                     })
@@ -460,17 +468,35 @@ internal fun TogetherApp(
                     }
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(bottom = 94.dp))
-                    if (tab == Tab.Map && (partner.point != null || partner.status != null)) {
-                        Box(Modifier.align(Alignment.BottomStart).windowInsetsPadding(WindowInsets.safeDrawing)
-                            .padding(start = 16.dp, end = 80.dp, bottom = 132.dp)) {
+                    if (mapVisible && (partner.pairId != null || partner.status != null)) {
+                        Column(
+                            Modifier.align(Alignment.BottomStart).windowInsetsPadding(WindowInsets.safeDrawing)
+                                .padding(start = 16.dp, end = 80.dp, bottom = 132.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             if (partner.point != null) {
                                 FilledTonalButton(onClick = { focusRequest++ }, shape = SquircleShape(16.dp)) {
                                     Text("к партнёру")
                                 }
-                            } else {
+                            } else if (partner.status != null) {
                                 Surface(shape = SquircleShape(12.dp)) {
                                     Text(partner.status.orEmpty(), Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                         style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            partner.pairId?.let { pairId ->
+                                FilledTonalButton(
+                                    onClick = {
+                                        scope.launch {
+                                            if (!mapStore.changeSharing(pairId, !partner.sharing)) {
+                                                snackbar.showSnackbar("не удалось изменить доступ к геопозиции")
+                                            }
+                                        }
+                                    },
+                                    enabled = !mapStore.changingSharing,
+                                    shape = SquircleShape(16.dp),
+                                ) {
+                                    Text(if (partner.sharing) "скрыть геопозицию" else "делиться геопозицией")
                                 }
                             }
                         }

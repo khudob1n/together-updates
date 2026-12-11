@@ -102,4 +102,11 @@ export const schema = `
       expires_at INTEGER NOT NULL,
       PRIMARY KEY (pair_id, user_id), FOREIGN KEY (pair_id, user_id) REFERENCES pair_members(pair_id, user_id)
     );
+    CREATE TABLE IF NOT EXISTS location_activity (
+      pair_id TEXT NOT NULL, user_id TEXT NOT NULL,
+      anchor_lat REAL, anchor_lon REAL, area_since INTEGER, last_area_fix INTEGER,
+      observed_at INTEGER NOT NULL, speed_mps REAL, battery_percent INTEGER,
+      PRIMARY KEY (pair_id, user_id),
+      FOREIGN KEY (pair_id, user_id) REFERENCES location_settings(pair_id, user_id) ON DELETE CASCADE
+    );
 `

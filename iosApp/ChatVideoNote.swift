@@ -130,6 +130,13 @@ final class TogetherVideoNoteRecorder: NSObject,
     private var primaryOutput = AVCaptureVideoDataOutput()
     private var secondaryOutput = AVCaptureVideoDataOutput()
     private let audioOutput = AVCaptureAudioDataOutput()
+    private let audioMeterLock = NSLock()
+    private var audioLevel: Float = 0
+    var recordingLevel: Float {
+        audioMeterLock.lock()
+        defer { audioMeterLock.unlock() }
+        return audioLevel
+    }
     private let destination = FileManager.default.temporaryDirectory
         .appendingPathComponent("together-note-\(UUID().uuidString).mp4")
     private var exportDestination: URL { destination.deletingPathExtension().appendingPathExtension("blurred.mp4") }
@@ -429,6 +436,12 @@ final class TogetherVideoNoteRecorder: NSObject,
         let time = CMSampleBufferGetPresentationTimeStamp(sample)
         if let firstFrame, CMTimeGetSeconds(time - firstFrame) >= Double(seconds) { return }
         if output === audioOutput {
+            if let channel = connection.audioChannels.first {
+                let level = pow(10, channel.averagePowerLevel / 20)
+                audioMeterLock.lock()
+                audioLevel = level.isFinite ? level : 0
+                audioMeterLock.unlock()
+            }
             if let firstFrame, time >= firstFrame, let audioInput, audioInput.isReadyForMoreMediaData {
                 audioInput.append(sample)
             }

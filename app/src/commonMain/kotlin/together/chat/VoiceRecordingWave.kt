@@ -26,16 +26,17 @@ import together.screenEdgeFade
 import kotlin.math.sqrt
 
 @Composable
-internal fun VoiceRecordingWave(media: ChatMedia, started: Boolean, seconds: Int, modifier: Modifier) {
+internal fun RecordingWave(media: ChatMedia, video: Boolean, started: Boolean, seconds: Int, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val accent = composerAccent()
     val fade = remember(colors.background) { screenEdgeFade(colors.background, horizontal = true) }
     val offset = remember { Animatable(0f) }
     val bars = 32
     var peaks by remember { mutableStateOf(List(bars + 1) { 0f }) }
-    LaunchedEffect(media, started) {
+    LaunchedEffect(media, video, started) {
         while (started && isActive) {
-            peaks = peaks.drop(1) + media.voiceRecordingLevel().coerceIn(0f, 1f)
+            val level = if (video) media.videoNoteRecordingLevel() else media.voiceRecordingLevel()
+            peaks = peaks.drop(1) + (level.takeIf(Float::isFinite) ?: 0f).coerceIn(0f, 1f)
             offset.snapTo(0f)
             offset.animateTo(1f, tween(56, easing = LinearEasing))
         }

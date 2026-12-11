@@ -55,18 +55,22 @@ internal fun recordingVideoNoteShape(dual: Float): Shape {
     }
 }
 
-private val squirclePoints = List(128) { index ->
+private val circlePoints = List(128) { index ->
     val angle = 2 * PI * index / 128 - PI / 2
-    val x = cos(angle).toFloat()
-    val y = sin(angle).toFloat()
+    Offset(cos(angle).toFloat(), sin(angle).toFloat())
+}
+private val squirclePoints = circlePoints.map { (x, y) ->
     Offset(sign(x) * sqrt(abs(x)), sign(y) * sqrt(abs(y)))
 }
 
+internal fun noteContour(bounds: Rect, circle: Boolean = false): List<Offset> =
+    (if (circle) circlePoints else squirclePoints).map {
+        Offset(bounds.center.x + it.x * bounds.width / 2f, bounds.center.y + it.y * bounds.height / 2f)
+    }
+
 internal fun Path.addNoteSquircle(bounds: Rect) {
-    for ((index, point) in squirclePoints.withIndex()) {
-        val x = bounds.center.x + point.x * bounds.width / 2f
-        val y = bounds.center.y + point.y * bounds.height / 2f
-        if (index == 0) moveTo(x, y) else lineTo(x, y)
+    for ((index, point) in noteContour(bounds).withIndex()) {
+        if (index == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y)
     }
     close()
 }

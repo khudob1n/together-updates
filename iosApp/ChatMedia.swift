@@ -321,6 +321,8 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
         videoPreview?.image != nil
     }
 
+    func videoNoteRecordingLevel() -> Float { videoRecorder?.recordingLevel ?? 0 }
+
     func makeVideoNotePlayer(path: String, circle: Bool, fill: Bool, legacyDual: Bool,
                              finished: @escaping (String?) -> Void) -> UIView {
         VideoNotePlaybackView(path: path, circle: circle, fill: fill, legacyDual: legacyDual, finished: finished)
