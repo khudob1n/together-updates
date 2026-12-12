@@ -1,5 +1,6 @@
 package together.chat
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -7,8 +8,20 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.ktor.http.encodeURLQueryComponent
@@ -139,39 +152,91 @@ internal fun ChatRequestDialog(
 @Composable
 internal fun ChatRequestWidget(request: ChatRequest) {
     val colors = MaterialTheme.colorScheme
+    val accent = composerAccent()
     val uriHandler = LocalUriHandler.current
     var routeFailed by remember(request) { mutableStateOf(false) }
+    val openRoute = (request as? ChatRequest.Pickup)?.let { pickup ->
+        {
+            val destination = pickup.destination.encodeURLQueryComponent()
+            routeFailed = runCatching {
+                uriHandler.openUri("https://www.google.com/maps/dir/?api=1&destination=$destination&travelmode=driving")
+            }.isFailure
+        }
+    }
+    val detail = when (request) {
+        is ChatRequest.Money -> request.amountLabel
+        is ChatRequest.Pickup -> request.address.ifBlank { "точка встречи на карте" }
+    }
+    val routeAction = if (openRoute == null) Modifier else Modifier.semantics {
+        customActions = listOf(CustomAccessibilityAction("открыть маршрут") {
+            openRoute()
+            !routeFailed
+        })
+    }
+    val iconSize = 36.dp
+    val iconGap = 8.dp
+    val detailIndent = iconSize + iconGap
     Column(
-        Modifier.widthIn(max = 244.dp).fillMaxWidth().padding(7.dp)
-            .background(colors.background, ControlShape).padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        Modifier.widthIn(max = 268.dp).fillMaxWidth().then(routeAction)
+            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(34.dp).background(colors.secondaryContainer, ControlShape), contentAlignment = Alignment.Center) {
-                val icon = when (request) {
-                    is ChatRequest.Pickup -> "↗"
-                    is ChatRequest.Money -> request.currency.symbol
+        Row(horizontalArrangement = Arrangement.spacedBy(iconGap), verticalAlignment = Alignment.Top) {
+            Box(
+                Modifier.size(iconSize).background(colors.primary.copy(alpha = .12f), ControlShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(20.dp)) {
+                    scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
+                        val stroke = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        when (request.kind) {
+                            ChatRequestKind.Pickup -> {
+                                val pin = Path().apply {
+                                    moveTo(12f, 21f)
+                                    cubicTo(9f, 18f, 5f, 14f, 5f, 10f)
+                                    cubicTo(5f, 6f, 8f, 3f, 12f, 3f)
+                                    cubicTo(16f, 3f, 19f, 6f, 19f, 10f)
+                                    cubicTo(19f, 14f, 15f, 18f, 12f, 21f)
+                                    close()
+                                }
+                                drawPath(pin, accent, style = stroke)
+                                drawCircle(accent, 2.2f, Offset(12f, 10f), style = stroke)
+                            }
+                            ChatRequestKind.Money -> {
+                                drawRoundRect(accent, Offset(3f, 5f), Size(18f, 14f), CornerRadius(3f), style = stroke)
+                                drawRoundRect(accent, Offset(14f, 9f), Size(7f, 6f), CornerRadius(2f), style = stroke)
+                                drawCircle(accent, 1f, Offset(17.5f, 12f))
+                            }
+                        }
+                    }
                 }
-                Text(icon,
-                    color = colors.onSecondaryContainer, style = MaterialTheme.typography.titleLarge)
             }
-            Text(request.kind.title, style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(request.kind.title, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Text(detail, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
         }
-        when (request) {
-            is ChatRequest.Money -> Text(request.amountLabel, style = MaterialTheme.typography.headlineSmall)
-            is ChatRequest.Pickup -> Text(request.address.ifBlank { "точка встречи на карте" })
-        }
-        if (request.note.isNotBlank()) Text(request.note, style = MaterialTheme.typography.bodyMedium)
-        if (request is ChatRequest.Pickup) {
-            ModalButton(
-                "маршрут", {
-                    val destination = request.destination.encodeURLQueryComponent()
-                    routeFailed = runCatching {
-                        uriHandler.openUri("https://www.google.com/maps/dir/?api=1&destination=$destination&travelmode=driving")
-                    }.isFailure
-                }, Modifier.fillMaxWidth(),
+        if (request.note.isNotBlank()) {
+            Text(
+                request.note, Modifier.padding(start = detailIndent),
+                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
             )
-            if (routeFailed) Text("не удалось открыть карты", color = colors.error, style = MaterialTheme.typography.labelMedium)
+        }
+        if (openRoute != null) {
+            FilledTonalButton(
+                onClick = openRoute,
+                modifier = Modifier.fillMaxWidth().padding(start = detailIndent),
+                shape = ControlShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = colors.primary.copy(alpha = .12f), contentColor = accent,
+                ),
+            ) {
+                Text("открыть маршрут")
+            }
+            if (routeFailed) Text(
+                "не удалось открыть карты", Modifier.padding(start = detailIndent),
+                color = colors.error, style = MaterialTheme.typography.labelMedium,
+            )
         }
     }
 }
