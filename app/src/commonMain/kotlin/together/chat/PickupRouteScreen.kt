@@ -79,6 +79,7 @@ internal fun PickupRouteScreen(
     var loading by remember(pickup) { mutableStateOf("Строим маршрут") }
     var error by remember(pickup) { mutableStateOf<String?>(null) }
     var guiding by remember(pickup) { mutableStateOf(false) }
+    var voiceMuted by remember(navigation) { mutableStateOf(navigation.isVoiceMuted()) }
     var following by remember(pickup) { mutableStateOf(false) }
     var arrived by remember(pickup) { mutableStateOf(false) }
     var reroute by remember(pickup) { mutableStateOf(PickupRerouteStatus.Finished) }
@@ -178,6 +179,10 @@ internal fun PickupRouteScreen(
                 navigation.stop()
             }
 
+            override fun onStopped() {
+                if (guiding) exit()
+            }
+
             override fun onFailure() {
                 if (!guiding) return
                 guiding = false
@@ -189,6 +194,7 @@ internal fun PickupRouteScreen(
         })
     }
 
+    val startTrip = rememberPickupTripStart(::start)
     val currentRoute = route
     val currentProgress = progress
     val explore = remember { { following = false } }
@@ -205,10 +211,22 @@ internal fun PickupRouteScreen(
                 currentProgress?.instruction == null -> "Определяем следующий манёвр"
                 else -> null
             }
-            ManeuverCard(
-                currentProgress, status,
+            Row(
                 Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(16.dp).widthIn(max = 420.dp).fillMaxWidth(),
-            )
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                ManeuverCard(currentProgress, status, Modifier.weight(1f))
+                HeaderActionButton(
+                    Modifier,
+                    if (voiceMuted) HeaderGlyph.SoundOff else HeaderGlyph.SoundOn,
+                    if (voiceMuted) "Включить голосовые подсказки" else "Выключить голосовые подсказки",
+                    dark,
+                ) {
+                    voiceMuted = !voiceMuted
+                    navigation.setVoiceMuted(voiceMuted)
+                }
+            }
         } else {
             Box(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().background(screenEdgeFade(colors.background))
@@ -256,7 +274,7 @@ internal fun PickupRouteScreen(
                             when {
                                 currentRoute != null -> {
                                     TripMetrics(eta, currentRoute.distanceMeters, currentRoute.durationSeconds)
-                                    ModalButton("Поехали", ::start, Modifier.fillMaxWidth())
+                                    ModalButton("Поехали", startTrip, Modifier.fillMaxWidth())
                                 }
                                 error != null -> {
                                     Text(checkNotNull(error), color = colors.error, style = MaterialTheme.typography.bodyMedium)

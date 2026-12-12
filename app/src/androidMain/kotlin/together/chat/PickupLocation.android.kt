@@ -4,11 +4,13 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.os.Build
 import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.location.LocationListenerCompat
 import kotlinx.coroutines.CompletableDeferred
@@ -83,5 +85,25 @@ private suspend fun Context.pickupPosition(): PickupPoint? {
         }
         result.invokeOnCancellation { manager.removeUpdates(listener) }
         if (!started && result.isActive) result.resume(null)
+    }
+}
+
+@Composable
+internal actual fun rememberPickupTripStart(start: () -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val currentStart = rememberUpdatedState(start)
+    val preference = remember(context) { context.getSharedPreferences("pickupNavigation", Context.MODE_PRIVATE) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        currentStart.value()
+    }
+    return {
+        if (Build.VERSION.SDK_INT >= 33 && !context.hasPermission(Manifest.permission.POST_NOTIFICATIONS) &&
+            !preference.getBoolean("askedForNotifications", false)
+        ) {
+            preference.edit().putBoolean("askedForNotifications", true).apply()
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            currentStart.value()
+        }
     }
 }

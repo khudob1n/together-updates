@@ -7,12 +7,16 @@ import TogetherKit
 
 final class TogetherPickupNavigation: NSObject, PickupNavigation {
     private static let locale = Locale(identifier: "ru_RU")
+    private static let mutePreference = "together.pickupVoiceMuted"
     private static let provider = MapboxNavigationProvider(coreConfig: CoreConfig(locale: locale, predictiveCacheConfig: nil))
 
     private var request: Task<NavigationRoutes, Error>?
     private var requestGeneration = 0
     private var previewRoutes: NavigationRoutes?
     private var session: SessionController?
+    private var voiceController: RouteVoiceController?
+    private var navigationController: NavigationController?
+    private var rerouting = false
     private var activeRouteId: RouteId?
     private var listener: PickupNavigationListener?
     private var subscriptions = Set<AnyCancellable>()
@@ -32,6 +36,7 @@ final class TogetherPickupNavigation: NSObject, PickupNavigation {
             }
             let options = NavigationRouteOptions(waypoints: waypoints, locale: Self.locale, distanceUnit: .kilometer)
             options.includesAlternativeRoutes = false
+            options.includesSpokenInstructions = true
             let generation = requestGeneration
             let fetch = Self.provider.mapboxNavigation.routingProvider().calculateRoutes(options: options)
             request = fetch
@@ -69,6 +74,8 @@ final class TogetherPickupNavigation: NSObject, PickupNavigation {
             let session = sdk.tripSession()
             self.session = session
             let navigation = sdk.navigation()
+            navigationController = navigation
+            startVoice()
 
             navigation.locationMatching
                 .receive(on: DispatchQueue.main)
@@ -99,6 +106,8 @@ final class TogetherPickupNavigation: NSObject, PickupNavigation {
                 .sink { [weak self] _ in
                     guard let self else { return }
                     if self.hasProgress {
+                        self.rerouting = false
+                        MainActor.assumeIsolated { self.startVoice() }
                         self.listener?.onReroute(status: .failed)
                     } else {
                         self.listener?.onFailure()
@@ -114,6 +123,9 @@ final class TogetherPickupNavigation: NSObject, PickupNavigation {
         MainActor.assumeIsolated {
             listener = nil
             subscriptions.removeAll()
+            stopVoice()
+            navigationController = nil
+            rerouting = false
             session?.setToIdle()
             session = nil
             activeRouteId = nil
@@ -121,6 +133,41 @@ final class TogetherPickupNavigation: NSObject, PickupNavigation {
             hasProgress = false
             previewRoutes = nil
         }
+    }
+
+    func isVoiceMuted() -> Bool {
+        UserDefaults.standard.bool(forKey: Self.mutePreference)
+    }
+
+    func setVoiceMuted(muted: Bool) {
+        MainActor.assumeIsolated {
+            UserDefaults.standard.set(muted, forKey: Self.mutePreference)
+            if muted { stopVoice() }
+            else { startVoice() }
+        }
+    }
+
+    @MainActor
+    private func startVoice() {
+        guard let navigationController, voiceController == nil, !rerouting, !isVoiceMuted() else { return }
+        let synthesizer = MultiplexedSpeechSynthesizer(
+            mapboxSpeechApiConfiguration: Self.provider.coreConfig.credentials.speech,
+            skuTokenProvider: Self.provider.skuTokenProvider.skuToken
+        )
+        synthesizer.locale = Self.locale
+        synthesizer.muted = false
+        voiceController = RouteVoiceController(
+            routeProgressing: navigationController.routeProgress,
+            rerouteSoundTrigger: Empty<Void, Never>().eraseToAnyPublisher(),
+            speechSynthesizer: synthesizer
+        )
+    }
+
+    @MainActor
+    private func stopVoice() {
+        voiceController?.speechSynthesizer.muted = true
+        voiceController?.speechSynthesizer.interruptSpeaking()
+        voiceController = nil
     }
 
     private func updateLocation(_ matching: MapMatchingState) {
@@ -157,12 +204,23 @@ final class TogetherPickupNavigation: NSObject, PickupNavigation {
     }
 
     private func updateRerouting(_ status: ReroutingStatus) {
-        switch status.event {
-        case is ReroutingStatus.Events.FetchingRoute: listener?.onReroute(status: .fetching)
-        case is ReroutingStatus.Events.Failed: listener?.onReroute(status: .failed)
-        case is ReroutingStatus.Events.Fetched, is ReroutingStatus.Events.Interrupted:
-            listener?.onReroute(status: .finished)
-        default: break
+        MainActor.assumeIsolated {
+            switch status.event {
+            case is ReroutingStatus.Events.FetchingRoute:
+                rerouting = true
+                stopVoice()
+                listener?.onReroute(status: .fetching)
+            case is ReroutingStatus.Events.Failed:
+                rerouting = false
+                startVoice()
+                listener?.onReroute(status: .failed)
+            case is ReroutingStatus.Events.Fetched, is ReroutingStatus.Events.Interrupted:
+                rerouting = false
+                startVoice()
+                listener?.onReroute(status: .finished)
+            default:
+                break
+            }
         }
     }
 

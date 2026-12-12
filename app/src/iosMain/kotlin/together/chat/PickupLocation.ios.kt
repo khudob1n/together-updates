@@ -73,3 +73,6 @@ private class PickupDelegate(
         if (didFailWithError.code == kCLErrorDenied.toLong()) finish(null)
     }
 }
+
+@Composable
+internal actual fun rememberPickupTripStart(start: () -> Unit): () -> Unit = start

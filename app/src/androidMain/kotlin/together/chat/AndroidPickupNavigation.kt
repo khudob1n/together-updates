@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import com.mapbox.api.directions.v5.DirectionsCriteria
 import com.mapbox.api.directions.v5.models.RouteOptions
@@ -29,11 +31,23 @@ import com.mapbox.navigation.core.reroute.RerouteController.RerouteStateV2Observ
 import com.mapbox.navigation.core.trip.session.LocationMatcherResult
 import com.mapbox.navigation.core.trip.session.LocationObserver
 import com.mapbox.navigation.core.trip.session.RouteProgressObserver
+import com.mapbox.navigation.core.trip.session.TripSessionState
+import com.mapbox.navigation.core.trip.session.TripSessionStateObserver
+import com.mapbox.navigation.core.trip.session.VoiceInstructionsObserver
+import com.mapbox.navigation.voice.api.MapboxSpeechApi
+import com.mapbox.navigation.voice.api.MapboxVoiceInstructionsPlayer
 import together.R
 import together.account.RouteCoordinate
 
 @OptIn(ExperimentalMapboxNavigationAPI::class)
 internal class AndroidPickupNavigation(private val context: Context) : PickupNavigation {
+    private val preferences = context.getSharedPreferences("pickupNavigation", Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+    private var tripStarted = false
+    private var speech: MapboxSpeechApi? = null
+    private var voicePlayer: MapboxVoiceInstructionsPlayer? = null
+    private var speechGeneration = 0
+
     private var sdk: MapboxNavigation? = null
     private var previewRoute: NavigationRoute? = null
     private var requestedRoute: Long? = null
@@ -61,6 +75,7 @@ internal class AndroidPickupNavigation(private val context: Context) : PickupNav
             .geometries(DirectionsCriteria.GEOMETRY_POLYLINE6)
             .alternatives(false)
             .language("ru")
+            .voiceUnits("metric")
             .build()
 
         requestedRoute = navigation.requestRoutes(options, object : NavigationRouterCallback {
@@ -105,6 +120,10 @@ internal class AndroidPickupNavigation(private val context: Context) : PickupNav
         if (this.listener != null) return
         this.listener = listener
         activeRouteId = route.id
+        speech = MapboxSpeechApi(context, "ru-RU")
+        voicePlayer = MapboxVoiceInstructionsPlayer(context, "ru-RU")
+        navigation.registerVoiceInstructionsObserver(voiceObserver)
+        navigation.registerTripSessionStateObserver(tripObserver)
         navigation.registerLocationObserver(locationObserver)
         navigation.registerRouteProgressObserver(progressObserver)
         navigation.registerRoutesObserver(routesObserver)
@@ -116,8 +135,8 @@ internal class AndroidPickupNavigation(private val context: Context) : PickupNav
                 listener.onFailure()
             } else {
                 try {
-                    navigation.startTripSession(withForegroundService = false)
-                } catch (_: SecurityException) {
+                    navigation.startTripSession(withForegroundService = true)
+                } catch (_: RuntimeException) {
                     listener.onFailure()
                 }
             }
@@ -133,6 +152,13 @@ internal class AndroidPickupNavigation(private val context: Context) : PickupNav
         latestRaw = null
         lastRawTimestamp = null
         sdk = null
+        tripStarted = false
+        navigation.unregisterTripSessionStateObserver(tripObserver)
+        navigation.unregisterVoiceInstructionsObserver(voiceObserver)
+        stopVoice()
+        voicePlayer?.shutdown()
+        voicePlayer = null
+        speech = null
         navigation.unregisterLocationObserver(locationObserver)
         navigation.unregisterRouteProgressObserver(progressObserver)
         navigation.unregisterRoutesObserver(routesObserver)
@@ -140,6 +166,49 @@ internal class AndroidPickupNavigation(private val context: Context) : PickupNav
         navigation.getRerouteController()?.unregisterRerouteStateV2Observer(rerouteObserver)
         navigation.stopTripSession()
         MapboxNavigationProvider.destroy()
+    }
+
+    override fun isVoiceMuted(): Boolean = preferences.getBoolean("voiceMuted", false)
+
+    override fun setVoiceMuted(muted: Boolean) {
+        preferences.edit().putBoolean("voiceMuted", muted).apply()
+        if (muted) stopVoice()
+    }
+
+    private fun stopVoice() {
+        speechGeneration++
+        speech?.cancel()
+        voicePlayer?.clear()
+    }
+
+    private val voiceObserver = VoiceInstructionsObserver { instruction ->
+        val generator = speech ?: return@VoiceInstructionsObserver
+        val player = voicePlayer ?: return@VoiceInstructionsObserver
+        if (isVoiceMuted()) return@VoiceInstructionsObserver
+
+        val generation = ++speechGeneration
+        generator.cancel()
+        generator.generate(instruction) { result ->
+            val announcement = result.value?.announcement ?: result.error?.fallback ?: return@generate
+            if (generation == speechGeneration) {
+                player.play(announcement) { generator.clean(it) }
+            } else {
+                generator.clean(announcement)
+            }
+        }
+    }
+
+    private val tripObserver = TripSessionStateObserver { state ->
+        if (state == TripSessionState.STARTED) {
+            tripStarted = true
+        } else if (tripStarted) {
+            tripStarted = false
+            stopVoice()
+            val stopped = listener
+            main.post {
+                if (listener === stopped) stopped?.onStopped()
+            }
+        }
     }
 
     private fun hasLocationPermission(): Boolean =
@@ -194,7 +263,10 @@ internal class AndroidPickupNavigation(private val context: Context) : PickupNav
 
     private val rerouteObserver = RerouteStateV2Observer { state ->
         val status = when (state) {
-            is RerouteStateV2.FetchingRoute -> PickupRerouteStatus.Fetching
+            is RerouteStateV2.FetchingRoute -> {
+                stopVoice()
+                PickupRerouteStatus.Fetching
+            }
             is RerouteStateV2.Failed -> PickupRerouteStatus.Failed
             is RerouteStateV2.Idle, is RerouteStateV2.Interrupted, is RerouteStateV2.RouteFetched -> PickupRerouteStatus.Finished
             else -> null

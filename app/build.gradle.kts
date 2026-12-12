@@ -38,6 +38,7 @@ kotlin {
             implementation("androidx.media3:media3-transformer:1.8.0")
             implementation("com.mapbox.maps:android-ndk27:11.26.0")
             implementation("com.mapbox.navigationcore:navigation-ndk27:3.26.0")
+            implementation("com.mapbox.navigationcore:voice-ndk27:3.26.0")
             implementation("io.ktor:ktor-client-okhttp:3.3.3")
         }
         iosMain.dependencies { implementation("io.ktor:ktor-client-darwin:3.3.3") }
@@ -55,8 +56,8 @@ android {
         applicationId = "app.together.mobile"
         minSdk = 24
         targetSdk = 35
-        versionCode = providers.gradleProperty("togetherVersionCode").map(String::toInt).orElse(57).get()
-        versionName = providers.gradleProperty("togetherVersionName").orElse("1.3.53").get()
+        versionCode = providers.gradleProperty("togetherVersionCode").map(String::toInt).orElse(58).get()
+        versionName = providers.gradleProperty("togetherVersionName").orElse("1.3.54").get()
         resValue("string", "update_manifest_url", providers.gradleProperty("togetherUpdateManifestUrl").orElse("").get())
         val mapboxToken = providers.environmentVariable("MAPBOX_PUBLIC_TOKEN").orNull
             ?: rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use {

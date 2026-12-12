@@ -17,6 +17,11 @@
     </array>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>Чтобы показать тебя на карте, вести к точке встречи и передавать геопозицию партнёру, если включён обмен</string>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>location</string>
+        <string>audio</string>
+    </array>
     <key>NSMicrophoneUsageDescription</key>
     <string>Чтобы записывать голосовые сообщения и звук для видео в чате</string>
     <key>NSCameraUsageDescription</key>

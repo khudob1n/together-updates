@@ -163,7 +163,7 @@ internal fun Ideas(
     }
 }
 
-internal enum class HeaderGlyph { Back, Add, AddFolder, Confirm, Locate }
+internal enum class HeaderGlyph { Back, Add, AddFolder, Confirm, Locate, SoundOn, SoundOff }
 
 @Composable
 internal fun HeaderActionButton(
@@ -228,6 +228,26 @@ internal fun HeaderActionButton(
                                     lineTo(12f, 16.5f)
                                     moveTo(9.5f, 14f)
                                     lineTo(14.5f, 14f)
+                                }
+                                HeaderGlyph.SoundOn, HeaderGlyph.SoundOff -> {
+                                    moveTo(4f, 9f)
+                                    lineTo(8f, 9f)
+                                    lineTo(13f, 5f)
+                                    lineTo(13f, 19f)
+                                    lineTo(8f, 15f)
+                                    lineTo(4f, 15f)
+                                    close()
+                                    if (glyph == HeaderGlyph.SoundOn) {
+                                        moveTo(16f, 9f)
+                                        quadraticTo(19f, 12f, 16f, 15f)
+                                        moveTo(19f, 6f)
+                                        quadraticTo(25f, 12f, 19f, 18f)
+                                    } else {
+                                        moveTo(16f, 10f)
+                                        lineTo(20f, 14f)
+                                        moveTo(20f, 10f)
+                                        lineTo(16f, 14f)
+                                    }
                                 }
                                 HeaderGlyph.Locate -> {
                                     addOval(Rect(5f, 5f, 19f, 19f))
