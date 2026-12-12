@@ -13,6 +13,7 @@ import together.account.rememberAccount
 import together.account.MapTracking
 import together.chat.ChatMediaIos
 import together.chat.IosChatMedia
+import together.chat.PickupNavigation
 
 @OptIn(ExperimentalForeignApi::class)
 fun MainViewController(
@@ -23,6 +24,7 @@ fun MainViewController(
     readSession: () -> String?,
     writeSession: (String?) -> Unit,
     chatMedia: ChatMediaIos,
+    createPickupNavigation: () -> PickupNavigation,
 ): UIViewController = ComposeUIViewController {
     val account = rememberAccount(readSession, writeSession)
     val accountScope = rememberCoroutineScope()
@@ -47,6 +49,7 @@ fun MainViewController(
                 ),
             )
         },
+        createPickupNavigation = createPickupNavigation,
         initialAppearance = initialAppearance,
         onAppearanceChanged = onAppearanceChanged,
         profileName = account.name,

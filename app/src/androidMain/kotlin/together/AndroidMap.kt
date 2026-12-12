@@ -61,6 +61,7 @@ import com.mapbox.maps.MapInitOptions
 import com.mapbox.maps.MapView
 import com.mapbox.maps.ViewAnnotationAnchor
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
+import com.mapbox.maps.plugin.animation.easeTo
 import com.mapbox.maps.plugin.animation.flyTo
 import com.mapbox.maps.plugin.annotation.annotations
 import com.mapbox.maps.plugin.annotation.generated.CircleAnnotationOptions
@@ -69,7 +70,13 @@ import com.mapbox.maps.plugin.annotation.generated.createCircleAnnotationManager
 import com.mapbox.maps.plugin.annotation.generated.createPolylineAnnotationManager
 import com.mapbox.maps.plugin.attribution.attribution
 import com.mapbox.maps.plugin.compass.compass
+import com.mapbox.android.gestures.MoveGestureDetector
+import com.mapbox.android.gestures.RotateGestureDetector
+import com.mapbox.android.gestures.StandardScaleGestureDetector
 import com.mapbox.maps.plugin.gestures.OnMapClickListener
+import com.mapbox.maps.plugin.gestures.OnMoveListener
+import com.mapbox.maps.plugin.gestures.OnRotateListener
+import com.mapbox.maps.plugin.gestures.OnScaleListener
 import com.mapbox.maps.plugin.gestures.gestures
 import com.mapbox.maps.plugin.logo.logo
 import com.mapbox.maps.plugin.scalebar.scalebar
@@ -133,8 +140,14 @@ internal fun AndroidMap(
     val shape = RoundedCornerShape(18.dp)
     val density = LocalDensity.current
     val insets = WindowInsets.safeDrawing
+    val guiding = tracking.route?.guiding == true
+    val attributionLeftMargin = with(density) { 75.dp.toPx() }
     val bottomMargin = (insets.getBottom(density) + with(density) {
-        (if (tracking.routePreview && tracking.pointSelection == null) 210.dp else 90.dp).roundToPx()
+        when {
+            guiding -> 170.dp
+            tracking.routePreview && tracking.pointSelection == null -> 210.dp
+            else -> 90.dp
+        }.roundToPx()
     }).toFloat()
 
     DisposableEffect(owner, context) {
@@ -258,6 +271,8 @@ internal fun AndroidMap(
             update = {
                 it.logo.marginBottom = bottomMargin
                 it.attribution.marginBottom = bottomMargin
+                it.attribution.position = Gravity.BOTTOM or (if (guiding) Gravity.START else Gravity.END)
+                it.attribution.marginLeft = if (guiding) attributionLeftMargin else 0f
                 it.visibility = if (active) View.VISIBLE else View.INVISIBLE
                 it.importantForAccessibility = if (active) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -387,8 +402,37 @@ private fun DrawPickupRoute(map: MapView, route: MapRoute, dark: Boolean) {
                 .withCircleColor(accent).withCircleStrokeColor(outline).withCircleStrokeWidth(2.5))
         }
     }
+    val explore by rememberUpdatedState(route.onExplore)
+    DisposableEffect(map, route.following) {
+        if (!route.following) return@DisposableEffect onDispose {}
+        val move = object : OnMoveListener {
+            override fun onMoveBegin(detector: MoveGestureDetector) { explore?.invoke() }
+            override fun onMove(detector: MoveGestureDetector) = false
+            override fun onMoveEnd(detector: MoveGestureDetector) = Unit
+        }
+        val scale = object : OnScaleListener {
+            override fun onScaleBegin(detector: StandardScaleGestureDetector) { explore?.invoke() }
+            override fun onScale(detector: StandardScaleGestureDetector) = Unit
+            override fun onScaleEnd(detector: StandardScaleGestureDetector) = Unit
+        }
+        val rotate = object : OnRotateListener {
+            override fun onRotateBegin(detector: RotateGestureDetector) { explore?.invoke() }
+            override fun onRotate(detector: RotateGestureDetector) = Unit
+            override fun onRotateEnd(detector: RotateGestureDetector) = Unit
+        }
+        map.gestures.addOnMoveListener(move)
+        map.gestures.addOnScaleListener(scale)
+        map.gestures.addOnRotateListener(rotate)
+        onDispose {
+            map.gestures.removeOnMoveListener(move)
+            map.gestures.removeOnScaleListener(scale)
+            map.gestures.removeOnRotateListener(rotate)
+        }
+    }
+
     val followedPoint = route.origin.takeIf { route.following }
-    LaunchedEffect(map, route.destination, route.path, followedPoint) {
+    LaunchedEffect(map, route.destination, route.path, route.guiding, followedPoint, route.bearing) {
+        if (route.guiding && followedPoint == null) return@LaunchedEffect
         map.doOnLayout { view ->
             val padding = EdgeInsets(
                 minOf(view.height * .18, 110.0 * view.resources.displayMetrics.density),
@@ -398,13 +442,21 @@ private fun DrawPickupRoute(map: MapView, route: MapRoute, dark: Boolean) {
             )
             val camera = when {
                 followedPoint != null -> CameraOptions.Builder().center(followedPoint.mapPoint())
-                    .zoom(16.0).padding(padding).build()
-                route.path.size >= 2 -> map.mapboxMap.cameraForCoordinates(route.path.map { it.mapPoint() },
+                    .zoom(16.4)
+                    .bearing(route.bearing ?: map.mapboxMap.cameraState.bearing)
+                    .pitch(35.0)
+                    .padding(EdgeInsets(view.height * .21, 0.0, view.height * .12, 0.0))
+                    .build()
+                route.path.size >= 2 -> map.mapboxMap.cameraForCoordinates((route.path + route.destination).map { it.mapPoint() },
                     CameraOptions.Builder().build(), padding, 16.0, null)
                 else -> CameraOptions.Builder().center(route.destination.mapPoint())
                     .zoom(15.0).padding(padding).build()
             }
-            map.mapboxMap.setCamera(camera)
+            if (followedPoint != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled())) {
+                map.mapboxMap.easeTo(camera, mapAnimationOptions { duration(700L) })
+            } else {
+                map.mapboxMap.setCamera(camera)
+            }
         }
     }
 }

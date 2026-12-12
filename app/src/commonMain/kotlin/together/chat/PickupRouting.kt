@@ -9,19 +9,11 @@ import io.ktor.http.isSuccess
 import kotlinx.serialization.json.*
 import together.account.RouteCoordinate
 import together.account.text
-import kotlin.math.*
 
 @Composable
 internal expect fun pickupMapToken(): String?
 
 internal data class MeetingPoint(val position: RouteCoordinate, val label: String)
-
-internal data class DrivingRoute(
-    val path: List<RouteCoordinate>,
-    val distanceMeters: Double,
-    val durationSeconds: Double,
-    val nextInstruction: String?,
-)
 
 internal class PickupRouting(private val http: HttpClient, private val token: String) {
     suspend fun findAddress(address: String): MeetingPoint {
@@ -41,29 +33,6 @@ internal class PickupRouting(private val http: HttpClient, private val token: St
         return MeetingPoint(coordinate, label)
     }
 
-    suspend fun drive(from: RouteCoordinate, to: RouteCoordinate): DrivingRoute {
-        val positions = "${from.longitude},${from.latitude};${to.longitude},${to.latitude}"
-        val response = http.get("https://api.mapbox.com/directions/v5/mapbox/driving/$positions") {
-            parameter("geometries", "geojson")
-            parameter("overview", "full")
-            parameter("steps", "true")
-            parameter("language", "ru")
-            parameter("access_token", token)
-        }.asJson()
-        val route = response.array("routes").firstOrNull() as? JsonObject
-            ?: throw ChatMediaFailure("Автомобильный маршрут не найден")
-        val path = route.objectValue("geometry")?.array("coordinates").orEmpty().mapNotNull { it.routeCoordinate() }
-        val distance = route.nonnegativeNumber("distance")
-        val duration = route.nonnegativeNumber("duration")
-        if (path.size < 2 || distance == null || duration == null) {
-            throw ChatMediaFailure("Карта вернула неполный маршрут")
-        }
-        val leg = route.array("legs").firstOrNull() as? JsonObject
-        val maneuvers = leg?.array("steps").orEmpty().mapNotNull { (it as? JsonObject)?.objectValue("maneuver") }
-        val next = maneuvers.firstOrNull { it.text("type") != "depart" }?.text("instruction")
-        return DrivingRoute(path, distance, duration, next)
-    }
-
     private suspend fun io.ktor.client.statement.HttpResponse.asJson(): JsonObject {
         if (!status.isSuccess()) throw ChatMediaFailure("Карта временно недоступна, попробуй ещё раз")
         return Json.parseToJsonElement(bodyAsText()).jsonObject
@@ -72,7 +41,6 @@ internal class PickupRouting(private val http: HttpClient, private val token: St
 
 private fun JsonObject.objectValue(key: String) = get(key) as? JsonObject
 private fun JsonObject.array(key: String) = (get(key) as? JsonArray).orEmpty()
-private fun JsonObject.nonnegativeNumber(key: String) = get(key).number()?.takeIf { it.isFinite() && it >= 0 }
 private fun JsonElement?.number() = (this as? JsonPrimitive)?.doubleOrNull
 
 private fun JsonElement?.routeCoordinate(): RouteCoordinate? {
@@ -83,12 +51,3 @@ private fun JsonElement?.routeCoordinate(): RouteCoordinate? {
 }
 
 internal fun PickupPoint.routeCoordinate() = RouteCoordinate(latitude, longitude)
-
-internal fun RouteCoordinate.distanceTo(other: RouteCoordinate): Double {
-    val radians = PI / 180
-    val deltaLatitude = sin((other.latitude - latitude) * radians / 2)
-    val deltaLongitude = sin((other.longitude - longitude) * radians / 2)
-    val fraction = deltaLatitude * deltaLatitude +
-        cos(latitude * radians) * cos(other.latitude * radians) * deltaLongitude * deltaLongitude
-    return 12_742_000 * asin(sqrt(fraction.coerceIn(0.0, 1.0)))
-}

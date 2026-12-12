@@ -1,0 +1,43 @@
+package together.chat
+
+import together.account.RouteCoordinate
+
+// Implemented by the native Mapbox Navigation SDK on each platform. Callbacks run on the UI thread.
+interface PickupNavigation {
+    fun requestRoute(
+        origin: RouteCoordinate,
+        destination: RouteCoordinate,
+        result: (PickupNavigationRoute?, String?) -> Unit,
+    )
+
+    fun cancelRouteRequest()
+    fun start(listener: PickupNavigationListener)
+    fun stop()
+}
+
+interface PickupNavigationListener {
+    fun onRouteChanged(route: PickupNavigationRoute)
+    fun onProgress(progress: PickupNavigationProgress)
+    fun onLocation(position: RouteCoordinate, bearing: Double)
+    fun onReroute(status: PickupRerouteStatus)
+    fun onArrival()
+    fun onFailure()
+}
+
+data class PickupNavigationRoute(
+    val path: List<RouteCoordinate>,
+    val distanceMeters: Double,
+    val durationSeconds: Double,
+)
+
+data class PickupNavigationProgress(
+    val distanceMeters: Double,
+    val durationSeconds: Double,
+    val maneuverDistanceMeters: Double,
+    val street: String?,
+    val instruction: String?,
+    val maneuverType: String?,
+    val maneuverDirection: String?,
+)
+
+enum class PickupRerouteStatus { Fetching, Finished, Failed }

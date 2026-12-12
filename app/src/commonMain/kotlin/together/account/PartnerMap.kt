@@ -60,6 +60,9 @@ data class MapRoute(
     val origin: RouteCoordinate? = null,
     val path: List<RouteCoordinate> = emptyList(),
     val following: Boolean = false,
+    val guiding: Boolean = false,
+    val bearing: Double? = null,
+    val onExplore: (() -> Unit)? = null,
 )
 
 data class MapTracking(

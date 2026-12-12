@@ -31,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
@@ -162,7 +163,7 @@ internal fun Ideas(
     }
 }
 
-internal enum class HeaderGlyph { Back, Add, AddFolder, Confirm }
+internal enum class HeaderGlyph { Back, Add, AddFolder, Confirm, Locate }
 
 @Composable
 internal fun HeaderActionButton(
@@ -227,6 +228,18 @@ internal fun HeaderActionButton(
                                     lineTo(12f, 16.5f)
                                     moveTo(9.5f, 14f)
                                     lineTo(14.5f, 14f)
+                                }
+                                HeaderGlyph.Locate -> {
+                                    addOval(Rect(5f, 5f, 19f, 19f))
+                                    addOval(Rect(10f, 10f, 14f, 14f))
+                                    moveTo(12f, 2f)
+                                    lineTo(12f, 5f)
+                                    moveTo(12f, 19f)
+                                    lineTo(12f, 22f)
+                                    moveTo(2f, 12f)
+                                    lineTo(5f, 12f)
+                                    moveTo(19f, 12f)
+                                    lineTo(22f, 12f)
                                 }
                                 HeaderGlyph.Confirm -> {
                                     moveTo(5f, 12f)

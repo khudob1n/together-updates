@@ -8,7 +8,7 @@ import TogetherKit
 import UIKit
 import UserNotifications
 
-private final class TogetherMapViewController: UIViewController, CLLocationManagerDelegate {
+private final class TogetherMapViewController: UIViewController, CLLocationManagerDelegate, GestureManagerDelegate {
     private enum LocationRequest { case idle, permission, fix, tracking }
 
     private var isDark: Bool
@@ -40,6 +40,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     private var routeDots: CircleAnnotationManager?
     private var drawnRoute: MapRoute?
     private var needsRouteCamera = false
+    private var wasFollowingRoute = false
     private var pointSelection: MapPointSelection?
     private var pointSelectionCamera: AnyCancelable?
     private var pointSelectionTap: AnyCancelable?
@@ -48,9 +49,11 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         self.tracking = tracking
         locateButton?.isHidden = isDemo || tracking.routePreview
         if tracking.routePreview, let map = viewIfLoaded as? MapView {
-            let margins = CGPoint(x: 8, y: tracking.pointSelection == nil ? 210 : 90)
-            map.ornaments.options.logo.margins = margins
-            map.ornaments.options.attributionButton.margins = margins
+            let guiding = tracking.route?.guiding == true
+            let bottomMargin: CGFloat = tracking.pointSelection != nil ? 90 : (guiding ? 170 : 210)
+            map.ornaments.options.logo.margins = CGPoint(x: 8, y: bottomMargin)
+            map.ornaments.options.attributionButton.position = guiding ? .bottomLeading : .bottomTrailing
+            map.ornaments.options.attributionButton.margins = CGPoint(x: guiding ? 75 : 8, y: bottomMargin)
             drawPickupRoute(tracking.route, on: map)
             if pointSelection !== tracking.pointSelection {
                 pointSelectionCamera?.cancel()
@@ -116,6 +119,8 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
                 main.lineColor = color
                 main.lineWidth = 6
                 lines.annotations = [outline, main]
+            } else {
+                lines.annotations = []
             }
         }
         let dots = routeDots ?? map.annotations.makeCircleAnnotationManager(id: "pickup-points")
@@ -136,8 +141,10 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             markers.append(origin)
         }
         dots.annotations = markers
-        if previous?.path != route.path || previous?.destination != route.destination ||
-            previous?.following != route.following || (route.following && previous?.origin != route.origin) {
+        let needsPreviewFit = !route.guiding && (previous?.path != route.path || previous?.destination != route.destination)
+        let needsFollow = route.following &&
+            (previous?.following != true || previous?.origin != route.origin || previous?.bearing != route.bearing)
+        if needsPreviewFit || needsFollow {
             needsRouteCamera = true
             updateRouteCamera(on: map)
         }
@@ -149,20 +156,43 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
 
     private func updateRouteCamera(on map: MapView) {
         guard needsRouteCamera, let route = drawnRoute, map.bounds.height > 0 else { return }
+        guard !route.guiding || route.following else {
+            needsRouteCamera = false
+            return
+        }
         needsRouteCamera = false
         let padding = UIEdgeInsets(top: min(map.bounds.height * 0.18, 110), left: map.bounds.width * 0.09,
                                    bottom: min(map.bounds.height * 0.42, 225), right: map.bounds.width * 0.09)
         let camera: CameraOptions
         if route.following, let origin = route.origin {
-            camera = CameraOptions(center: coordinate(origin), padding: padding, zoom: 16)
+            let followPadding = UIEdgeInsets(top: min(map.bounds.height * 0.21, 135),
+                                             left: 0, bottom: min(map.bounds.height * 0.12, 100), right: 0)
+            camera = CameraOptions(center: coordinate(origin), padding: followPadding,
+                                   zoom: 16.4, bearing: route.bearing?.doubleValue ?? map.mapboxMap.cameraState.bearing,
+                                   pitch: 35)
         } else if route.path.count >= 2 {
-            camera = map.mapboxMap.camera(for: route.path.map { coordinate($0) },
+            camera = map.mapboxMap.camera(for: (route.path + [route.destination]).map { coordinate($0) },
                                           padding: padding, bearing: 0, pitch: 0)
         } else {
             camera = CameraOptions(center: coordinate(route.destination), padding: padding, zoom: 15)
         }
-        map.mapboxMap.setCamera(to: camera)
+        if route.following && !UIAccessibility.isReduceMotionEnabled {
+            map.camera.ease(to: camera, duration: wasFollowingRoute ? 0.7 : 0.5, curve: .linear)
+        } else {
+            map.mapboxMap.setCamera(to: camera)
+        }
+        wasFollowingRoute = route.following
     }
+
+    func gestureManager(_ gestureManager: GestureManager, didBegin gestureType: GestureType) {
+        guard gestureType != .singleTap, let route = drawnRoute, route.following else { return }
+        needsRouteCamera = false
+        wasFollowingRoute = false
+        route.onExplore?()
+    }
+
+    func gestureManager(_ gestureManager: GestureManager, didEnd gestureType: GestureType, willAnimate: Bool) {}
+    func gestureManager(_ gestureManager: GestureManager, didEndAnimatingFor gestureType: GestureType) {}
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -293,6 +323,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         )
         let map = MapView(frame: .zero, mapInitOptions: MapInitOptions(mapStyle: mapStyle, cameraOptions: camera))
         map.overrideUserInterfaceStyle = isDark ? .dark : .light
+        map.gestures.delegate = self
         // Mapbox adds these margins to the safe area; the tab bar occupies 82 points.
         let ornamentMargins = CGPoint(x: 8, y: 90)
         map.ornaments.options.logo.position = .bottomLeading
@@ -673,7 +704,8 @@ struct TogetherScreen: UIViewControllerRepresentable {
             },
             readSession: TogetherSession.read,
             writeSession: TogetherSession.write,
-            chatMedia: chatMedia
+            chatMedia: chatMedia,
+            createPickupNavigation: { TogetherPickupNavigation() }
         )
         chatMedia.host = controller
         return controller

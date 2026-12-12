@@ -4,10 +4,10 @@
     classes = {};
     objectVersion = 56;
     objects = {
-        A00000000000000000000001 = {isa = PBXProject; buildConfigurationList = A00000000000000000000010; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = A00000000000000000000002; packageReferences = (A00000000000000000000017); productRefGroup = A00000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000004); };
-        A00000000000000000000002 = {isa = PBXGroup; children = (A00000000000000000000005, A0000000000000000000001D, A0000000000000000000001F, A00000000000000000000016, A0000000000000000000001A, A00000000000000000000003); sourceTree = "<group>"; };
+        A00000000000000000000001 = {isa = PBXProject; buildConfigurationList = A00000000000000000000010; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = A00000000000000000000002; packageReferences = (A00000000000000000000017, A00000000000000000000021); productRefGroup = A00000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000004); };
+        A00000000000000000000002 = {isa = PBXGroup; children = (A00000000000000000000005, A0000000000000000000001D, A0000000000000000000001F, A00000000000000000000024, A00000000000000000000016, A0000000000000000000001A, A00000000000000000000003); sourceTree = "<group>"; };
         A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000006); name = Products; sourceTree = "<group>"; };
-        A00000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000011; buildPhases = (A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000001C); buildRules = (); dependencies = (); name = Together; packageProductDependencies = (A00000000000000000000018); productName = Together; productReference = A00000000000000000000006; productType = "com.apple.product-type.application"; };
+        A00000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000011; buildPhases = (A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000001C); buildRules = (); dependencies = (); name = Together; packageProductDependencies = (A00000000000000000000018, A00000000000000000000022); productName = Together; productReference = A00000000000000000000006; productType = "com.apple.product-type.application"; };
         A00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TogetherApp.swift; sourceTree = "<group>"; };
         A00000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Together.app; sourceTree = BUILT_PRODUCTS_DIR; };
         A00000000000000000000007 = {isa = PBXBuildFile; fileRef = A00000000000000000000005; };
@@ -21,12 +21,12 @@
             shellPath = /bin/bash;
             shellScript = "set -e\ncd \"$SRCROOT/..\"\nexport JAVA_HOME=\"${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}\"\ngradle_args=()\nif [[ \"$TOGETHER_GRADLE_OFFLINE\" == YES ]]; then gradle_args+=(--offline); fi\n./gradlew :app:embedAndSignAppleFrameworkForXcode \"${gradle_args[@]}\"\n";
         };
-        A00000000000000000000009 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000007, A0000000000000000000001E, A00000000000000000000020); runOnlyForDeploymentPostprocessing = 0; };
+        A00000000000000000000009 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000007, A0000000000000000000001E, A00000000000000000000020, A00000000000000000000025); runOnlyForDeploymentPostprocessing = 0; };
         A0000000000000000000001D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMedia.swift; sourceTree = "<group>"; };
         A0000000000000000000001E = {isa = PBXBuildFile; fileRef = A0000000000000000000001D; };
         A0000000000000000000001F = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatVideoNote.swift; sourceTree = "<group>"; };
         A00000000000000000000020 = {isa = PBXBuildFile; fileRef = A0000000000000000000001F; };
-        A0000000000000000000000A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000019); runOnlyForDeploymentPostprocessing = 0; };
+        A0000000000000000000000A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000019, A00000000000000000000023); runOnlyForDeploymentPostprocessing = 0; };
         A00000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000012, A00000000000000000000013); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         A00000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000014, A00000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         A00000000000000000000012 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {}; };
@@ -48,6 +48,19 @@
         A0000000000000000000001A = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
         A0000000000000000000001B = {isa = PBXBuildFile; fileRef = A0000000000000000000001A; };
         A0000000000000000000001C = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A0000000000000000000001B); runOnlyForDeploymentPostprocessing = 0; };
+        A00000000000000000000021 = {
+            isa = XCRemoteSwiftPackageReference;
+            repositoryURL = "https://github.com/mapbox/mapbox-navigation-ios.git";
+            requirement = {kind = exactVersion; version = 3.26.0;};
+        };
+        A00000000000000000000022 = {
+            isa = XCSwiftPackageProductDependency;
+            package = A00000000000000000000021;
+            productName = MapboxNavigationCore;
+        };
+        A00000000000000000000023 = {isa = PBXBuildFile; productRef = A00000000000000000000022; };
+        A00000000000000000000024 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickupNavigation.swift; sourceTree = "<group>"; };
+        A00000000000000000000025 = {isa = PBXBuildFile; fileRef = A00000000000000000000024; };
     };
     rootObject = A00000000000000000000001;
 }

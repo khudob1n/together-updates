@@ -121,6 +121,7 @@ import together.chat.ChatMessageAction
 import together.chat.ChatReaction
 import together.chat.ChatRequest
 import together.chat.ChatScreen
+import together.chat.PickupNavigation
 import together.chat.PickupRouteScreen
 import together.chat.PickupPointPicker
 import together.chat.PickupPointPickerScreen
@@ -232,6 +233,7 @@ internal fun TogetherApp(
     account: Account,
     chatMedia: ChatMedia,
     mapContent: @Composable (Modifier, Boolean, Boolean, String, Boolean, String, ImageBitmap?, MapTracking) -> Unit,
+    createPickupNavigation: () -> PickupNavigation,
     initialAppearance: String = "blue-light",
     onAppearanceChanged: (String) -> Unit = {},
     profileName: String? = null,
@@ -861,7 +863,8 @@ internal fun TogetherApp(
                         }
                     }
                     pickupRoute?.let { pickup ->
-                        PickupRouteScreen(pickup, appearance.dark, close = { pickupRoute = null }) { modifier, route ->
+                        val navigation = remember(pickup) { createPickupNavigation() }
+                        PickupRouteScreen(pickup, navigation, appearance.dark, close = { pickupRoute = null }) { modifier, route ->
                             mapContent(
                                 modifier, appearance.dark, true, accentHex, false, displayName, avatar,
                                 MapTracking(null, null, false, 0, 0, {}, routePreview = true, route = route),

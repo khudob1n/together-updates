@@ -43,6 +43,7 @@ import together.account.ApiFailure
 import together.account.OpenTasksAction
 import together.account.openTasksFromNotification
 import together.chat.AndroidChatMedia
+import together.chat.AndroidPickupNavigation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import together.update.AppUpdates
@@ -81,6 +82,7 @@ class MainActivity : ComponentActivity() {
             TogetherApp(
                 account = account,
                 chatMedia = chatMedia,
+                createPickupNavigation = { AndroidPickupNavigation(applicationContext) },
                 openTelegram = ::openTelegram,
                 mapContent = { modifier, dark, active, _, demo, name, avatar, tracking ->
                     AndroidMap(modifier, dark, active, demo, name, avatar, tracking)
