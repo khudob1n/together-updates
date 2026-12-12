@@ -447,13 +447,13 @@ internal class PairContentStore(
         val attachment = if (message.photos.isEmpty()) message.attachment.takeIf { position == 0 } else message.photos.getOrNull(position)
         val owner = account.cacheIdentity
         if (chat?.pairId != pairId || attachment == null || attachment.size !in 1..ChatFileLimit) {
-            throw ChatMediaFailure("вложение недоступно")
+            throw ChatMediaFailure("Вложение недоступно")
         }
         val scope = ChatCacheScope.create(owner, pairId)
         val cached = scope?.let { disk.attachment(it, message.id, position, attachment.size) }
         val bytes = cached ?: account.downloadAttachment(pairId, message.id, position)
         if (chat?.pairId != pairId || owner != account.cacheIdentity || bytes.size != attachment.size) {
-            throw ChatMediaFailure("не удалось загрузить вложение целиком")
+            throw ChatMediaFailure("Не удалось загрузить вложение целиком")
         }
         if (scope != null && cached == null) disk.saveAttachment(scope, message.id, position, bytes)
         return ChatDraft(attachment, bytes)

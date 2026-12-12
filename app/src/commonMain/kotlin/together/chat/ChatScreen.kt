@@ -144,6 +144,7 @@ internal fun ChatScreen(
     send: suspend (String, List<ChatDraft>, String, Long?) -> ChatSendResult,
     sendRequest: (suspend (ChatRequest) -> Boolean)?,
     openPickupRoute: (ChatRequest.Pickup) -> Unit,
+    pickPickupPoint: (PickupPoint?, (PickupPoint?) -> Unit) -> Unit,
     load: suspend (ChatMessage, Int) -> ChatDraft,
     react: suspend (Long, String?) -> Boolean,
     changeMessage: suspend (ChatMessageAction, Long, String?) -> Boolean,
@@ -259,7 +260,7 @@ internal fun ChatScreen(
         val batches = if (photos.size < 2) {
             saved.map { listOf(it) }
         } else {
-            if (photos.size > ChatAlbumPhotoLimit) throw ChatMediaFailure("в альбоме может быть до $ChatAlbumPhotoLimit фото")
+            if (photos.size > ChatAlbumPhotoLimit) throw ChatMediaFailure("В альбоме может быть до $ChatAlbumPhotoLimit фото")
             val firstPhoto = saved.indexOfFirst { it.attachment.kind == ChatMediaKind.Photo }
             saved.mapIndexedNotNull { index, draft ->
                 when {
@@ -289,7 +290,7 @@ internal fun ChatScreen(
 
     fun saveMessage() {
         if (operation != null || (composer.input.text.isBlank() && composer.attachments.isEmpty())) return
-        operation = "отправляем…"
+        operation = "Отправляем…"
         error = null
         scope.launch {
             try {
@@ -297,7 +298,7 @@ internal fun ChatScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = failure.chatDescription("не удалось отправить сообщение")
+                error = failure.chatDescription("Не удалось отправить сообщение")
             } finally {
                 operation = null
             }
@@ -306,7 +307,7 @@ internal fun ChatScreen(
 
     fun updateMessage(action: ChatMessageAction, id: Long, text: String? = null) {
         if (operation != null || capture != null) return
-        operation = if (action == ChatMessageAction.Edit) "сохраняем изменения…" else "удаляем сообщение…"
+        operation = if (action == ChatMessageAction.Edit) "Сохраняем изменения…" else "Удаляем сообщение…"
         error = null
         scope.launch {
             try {
@@ -317,7 +318,7 @@ internal fun ChatScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = failure.chatDescription("не удалось изменить сообщение")
+                error = failure.chatDescription("Не удалось изменить сообщение")
             } finally {
                 operation = null
             }
@@ -345,7 +346,7 @@ internal fun ChatScreen(
         } catch (failure: Exception) {
             if (capture === active) {
                 if (enabled) composer.videoTorch = false
-                error = failure.chatDescription("не удалось включить вспышку")
+                error = failure.chatDescription("Не удалось включить вспышку")
             }
         } finally {
             active.changingCamera = false
@@ -370,7 +371,7 @@ internal fun ChatScreen(
                 throw cancelled
             } catch (failure: Exception) {
                 cancelRecording()
-                error = failure.chatDescription("не удалось начать запись")
+                error = failure.chatDescription("Не удалось начать запись")
             }
         }
     }
@@ -397,7 +398,7 @@ internal fun ChatScreen(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    if (capture === active) error = failure.chatDescription("не удалось переключить камеру")
+                    if (capture === active) error = failure.chatDescription("Не удалось переключить камеру")
                 } finally {
                     active.switchingPreview = false
                     active.changingCamera = false
@@ -425,7 +426,7 @@ internal fun ChatScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (capture === active) error = failure.chatDescription("не удалось изменить режим камер")
+                if (capture === active) error = failure.chatDescription("Не удалось изменить режим камер")
             } finally {
                 active.switchingPreview = false
                 active.changingCamera = false
@@ -439,7 +440,7 @@ internal fun ChatScreen(
         val duration = started?.elapsedNow()?.inWholeMilliseconds ?: 0L
         if (duration < 450) {
             cancelRecording()
-            if (started != null) error = "запиши хотя бы полсекунды"
+            if (started != null) error = "Запиши хотя бы полсекунды"
             return
         }
         val source = if (active.video) active.origin else recordingButton.value
@@ -455,18 +456,18 @@ internal fun ChatScreen(
         note.preview = ChatAttachmentPreview(duration, frame = lastFrame?.takeIf { it.dual == active.recordedDual }?.image)
         sendingNote = note
         capture = null
-        operation = "сохраняем запись…"
+        operation = "Сохраняем запись…"
         scope.launch {
             try {
                 val draft = if (active.video) media.finishVideoNote() else media.finishVoice()
                 note.draft = draft
                 composer.attach(draft)
-                operation = "отправляем…"
+                operation = "Отправляем…"
                 sendDraft(note)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = failure.chatDescription("не удалось сохранить запись")
+                error = failure.chatDescription("Не удалось сохранить запись")
             } finally {
                 sendingNote = null
                 operation = null
@@ -569,7 +570,7 @@ internal fun ChatScreen(
                 throw cancelled
             } catch (failure: Exception) {
                 stopPlayback()
-                error = failure.chatDescription("не удалось открыть вложение")
+                error = failure.chatDescription("Не удалось открыть вложение")
             } finally {
                 opening = null
             }
@@ -584,7 +585,7 @@ internal fun ChatScreen(
     fun videoFinished(id: Long, success: Boolean) {
         if (videoPlayback?.first != id) return
         stopPlayback()
-        if (!success) error = "не удалось воспроизвести видео"
+        if (!success) error = "Не удалось воспроизвести видео"
     }
 
     val disabled = operation != null || capture != null
@@ -604,7 +605,7 @@ internal fun ChatScreen(
         Box(Modifier.fillMaxSize()) {
             if (displayedMessages.isEmpty()) {
                 Text(
-                    if (shared) "пока нет сообщений" else "подключи партнёра, чтобы переписываться",
+                    if (shared) "Пока нет сообщений" else "Подключи партнёра, чтобы переписываться",
                     Modifier.align(Alignment.Center)
                         .padding(start = 24.dp, end = 24.dp, top = topSpace, bottom = controlsSpace),
                     color = colors.onSurfaceVariant,
@@ -760,7 +761,7 @@ internal fun ChatScreen(
                 transition != null -> null
                 operation != null -> operation
                 error != null -> error
-                active == null && !shared && messages.isNotEmpty() -> "сообщения в этом чате видны только тебе"
+                active == null && !shared && messages.isNotEmpty() -> "Сообщения в этом чате видны только тебе"
                 else -> null
             }
             status?.let {
@@ -772,8 +773,8 @@ internal fun ChatScreen(
                 val target = editing ?: composer.replyTo
                 if (target != null) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        ReplyQuote(target, Modifier.weight(1f), title = if (editing != null) "редактирование" else "ответ")
-                        ComposerButton(ChatGlyph.Close, if (editing != null) "отменить правку" else "отменить ответ", !disabled) {
+                        ReplyQuote(target, Modifier.weight(1f), title = if (editing != null) "Редактирование" else "Ответ")
+                        ComposerButton(ChatGlyph.Close, if (editing != null) "Отменить правку" else "Отменить ответ", !disabled) {
                             if (editing != null) composer.editing = null else composer.replyTo = null
                         }
                     }
@@ -793,7 +794,7 @@ internal fun ChatScreen(
                                 TextButton(enabled = !disabled, onClick = {
                                     stopPlayback()
                                     composer.removeAttachment(draft)
-                                }) { Text("убрать") }
+                                }) { Text("Убрать") }
                             }
                         }
                     }
@@ -840,7 +841,7 @@ internal fun ChatScreen(
                             } else AttachmentLabel(draft.attachment, opening == DraftNoteId)
                         }
                     }
-                    ComposerButton(ChatGlyph.Close, "убрать вложение", !disabled) {
+                    ComposerButton(ChatGlyph.Close, "Убрать вложение", !disabled) {
                         if (voiceActive || videoActive) stopPlayback()
                         composer.attach(null)
                     }
@@ -857,7 +858,7 @@ internal fun ChatScreen(
                     if (cameras.canSwitch) {
                         VideoCameraButton(
                             VideoCameraGlyph.Switch,
-                            if (composer.backCamera) "переключить на переднюю камеру" else "переключить на заднюю камеру",
+                            if (composer.backCamera) "Переключить на переднюю камеру" else "Переключить на заднюю камеру",
                             enabled = canUseCamera,
                             onClick = ::switchVideoCamera,
                         )
@@ -865,14 +866,14 @@ internal fun ChatScreen(
                     if (frontCameraSelected || cameras.hasTorch) {
                         VideoCameraButton(
                             VideoCameraGlyph.Torch,
-                            if (frontCameraSelected) "подсветка экрана" else "вспышка",
+                            if (frontCameraSelected) "Подсветка экрана" else "Вспышка",
                             enabled = canUseCamera,
                             checked = composer.videoTorch,
                             onClick = ::toggleVideoTorch,
                         )
                     }
                     if (cameras.canRecordBoth) {
-                        VideoCameraButton(VideoCameraGlyph.Dual, "две камеры", enabled = canUseCamera, checked = dual,
+                        VideoCameraButton(VideoCameraGlyph.Dual, "Две камеры", enabled = canUseCamera, checked = dual,
                             onClick = ::toggleDualVideo)
                     }
                 }
@@ -883,24 +884,24 @@ internal fun ChatScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (active != null) {
-                    ComposerButton(ChatGlyph.Close, "отменить запись", enabled = true, onClick = ::cancelRecording)
+                    ComposerButton(ChatGlyph.Close, "Отменить запись", enabled = true, onClick = ::cancelRecording)
                     RecordingWave(media, active.video, active.started != null, recordedSeconds, Modifier.weight(1f))
                 } else if (editing != null) {
-                    ComposerInput(composer.editInput, "сообщение", Modifier.weight(1f), enabled = !disabled)
+                    ComposerInput(composer.editInput, "Сообщение", Modifier.weight(1f), enabled = !disabled)
                 } else {
-                    ComposerButton(ChatGlyph.Attach, "добавить вложение", !disabled) {
+                    ComposerButton(ChatGlyph.Attach, "Добавить вложение", !disabled) {
                         focus.clearFocus()
                         sources = true
                     }
                     ComposerInput(
                         composer.input,
-                        if (composer.attachments.isEmpty()) "сообщение" else "подпись",
+                        if (composer.attachments.isEmpty()) "Сообщение" else "Подпись",
                         Modifier.weight(1f).focusRequester(composerFocus),
                     )
                 }
                 if (editing != null) {
                     val text = composer.editInput.text.toString().trim()
-                    ComposerButton(ChatGlyph.Send, "сохранить сообщение",
+                    ComposerButton(ChatGlyph.Send, "Сохранить сообщение",
                         !disabled && text.isNotEmpty() && text != editing.text, primary = true) {
                         updateMessage(ChatMessageAction.Edit, editing.id, text)
                     }
@@ -921,7 +922,7 @@ internal fun ChatScreen(
                         modifier = Modifier.onGloballyPositioned { recordingButton.value = it },
                     )
                 } else {
-                    ComposerButton(ChatGlyph.Send, "отправить сообщение", !disabled, primary = true, onClick = ::saveMessage)
+                    ComposerButton(ChatGlyph.Send, "Отправить сообщение", !disabled, primary = true, onClick = ::saveMessage)
                 }
             }
         }
@@ -948,20 +949,20 @@ internal fun ChatScreen(
         },
     )
     if (chatVisible && sendRequest != null) creatingRequest?.let { kind ->
-        ChatRequestDialog(kind, close = { creatingRequest = null }, send = sendRequest)
+        ChatRequestDialog(kind, close = { creatingRequest = null }, send = sendRequest, pickPoint = pickPickupPoint)
     }
     deleting?.takeIf { chatVisible }?.let { message ->
         val dismiss = { deleting = null }
         TogetherModal(
-            "удалить сообщение?", Res.drawable.tab_chat, dismiss, destructive = true,
-            actions = { ModalButton("отмена", dismiss, Modifier.fillMaxWidth(), secondary = true) },
+            "Удалить сообщение?", Res.drawable.tab_chat, dismiss, destructive = true,
+            actions = { ModalButton("Отмена", dismiss, Modifier.fillMaxWidth(), secondary = true) },
         ) {
-            ModalButton("только у меня", {
+            ModalButton("Только у меня", {
                 dismiss()
                 updateMessage(ChatMessageAction.Hide, message.id)
             }, Modifier.fillMaxWidth(), secondary = true)
             if (message.mine) {
-                ModalButton("у всех", {
+                ModalButton("У всех", {
                     dismiss()
                     updateMessage(ChatMessageAction.Delete, message.id)
                 }, Modifier.fillMaxWidth(), destructive = true)
@@ -978,7 +979,7 @@ private fun JumpToNewMessages(visible: Boolean, modifier: Modifier, jump: () -> 
         enter = fadeIn() + scaleIn(initialScale = .9f),
         exit = fadeOut() + scaleOut(targetScale = .9f),
     ) {
-        ComposerButton(ChatGlyph.Down, "к новым сообщениям", enabled = true, primary = true, onClick = jump)
+        ComposerButton(ChatGlyph.Down, "К новым сообщениям", enabled = true, primary = true, onClick = jump)
     }
 }
 
@@ -1143,14 +1144,14 @@ private fun ChatBubble(
                 interactionSource = null,
                 indication = null,
                 onClickLabel = when {
-                    voice -> if (playingVoice) "приостановить голосовое" else "воспроизвести голосовое"
-                    videoNote -> if (videoActive && !paused) "приостановить видеосообщение" else "воспроизвести видеосообщение"
-                    message.photos.isNotEmpty() -> "открыть фотоальбом"
-                    attachment == null -> "действия с сообщением"
-                    attachment.isVisualMedia -> "открыть ${attachment.kind.label}"
-                    else -> "открыть вложение"
+                    voice -> if (playingVoice) "Приостановить голосовое" else "Воспроизвести голосовое"
+                    videoNote -> if (videoActive && !paused) "Приостановить видеосообщение" else "Воспроизвести видеосообщение"
+                    message.photos.isNotEmpty() -> "Открыть фотоальбом"
+                    attachment == null -> "Действия с сообщением"
+                    attachment.isVisualMedia -> "Открыть ${attachment.kind.label.replaceFirstChar(Char::lowercase)}"
+                    else -> "Открыть вложение"
                 },
-                onLongClickLabel = "действия с сообщением",
+                onLongClickLabel = "Действия с сообщением",
                 onClick = if (attachment == null && message.photos.isEmpty()) onSelect else onOpen,
                 onLongClick = onSelect,
             )
@@ -1231,11 +1232,11 @@ private fun ChatBubble(
                     }
                     if (!pending && selected) {
                         ChatReactionPicker(message.mine, message.reactions.firstOrNull { it.mine }?.emoji, onDismiss, react) {
-                            ChatMessageMenuAction("ответить", onReply)
+                            ChatMessageMenuAction("Ответить", onReply)
                             if (message.mine && message.attachment == null && message.photos.isEmpty() && message.request == null) {
-                                ChatMessageMenuAction("редактировать", onEdit)
+                                ChatMessageMenuAction("Редактировать", onEdit)
                             }
-                            ChatMessageMenuAction("удалить", onDelete, destructive = true)
+                            ChatMessageMenuAction("Удалить", onDelete, destructive = true)
                         }
                     }
                 }
@@ -1245,7 +1246,7 @@ private fun ChatBubble(
 }
 
 @Composable
-private fun ReplyQuote(message: ChatMessage?, modifier: Modifier, title: String = "ответ на сообщение", onClick: (() -> Unit)? = null) {
+private fun ReplyQuote(message: ChatMessage?, modifier: Modifier, title: String = "Ответ на сообщение", onClick: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
@@ -1255,10 +1256,11 @@ private fun ReplyQuote(message: ChatMessage?, modifier: Modifier, title: String 
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(title, color = composerAccent(), style = MaterialTheme.typography.labelSmall)
             val snippet = when {
-                message == null -> "сообщение недоступно"
+                message == null -> "Сообщение недоступно"
+                message.request != null -> message.request.summary()
                 message.text.isNotBlank() -> message.text
-                message.photos.isNotEmpty() -> "фотоальбом"
-                else -> message.attachment?.kind?.label ?: "сообщение"
+                message.photos.isNotEmpty() -> "Фотоальбом"
+                else -> message.attachment?.kind?.label ?: "Сообщение"
             }
             Text(snippet, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
         }
@@ -1268,14 +1270,14 @@ private fun ReplyQuote(message: ChatMessage?, modifier: Modifier, title: String 
 @Composable
 private fun MessageTime(message: ChatMessage, pending: Boolean, readByPartner: Boolean?, modifier: Modifier) {
     val time = message.sentAtMillis ?: message.receivedAtMillis
-    val text = if (pending) "отправляется…" else time?.let { millis ->
+    val text = if (pending) "Отправляется…" else time?.let { millis ->
         val clock = remember(millis) { formatChatTime(millis) }
-        if (message.sentAtMillis != null) clock else "получено $clock"
+        if (message.sentAtMillis != null) clock else "Получено $clock"
     }
     if (text == null && readByPartner == null) return
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (text != null) Text(
-            if (message.edited && !pending) "изменено · $text" else text,
+            if (message.edited && !pending) "Изменено · $text" else text,
             modifier = if (pending) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
             color = MaterialTheme.colorScheme.outline,
             style = MaterialTheme.typography.labelSmall,
@@ -1283,7 +1285,7 @@ private fun MessageTime(message: ChatMessage, pending: Boolean, readByPartner: B
         if (readByPartner != null) {
             val tint = if (readByPartner) composerAccent() else MaterialTheme.colorScheme.outline
             Canvas(Modifier.size(17.dp, 13.dp).semantics {
-                contentDescription = if (readByPartner) "прочитано" else "отправлено"
+                contentDescription = if (readByPartner) "Прочитано" else "Отправлено"
             }) {
                 val mark = Path().apply {
                     moveTo(size.width * .11f, size.height * .55f)
@@ -1320,7 +1322,7 @@ private fun AttachmentLabel(attachment: ChatAttachment, loading: Boolean) {
                 maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
             )
             val size = (attachment.size + 1023) / 1024
-            Text("${attachment.kind.label} · $size кб", color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text("${attachment.kind.label} · $size КБ", color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall)
         }
     }

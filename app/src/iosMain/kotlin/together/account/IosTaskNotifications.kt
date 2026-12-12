@@ -86,7 +86,7 @@ internal actual fun rememberTaskNotifications(): TaskNotifications {
                     val delay = (task.atMillis - Clock.System.now().toEpochMilliseconds()) / 1000.0
                     if (delay <= 0.0) continue
                     val content = UNMutableNotificationContent().apply {
-                        setTitle("напоминание о задаче")
+                        setTitle("Напоминание о задаче")
                         setBody(task.title)
                         setSound(UNNotificationSound.defaultSound())
                     }

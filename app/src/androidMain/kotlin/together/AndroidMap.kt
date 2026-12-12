@@ -69,6 +69,8 @@ import com.mapbox.maps.plugin.annotation.generated.createCircleAnnotationManager
 import com.mapbox.maps.plugin.annotation.generated.createPolylineAnnotationManager
 import com.mapbox.maps.plugin.attribution.attribution
 import com.mapbox.maps.plugin.compass.compass
+import com.mapbox.maps.plugin.gestures.OnMapClickListener
+import com.mapbox.maps.plugin.gestures.gestures
 import com.mapbox.maps.plugin.logo.logo
 import com.mapbox.maps.plugin.scalebar.scalebar
 import com.mapbox.maps.viewannotation.ViewAnnotationUpdateMode
@@ -109,7 +111,7 @@ internal fun AndroidMap(
     val token = context.getString(R.string.mapbox_public_token)
     if (token.isBlank()) {
         if (active) Box(modifier.windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
-            Surface { Text("для карты не задан токен mapbox", Modifier.padding(16.dp)) }
+            Surface { Text("Для карты не задан токен Mapbox", Modifier.padding(16.dp)) }
         }
         return
     }
@@ -132,7 +134,7 @@ internal fun AndroidMap(
     val density = LocalDensity.current
     val insets = WindowInsets.safeDrawing
     val bottomMargin = (insets.getBottom(density) + with(density) {
-        (if (tracking.routePreview) 210.dp else 90.dp).roundToPx()
+        (if (tracking.routePreview && tracking.pointSelection == null) 210.dp else 90.dp).roundToPx()
     }).toFloat()
 
     DisposableEffect(owner, context) {
@@ -157,7 +159,7 @@ internal fun AndroidMap(
         permitted = hasLocationPermission(context)
         if (!isActive) return@rememberLauncherForActivityResult
         if (permitted) awaitingFix = true
-        else notice = "разреши доступ к геопозиции в настройках телефона"
+        else notice = "Разреши доступ к геопозиции в настройках телефона"
     }
     LaunchedEffect(tracking.permissionRequest, active, foreground) {
         if (active && foreground && !demo && tracking.permissionRequest != permissionRequest) {
@@ -219,7 +221,7 @@ internal fun AndroidMap(
         if (awaitingFix && foreground && active) {
             delay(12_000)
             awaitingFix = false
-            notice = "не удалось определить местоположение. проверь, включена ли геолокация, и попробуй ещё раз."
+            notice = "Не удалось определить местоположение. Проверь, включена ли геолокация, и попробуй ещё раз."
         }
     }
 
@@ -267,6 +269,26 @@ internal fun AndroidMap(
         )
 
         val map = view
+        val selection = tracking.pointSelection
+        DisposableEffect(map, selection) {
+            if (map == null || selection == null) return@DisposableEffect onDispose {}
+            map.mapboxMap.setCamera(
+                CameraOptions.Builder().center(selection.initial.mapPoint()).zoom(15.0).build()
+            )
+            val cameraChanges = map.mapboxMap.subscribeCameraChanged { event ->
+                val center = event.cameraState.center
+                selection.updateCenter(center.latitude(), center.longitude())
+            }
+            val mapTap = OnMapClickListener { point ->
+                map.mapboxMap.setCamera(CameraOptions.Builder().center(point).build())
+                true
+            }
+            map.gestures.addOnMapClickListener(mapTap)
+            onDispose {
+                cameraChanges.cancel()
+                map.gestures.removeOnMapClickListener(mapTap)
+            }
+        }
         val route = tracking.route
         if (active && map != null && route != null) DrawPickupRoute(map, route, dark)
         val point = position
@@ -313,9 +335,9 @@ internal fun AndroidMap(
                 },
                 enabled = !awaitingFix,
                 modifier = Modifier.size(48.dp).semantics {
-                    contentDescription = "моё местоположение"
+                    contentDescription = "Моё местоположение"
                     role = Role.Button
-                    if (awaitingFix) stateDescription = "ищу местоположение"
+                    if (awaitingFix) stateDescription = "Ищу местоположение"
                 },
                 shape = SquircleShape(18.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .32f)),
@@ -433,7 +455,7 @@ private fun MapLocationMarker(
 private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, own: Boolean, details: MapPointDetails?) {
     Column(
         modifier = Modifier.width(124.dp).semantics {
-            contentDescription = if (own) "моя метка на карте" else "метка партнёра: $name"
+            contentDescription = if (own) "Моя метка на карте" else "Метка партнёра: $name"
         },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),

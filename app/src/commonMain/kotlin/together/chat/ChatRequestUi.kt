@@ -43,6 +43,7 @@ internal fun ChatRequestDialog(
     kind: ChatRequestKind,
     close: () -> Unit,
     send: suspend (ChatRequest) -> Boolean,
+    pickPoint: (PickupPoint?, (PickupPoint?) -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val locate = if (kind == ChatRequestKind.Pickup) rememberPickupLocation() else null
@@ -54,6 +55,7 @@ internal fun ChatRequestDialog(
     var currency by remember { mutableStateOf(RequestCurrency.RUB) }
     var locating by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
+    var pickingPoint by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val request = when (kind) {
         ChatRequestKind.Pickup -> if (address.isNotBlank() || point != null) {
@@ -62,6 +64,7 @@ internal fun ChatRequestDialog(
         ChatRequestKind.Money -> requestAmountMinor(amount)?.let { ChatRequest.Money(it, currency, note.trim()) }
     }
 
+    if (pickingPoint) return
     TogetherModal(
         kind.title,
         if (kind == ChatRequestKind.Pickup) Res.drawable.tab_map else Res.drawable.tab_profile,
@@ -69,7 +72,7 @@ internal fun ChatRequestDialog(
         dismissEnabled = !sending,
         headerAction = {
             HeaderActionButton(
-                Modifier, HeaderGlyph.Confirm, "отправить запрос", dark = colors.surface.luminance() < .5f,
+                Modifier, HeaderGlyph.Confirm, "Отправить запрос", dark = colors.surface.luminance() < .5f,
                 enabled = request != null && !sending && !locating, prominent = true,
             ) {
                 if (request != null && !sending && !locating) {
@@ -77,11 +80,11 @@ internal fun ChatRequestDialog(
                     error = null
                     scope.launch {
                         try {
-                            if (send(request)) close() else error = "не удалось отправить запрос, попробуй ещё раз"
+                            if (send(request)) close() else error = "Не удалось отправить запрос, попробуй ещё раз"
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            error = "не удалось отправить запрос, попробуй ещё раз"
+                            error = "Не удалось отправить запрос, попробуй ещё раз"
                         } finally {
                             sending = false
                         }
@@ -93,12 +96,24 @@ internal fun ChatRequestDialog(
         if (kind == ChatRequestKind.Pickup) {
             TextField(
                 address, { address = it.take(180) }, Modifier.fillMaxWidth(), enabled = !sending,
-                label = { Text("адрес или место встречи") }, singleLine = true,
+                label = { Text("Адрес или место встречи") }, singleLine = true,
                 shape = ControlShape, colors = filledInputColors(),
+            )
+            ModalButton(
+                if (point == null) "Указать точку на карте" else "Изменить точку на карте",
+                {
+                    error = null
+                    pickingPoint = true
+                    pickPoint(point) { selected ->
+                        if (selected != null) point = selected
+                        pickingPoint = false
+                    }
+                },
+                Modifier.fillMaxWidth(), enabled = !sending && !locating, secondary = true,
             )
             if (point == null) {
                 ModalButton(
-                    if (locating) "ищем геопозицию…" else "моя геопозиция",
+                    if (locating) "Ищем геопозицию…" else "Моя геопозиция",
                     {
                         if (locate != null && !locating) {
                             locating = true
@@ -106,11 +121,11 @@ internal fun ChatRequestDialog(
                             scope.launch {
                                 try {
                                     point = locate()
-                                    if (point == null) error = "геопозиция недоступна, можно ввести адрес"
+                                    if (point == null) error = "Геопозиция недоступна, можно ввести адрес"
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
-                                    error = "геопозиция недоступна, можно ввести адрес"
+                                    error = "Геопозиция недоступна, можно ввести адрес"
                                 } finally {
                                     locating = false
                                 }
@@ -120,13 +135,13 @@ internal fun ChatRequestDialog(
                     Modifier.fillMaxWidth(), enabled = !sending && !locating, secondary = true,
                 )
             } else {
-                ModalButton("геопозиция добавлена · убрать", { point = null }, Modifier.fillMaxWidth(),
+                ModalButton("Убрать точку встречи", { point = null }, Modifier.fillMaxWidth(),
                     enabled = !sending, secondary = true)
             }
         } else {
             TextField(
                 amount, { amount = it.take(12) }, Modifier.fillMaxWidth(), enabled = !sending,
-                label = { Text("сумма") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                label = { Text("Сумма") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 shape = ControlShape, colors = filledInputColors(),
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -140,7 +155,7 @@ internal fun ChatRequestDialog(
         }
         TextField(
             note, { note = it.take(240) }, Modifier.fillMaxWidth(), enabled = !sending,
-            label = { Text("комментарий") }, maxLines = 3, shape = ControlShape, colors = filledInputColors(),
+            label = { Text("Комментарий") }, maxLines = 3, shape = ControlShape, colors = filledInputColors(),
         )
         if (sending) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
@@ -154,10 +169,10 @@ internal fun ChatRequestWidget(request: ChatRequest, onRoute: (ChatRequest.Picku
     val openRoute = (request as? ChatRequest.Pickup)?.let { pickup -> { onRoute(pickup) } }
     val detail = when (request) {
         is ChatRequest.Money -> request.amountLabel
-        is ChatRequest.Pickup -> request.address.ifBlank { "точка встречи на карте" }
+        is ChatRequest.Pickup -> request.address.ifBlank { "Точка встречи на карте" }
     }
     val routeAction = if (openRoute == null) Modifier else Modifier.semantics {
-        customActions = listOf(CustomAccessibilityAction("открыть маршрут") {
+        customActions = listOf(CustomAccessibilityAction("Открыть маршрут") {
             openRoute()
             true
         })
@@ -220,7 +235,7 @@ internal fun ChatRequestWidget(request: ChatRequest, onRoute: (ChatRequest.Picku
                     containerColor = colors.primary.copy(alpha = .12f), contentColor = accent,
                 ),
             ) {
-                Text("открыть маршрут")
+                Text("Открыть маршрут")
             }
         }
     }

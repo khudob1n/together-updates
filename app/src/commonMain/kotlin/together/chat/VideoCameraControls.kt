@@ -50,7 +50,7 @@ internal fun VideoCameraButton(
         modifier = Modifier.size(44.dp).semantics {
             role = Role.Button
             contentDescription = description
-            if (checked != null) stateDescription = if (checked) "включено" else "выключено"
+            if (checked != null) stateDescription = if (checked) "Включено" else "Выключено"
         },
         shape = ControlShape,
         color = when {

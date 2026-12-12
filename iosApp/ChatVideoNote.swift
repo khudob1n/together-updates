@@ -182,12 +182,12 @@ final class TogetherVideoNoteRecorder: NSObject,
                 guard self.session.isRunning else { throw Failure.setup }
                 self.queue.asyncAfter(deadline: .now() + 5) { [weak self] in
                     guard let self, self.started != nil else { return }
-                    self.deliverStart(self.dual ? "не удалось запустить обе камеры" : "не удалось запустить камеру")
+                    self.deliverStart(self.dual ? "Не удалось запустить обе камеры" : "Не удалось запустить камеру")
                     self.cleanUp()
                 }
             } catch {
-                self.deliverStart(self.dual ? "не удалось запустить обе камеры. Выбери одну камеру" :
-                    "не удалось начать видеозапись")
+                self.deliverStart(self.dual ? "Не удалось запустить обе камеры. Выбери одну камеру" :
+                    "Не удалось начать видеозапись")
                 self.cleanUp()
             }
         }
@@ -289,7 +289,7 @@ final class TogetherVideoNoteRecorder: NSObject,
     func setDual(_ enabled: Bool, _ result: @escaping (String?) -> Void) {
         queue.async {
             guard self.session is AVCaptureMultiCamSession, !self.finishing, !self.cancelled else {
-                DispatchQueue.main.async { result("запись с двух камер сейчас недоступна") }
+                DispatchQueue.main.async { result("Запись с двух камер сейчас недоступна") }
                 return
             }
             if self.dual == enabled {
@@ -311,7 +311,7 @@ final class TogetherVideoNoteRecorder: NSObject,
                 self.dual = enabled
                 message = nil
             } catch {
-                message = "не удалось запустить вторую камеру"
+                message = "Не удалось запустить вторую камеру"
             }
             self.session.commitConfiguration()
             DispatchQueue.main.async { result(message) }
@@ -321,7 +321,7 @@ final class TogetherVideoNoteRecorder: NSObject,
     func switchCamera(_ result: @escaping (String?) -> Void) {
         queue.async {
             guard !self.finishing, !self.cancelled, let previous = self.primaryInput else {
-                DispatchQueue.main.async { result("вторая камера недоступна") }
+                DispatchQueue.main.async { result("Вторая камера недоступна") }
                 return
             }
             if self.dual, let secondary = self.secondaryInput {
@@ -337,7 +337,7 @@ final class TogetherVideoNoteRecorder: NSObject,
                 return
             }
             guard let camera = Self.camera(back: !self.back) else {
-                DispatchQueue.main.async { result("вторая камера недоступна") }
+                DispatchQueue.main.async { result("Вторая камера недоступна") }
                 return
             }
             let torchWasOn = previous.device.hasTorch && previous.device.torchMode == .on
@@ -351,7 +351,7 @@ final class TogetherVideoNoteRecorder: NSObject,
                 message = nil
             } catch {
                 try? self.attach(previous, to: self.primaryOutput)
-                message = "не удалось переключить камеру"
+                message = "Не удалось переключить камеру"
             }
             self.session.commitConfiguration()
             if message != nil && torchWasOn { try? self.updateTorch(true) }
@@ -367,7 +367,7 @@ final class TogetherVideoNoteRecorder: NSObject,
                 try self.updateTorch(enabled)
                 message = nil
             } catch {
-                message = "вспышка сейчас недоступна"
+                message = "Вспышка сейчас недоступна"
             }
             DispatchQueue.main.async { result(message) }
         }
@@ -488,7 +488,7 @@ final class TogetherVideoNoteRecorder: NSObject,
             guard !self.finishing, !self.cancelled, let writer = self.writer, writer.status == .writing,
                   self.frameCount > 0 else {
                 self.cleanUp()
-                DispatchQueue.main.async { result(nil, "не удалось сохранить видеозапись") }
+                DispatchQueue.main.async { result(nil, "Не удалось сохранить видеозапись") }
                 return
             }
             self.finishing = true
@@ -502,8 +502,8 @@ final class TogetherVideoNoteRecorder: NSObject,
                     guard !self.cancelled, writer.status == .completed, size > 0, size <= self.limit else {
                         self.cleanUp()
                         DispatchQueue.main.async {
-                            result(nil, size > self.limit ? "максимальный размер файла — 20 МБ" :
-                                "не удалось сохранить видеозапись")
+                            result(nil, size > self.limit ? "Максимальный размер файла — 20 МБ" :
+                                "Не удалось сохранить видеозапись")
                         }
                         return
                     }
@@ -540,7 +540,7 @@ final class TogetherVideoNoteRecorder: NSObject,
                 self.pendingExport = nil
                 guard !self.cancelled else {
                     try? FileManager.default.removeItem(at: output)
-                    DispatchQueue.main.async { result(nil, "запись отменена") }
+                    DispatchQueue.main.async { result(nil, "Запись отменена") }
                     return
                 }
                 let size = (try? output.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -563,7 +563,7 @@ final class TogetherVideoNoteRecorder: NSObject,
 
     func cancel() {
         queue.async {
-            self.deliverStart("запись отменена")
+            self.deliverStart("Запись отменена")
             self.cleanUp()
         }
     }
@@ -639,7 +639,7 @@ final class VideoNotePlaybackView: UIView {
         ) { _ in finished(nil) })
         observers.append(NotificationCenter.default.addObserver(
             forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main
-        ) { _ in finished("не удалось воспроизвести видео") })
+        ) { _ in finished("Не удалось воспроизвести видео") })
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         player.play()
     }

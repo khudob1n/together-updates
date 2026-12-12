@@ -68,7 +68,7 @@ internal fun Modifier.noteScrubbing(
             }
         }
     }.semantics {
-        contentDescription = "перемотка"
+        contentDescription = "Перемотка"
         progressBarRangeInfo = ProgressBarRangeInfo(position.fractionOf(duration), 0f..1f)
         setProgress {
             onSeek(duration.positionAt(it))

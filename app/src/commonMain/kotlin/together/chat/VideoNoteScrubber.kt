@@ -76,7 +76,7 @@ internal fun VideoNoteScrubber(
                 }
             }
             .semantics {
-                contentDescription = "перемотка видеосообщения"
+                contentDescription = "Перемотка видеосообщения"
                 progressBarRangeInfo = ProgressBarRangeInfo(position.fractionOf(duration), 0f..1f)
                 setProgress { onSeek(positionAt(it)); true }
             }

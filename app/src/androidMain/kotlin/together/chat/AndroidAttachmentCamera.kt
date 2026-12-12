@@ -58,7 +58,7 @@ internal class AndroidAttachmentCamera(
         val preferred = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
         val alternative = if (front) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
         val selector = if (cameraProvider.hasCamera(preferred)) preferred else alternative
-        if (!cameraProvider.hasCamera(selector)) throw ChatMediaFailure("на устройстве нет камеры")
+        if (!cameraProvider.hasCamera(selector)) throw ChatMediaFailure("На устройстве нет камеры")
 
         cameraProvider.unbind(*bound.toTypedArray())
         bound = emptyList()
@@ -76,7 +76,7 @@ internal class AndroidAttachmentCamera(
     }
 
     override suspend fun takePhoto(): ChatDraft {
-        val output = imageCapture ?: throw ChatMediaFailure("камера ещё не готова")
+        val output = imageCapture ?: throw ChatMediaFailure("Камера ещё не готова")
         val file = File.createTempFile("chat-photo-", ".jpg", activity.cacheDir)
         try {
             suspendCancellableCoroutine<Unit> { continuation ->
@@ -88,7 +88,7 @@ internal class AndroidAttachmentCamera(
 
                         override fun onError(exception: ImageCaptureException) {
                             if (continuation.isActive) {
-                                continuation.resumeWithException(ChatMediaFailure("не удалось сделать фото"))
+                                continuation.resumeWithException(ChatMediaFailure("Не удалось сделать фото"))
                             } else file.delete()
                         }
                     })
@@ -101,7 +101,7 @@ internal class AndroidAttachmentCamera(
 
     @SuppressLint("MissingPermission")
     override suspend fun recordVideo(started: () -> Unit): ChatDraft {
-        val output = videoCapture?.output ?: throw ChatMediaFailure("камера ещё не готова")
+        val output = videoCapture?.output ?: throw ChatMediaFailure("Камера ещё не готова")
         val file = File.createTempFile("chat-movie-", ".mp4", activity.cacheDir)
         try {
             suspendCancellableCoroutine<Unit> { continuation ->
@@ -121,7 +121,7 @@ internal class AndroidAttachmentCamera(
                             )
                             if (!continuation.isActive) file.delete()
                             else if (usable) continuation.resume(Unit)
-                            else continuation.resumeWithException(ChatMediaFailure("не удалось записать видео"))
+                            else continuation.resumeWithException(ChatMediaFailure("Не удалось записать видео"))
                         }
                     }
                 }

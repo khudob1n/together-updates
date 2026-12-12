@@ -4,7 +4,7 @@ import kotlinx.serialization.json.*
 import together.account.text
 
 internal enum class ChatRequestKind(val title: String) {
-    Pickup("забери меня"), Money("запрос денег"),
+    Pickup("Забери меня"), Money("Запрос денег"),
 }
 
 internal data class PickupPoint(val latitude: Double, val longitude: Double) {

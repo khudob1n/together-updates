@@ -23,7 +23,7 @@ internal object MapDefaults {
                     "filter":["any",["!",["has","worldview"]],["==",["get","worldview"],"all"],["in","US",["coalesce",["get","worldview"],""]]],
                     "layout":{
                         "text-field":["coalesce",["get","name_ru"],["get","name"],""],
-                        "text-transform":"lowercase","text-font":["Manrope Bold","Arial Unicode MS Regular"],
+                        "text-font":["Manrope Bold","Arial Unicode MS Regular"],
                         "text-size":["interpolate",["linear"],["zoom"],3,12,10,14,16,17],
                         "symbol-sort-key":["coalesce",["get","symbolrank"],99]
                     },
@@ -34,7 +34,7 @@ internal object MapDefaults {
                     "filter":["any",["!",["has","worldview"]],["==",["get","worldview"],"all"],["in","US",["coalesce",["get","worldview"],""]]],
                     "layout":{
                         "text-field":["coalesce",["get","name_ru"],["get","name"],""],
-                        "text-transform":"lowercase","text-font":["Manrope Regular","Arial Unicode MS Regular"],
+                        "text-font":["Manrope Regular","Arial Unicode MS Regular"],
                         "text-size":12
                     },
                     "paint":{"text-color":"$textColor","text-halo-color":"$haloColor","text-halo-width":1}
@@ -45,7 +45,6 @@ internal object MapDefaults {
                     "layout":{
                         "symbol-placement":"line","symbol-spacing":300,
                         "text-field":["coalesce",["get","name_ru"],["get","name"],["get","ref"],""],
-                        "text-transform":"lowercase",
                         "text-font":["Manrope Regular","Arial Unicode MS Regular"],
                         "text-size":["interpolate",["linear"],["zoom"],9,10,15,12,18,14]
                     },

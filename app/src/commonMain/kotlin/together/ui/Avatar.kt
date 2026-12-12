@@ -106,7 +106,7 @@ internal fun Avatar(name: String, image: ImageBitmap?, modifier: Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         if (image == null) {
-            Text(name.trim().take(1).lowercase().ifEmpty { "я" }, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Text(name.trim().take(1).uppercase().ifEmpty { "Я" }, color = MaterialTheme.colorScheme.onSecondaryContainer)
         } else {
             Image(image, contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         }

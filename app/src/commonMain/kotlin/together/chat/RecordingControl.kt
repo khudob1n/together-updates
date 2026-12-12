@@ -57,9 +57,9 @@ internal fun RecordingControl(
     val colors = MaterialTheme.colorScheme
     val accent = composerAccent()
     val label = when {
-        locked -> "отправить запись"
-        video -> "видеосообщение"
-        else -> "голосовое сообщение"
+        locked -> "Отправить запись"
+        video -> "Видеосообщение"
+        else -> "Голосовое сообщение"
     }
 
     Surface(
@@ -70,10 +70,10 @@ internal fun RecordingControl(
                 if (enabled) {
                     onClick(label = when {
                         locked -> label
-                        video -> "переключить на голосовое сообщение"
-                        else -> "переключить на видеосообщение"
+                        video -> "Переключить на голосовое сообщение"
+                        else -> "Переключить на видеосообщение"
                     }) { tap(); true }
-                    if (!active) onLongClick("начать запись без удержания") { onStart(true); true }
+                    if (!active) onLongClick("Начать запись без удержания") { onStart(true); true }
                 } else disabled()
             }
             .pointerInput(haptic) {

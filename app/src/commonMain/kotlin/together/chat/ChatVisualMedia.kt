@@ -65,16 +65,16 @@ internal fun ChatPhotoAlbum(
                             .clip(SquircleShape(12.dp))
                             .background(colors.secondaryContainer)
                             .combinedClickable(
-                                onClickLabel = "открыть фото ${position + 1}",
-                                onLongClickLabel = "выбрать реакцию",
+                                onClickLabel = "Открыть фото ${position + 1}",
+                                onLongClickLabel = "Выбрать реакцию",
                                 onClick = { open(position) },
                                 onLongClick = react,
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
                         val photo = frame
-                        if (photo == null) ChatIcon(ChatGlyph.Gallery, "фото ${position + 1}", composerAccent())
-                        else Image(photo, "фото ${position + 1}", Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                        if (photo == null) ChatIcon(ChatGlyph.Gallery, "Фото ${position + 1}", composerAccent())
+                        else Image(photo, "Фото ${position + 1}", Modifier.matchParentSize(), contentScale = ContentScale.Crop)
                     }
                 }
             }
@@ -165,7 +165,7 @@ internal fun ChatVisualViewer(
                 Surface(
                     shape = ControlShape, color = Color.White.copy(alpha = .12f), contentColor = Color.White,
                 ) {
-                    IconButton(onClick = close) { ChatIcon(ChatGlyph.Close, "закрыть просмотр", Color.White) }
+                    IconButton(onClick = close) { ChatIcon(ChatGlyph.Close, "Закрыть просмотр", Color.White) }
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -185,7 +185,7 @@ internal fun ChatVisualViewer(
                 }
                 if (loadingPhoto) CircularProgressIndicator(color = Color.White)
                 if (failed || (!video && frame == null && !loadingPhoto)) {
-                    TextButton(onClick = openFile) { Text("открыть файл", color = Color.White) }
+                    TextButton(onClick = openFile) { Text("Открыть файл", color = Color.White) }
                 }
             }
             if (video && !failed) {
@@ -206,7 +206,7 @@ internal fun ChatVisualViewer(
                     }) {
                         val playing = !paused && !ended
                         ChatIcon(if (playing) ChatGlyph.Pause else ChatGlyph.Play,
-                            if (playing) "приостановить видео" else "воспроизвести видео", Color.White)
+                            if (playing) "Приостановить видео" else "Воспроизвести видео", Color.White)
                     }
                     if (duration > 0) {
                         NoteSeekBar(
@@ -251,7 +251,7 @@ private fun ZoomableChatPhoto(frame: ImageBitmap) {
                 })
             },
     ) {
-        Image(frame, "фото", Modifier.matchParentSize().graphicsLayer {
+        Image(frame, "Фото", Modifier.matchParentSize().graphicsLayer {
             scaleX = zoom
             scaleY = zoom
             translationX = offset.x

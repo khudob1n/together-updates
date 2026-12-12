@@ -33,9 +33,9 @@ internal class PickupRouting(private val http: HttpClient, private val token: St
             parameter("access_token", token)
         }.asJson()
         val feature = response.array("features").firstOrNull() as? JsonObject
-            ?: throw ChatMediaFailure("адрес не найден, попроси прислать точку встречи")
+            ?: throw ChatMediaFailure("Адрес не найден, попроси прислать точку встречи")
         val coordinate = feature.objectValue("geometry")?.get("coordinates").routeCoordinate()
-            ?: throw ChatMediaFailure("адрес не найден, попроси прислать точку встречи")
+            ?: throw ChatMediaFailure("Адрес не найден, попроси прислать точку встречи")
         val properties = feature.objectValue("properties")
         val label = properties?.text("full_address") ?: properties?.text("name") ?: address
         return MeetingPoint(coordinate, label)
@@ -51,12 +51,12 @@ internal class PickupRouting(private val http: HttpClient, private val token: St
             parameter("access_token", token)
         }.asJson()
         val route = response.array("routes").firstOrNull() as? JsonObject
-            ?: throw ChatMediaFailure("автомобильный маршрут не найден")
+            ?: throw ChatMediaFailure("Автомобильный маршрут не найден")
         val path = route.objectValue("geometry")?.array("coordinates").orEmpty().mapNotNull { it.routeCoordinate() }
         val distance = route.nonnegativeNumber("distance")
         val duration = route.nonnegativeNumber("duration")
         if (path.size < 2 || distance == null || duration == null) {
-            throw ChatMediaFailure("карта вернула неполный маршрут")
+            throw ChatMediaFailure("Карта вернула неполный маршрут")
         }
         val leg = route.array("legs").firstOrNull() as? JsonObject
         val maneuvers = leg?.array("steps").orEmpty().mapNotNull { (it as? JsonObject)?.objectValue("maneuver") }
@@ -65,7 +65,7 @@ internal class PickupRouting(private val http: HttpClient, private val token: St
     }
 
     private suspend fun io.ktor.client.statement.HttpResponse.asJson(): JsonObject {
-        if (!status.isSuccess()) throw ChatMediaFailure("карта временно недоступна, попробуй ещё раз")
+        if (!status.isSuccess()) throw ChatMediaFailure("Карта временно недоступна, попробуй ещё раз")
         return Json.parseToJsonElement(bodyAsText()).jsonObject
     }
 }

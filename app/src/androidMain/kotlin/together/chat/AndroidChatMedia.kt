@@ -162,14 +162,14 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
                 videoPermission = continuation
                 cameraPermissions.launch(missing.toTypedArray())
             }
-            if (!allowed) throw ChatMediaFailure("разреши доступ к камере и микрофону в настройках")
+            if (!allowed) throw ChatMediaFailure("Разреши доступ к камере и микрофону в настройках")
             return
         }
         val allowed = hasPermission(Manifest.permission.CAMERA) || suspendCancellableCoroutine { continuation ->
             photoPermission = continuation
             photoPermissionRequest.launch(Manifest.permission.CAMERA)
         }
-        if (!allowed) throw ChatMediaFailure("разреши доступ к камере в настройках")
+        if (!allowed) throw ChatMediaFailure("Разреши доступ к камере в настройках")
     }
 
     private suspend fun readSelected(uri: Uri, source: ChatMediaSource): ChatDraft = withContext(Dispatchers.IO) {
@@ -184,7 +184,7 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
         val mime = resolver.getType(uri)?.takeUnless { it == "application/octet-stream" }
             ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
             ?: "application/octet-stream"
-        val stream = resolver.openInputStream(uri) ?: throw ChatMediaFailure("файл недоступен")
+        val stream = resolver.openInputStream(uri) ?: throw ChatMediaFailure("Файл недоступен")
         chatDraft(source, name, mime, stream.use { it.readForChat() })
     }
 
@@ -265,7 +265,7 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
                 permissionResult = continuation
                 microphone.launch(Manifest.permission.RECORD_AUDIO)
             }
-        if (!allowed) throw ChatMediaFailure("разреши доступ к микрофону в настройках")
+        if (!allowed) throw ChatMediaFailure("Разреши доступ к микрофону в настройках")
         val file = File.createTempFile("voice-", ".m4a", activity.cacheDir)
         voiceFile = file
         val recording = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(activity)
@@ -392,7 +392,7 @@ internal class AndroidChatMedia(private val activity: ComponentActivity) : ChatM
             activity.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
             file.parentFile?.deleteRecursively()
-            throw ChatMediaFailure("нет приложения для открытия этого файла")
+            throw ChatMediaFailure("Нет приложения для открытия этого файла")
         }
     }
 
@@ -412,7 +412,7 @@ internal fun MediaPlayer.playNoteAt(speed: Float) {
 }
 
 private fun checkSize(size: Long) {
-    if (size > ChatFileLimit) throw ChatMediaFailure("максимальный размер файла — 20 МБ")
+    if (size > ChatFileLimit) throw ChatMediaFailure("Максимальный размер файла — 20 МБ")
 }
 
 internal fun InputStream.readForChat(): ByteArray {

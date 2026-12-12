@@ -88,8 +88,8 @@ private fun LocalTime.label() = "${hour.toString().padStart(2, '0')}:${minute.to
 private fun Long.localDateTime(zone: TimeZone) = Instant.fromEpochMilliseconds(this).toLocalDateTime(zone)
 
 private fun LocalDate.relativeLabel(today: LocalDate): String = when {
-    this == today -> "сегодня"
-    this == today.plus(1, DateTimeUnit.DAY) -> "завтра"
+    this == today -> "Сегодня"
+    this == today.plus(1, DateTimeUnit.DAY) -> "Завтра"
     year == today.year -> "$day ${months[month.ordinal]}"
     else -> label()
 }
@@ -100,8 +100,8 @@ private fun Long.timestampLabel(zone: TimeZone, today: LocalDate): String {
 }
 
 private fun TaskAssignee.label(partner: String) = when (this) {
-    TaskAssignee.Anyone -> "любой из нас"
-    TaskAssignee.Me -> "я"
+    TaskAssignee.Anyone -> "Любой из нас"
+    TaskAssignee.Me -> "Я"
     TaskAssignee.Partner -> partner
 }
 
@@ -152,7 +152,7 @@ internal class TaskEditorState(val original: SharedTask?) {
 }
 
 private enum class TaskSection(val title: String) {
-    Overdue("просрочено"), Today("сегодня"), Upcoming("предстоящие"), NoDeadline("без срока"), Done("выполнено"),
+    Overdue("Просрочено"), Today("Сегодня"), Upcoming("Предстоящие"), NoDeadline("Без срока"), Done("Выполнено"),
 }
 
 private fun SharedTask.section(now: Instant, today: LocalDate, zone: TimeZone): TaskSection {
@@ -212,7 +212,7 @@ internal fun TasksScreen(
     ) {
         if (tasks.isNotEmpty()) item {
             TaskSegments(
-                options = listOf(null to "все", TaskAssignee.Me to "мои", TaskAssignee.Partner to "партнёра"),
+                options = listOf(null to "Все", TaskAssignee.Me to "Мои", TaskAssignee.Partner to "Партнёра"),
                 selected = filter,
                 onSelect = { filter = it },
                 modifier = Modifier.padding(bottom = 2.dp),
@@ -231,11 +231,11 @@ internal fun TasksScreen(
                     Modifier.size(52.dp).background(colors.secondaryContainer, ControlShape),
                     contentAlignment = Alignment.Center,
                 ) { TaskIcon(TaskGlyph.Check, inactiveTabIconColor(), Modifier.size(25.dp)) }
-                Text(if (tasks.isEmpty()) "пока нет задач" else "нет задач по этому фильтру",
+                Text(if (tasks.isEmpty()) "Пока нет задач" else "Нет задач по этому фильтру",
                     Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 if (tasks.isEmpty()) {
-                    Text("нажми +, чтобы добавить первую", style = MaterialTheme.typography.bodyMedium,
+                    Text("Нажми +, чтобы добавить первую", style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
                 }
             }
@@ -273,11 +273,11 @@ internal fun TasksScreen(
 @Composable
 private fun CompletedHeading(count: Int, expanded: Boolean, onToggle: () -> Unit) {
     val rotation by animateFloatAsState(if (expanded) -90f else 90f, tween(180), label = "Completed tasks")
-    val nextAction = if (expanded) "свернуть выполненные задачи" else "показать выполненные задачи"
+    val nextAction = if (expanded) "Свернуть выполненные задачи" else "Показать выполненные задачи"
     Row(
         Modifier.fillMaxWidth().padding(top = 4.dp).clip(ControlShape)
             .clickable(role = Role.Button, onClickLabel = nextAction, onClick = onToggle)
-            .semantics { stateDescription = if (expanded) "развёрнуто" else "свёрнуто" }
+            .semantics { stateDescription = if (expanded) "Развёрнуто" else "Свёрнуто" }
             .heightIn(min = 44.dp).padding(start = 4.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -319,7 +319,7 @@ private fun TaskCard(
             TaskCheck(task.done, enabled = !saving, onToggle = actions.toggle, modifier = Modifier.padding(top = 5.dp))
             Column(Modifier.weight(1f)) {
                 Column(
-                    Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "открыть задачу", onClick = actions.open)
+                    Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Открыть задачу", onClick = actions.open)
                         .padding(start = 3.dp, end = 15.dp, top = 16.dp, bottom = if (actions.claim == null) 13.dp else 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -355,10 +355,10 @@ private fun TaskCard(
                     if (task.author.isNotBlank() || (task.done && task.completedBy != null)) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (task.author.isNotBlank()) {
-                                TaskMetadata("автор", task.author, task.createdAt?.timestampLabel(zone, today))
+                                TaskMetadata("Автор", task.author, task.createdAt?.timestampLabel(zone, today))
                             }
                             if (task.done && task.completedBy != null) {
-                                TaskMetadata("готово", task.completedBy, task.completedAt?.timestampLabel(zone, today))
+                                TaskMetadata("Готово", task.completedBy, task.completedAt?.timestampLabel(zone, today))
                             }
                         }
                     }
@@ -371,7 +371,7 @@ private fun TaskCard(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         modifier = Modifier.padding(start = 3.dp, end = 15.dp, bottom = 8.dp),
                     ) {
-                        Text("беру на себя", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Беру на себя", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -435,9 +435,9 @@ private fun TaskCheck(done: Boolean, enabled: Boolean, onToggle: () -> Unit, mod
             .toggleable(done, enabled = enabled, role = Role.Checkbox, onValueChange = { onToggle() })
             .semantics {
                 contentDescription = when {
-                    itemLabel != null -> if (done) "снять отметку с пункта $itemLabel" else "отметить пункт $itemLabel"
-                    done -> "вернуть в работу"
-                    else -> "отметить выполненной"
+                    itemLabel != null -> if (done) "Снять отметку с пункта $itemLabel" else "Отметить пункт $itemLabel"
+                    done -> "Вернуть в работу"
+                    else -> "Отметить выполненной"
                 }
             },
         contentAlignment = Alignment.Center,
@@ -468,10 +468,10 @@ private fun TaskBadge(glyph: TaskGlyph, value: String, overdue: Boolean = false,
         else -> colors.secondaryContainer
     }
     val label = when (glyph) {
-        TaskGlyph.Clock -> "срок"
-        TaskGlyph.Repeat -> "повтор"
-        TaskGlyph.Checklist -> "пункты"
-        else -> "исполнитель"
+        TaskGlyph.Clock -> "Срок"
+        TaskGlyph.Repeat -> "Повтор"
+        TaskGlyph.Checklist -> "Пункты"
+        else -> "Исполнитель"
     }
     Row(
         Modifier.background(fill, SquircleShape(9.dp)).clearAndSetSemantics { text = AnnotatedString("$label $value") }
@@ -615,7 +615,7 @@ private fun TaskSetting(
         }
         if (onClear != null) {
             IconButton(onClick = onClear, enabled = enabled, modifier = Modifier.semantics {
-                contentDescription = if (glyph == TaskGlyph.Calendar) "убрать дату" else "убрать время"
+                contentDescription = if (glyph == TaskGlyph.Calendar) "Убрать дату" else "Убрать время"
             }) {
                 TaskIcon(TaskGlyph.Close, colors.onSurfaceVariant, Modifier.size(16.dp))
             }
@@ -658,22 +658,22 @@ internal fun TaskEditor(
             Column(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 4.dp)) {
                 TextField(
                     editor.title, { editor.title = it.take(500) },
-                    Modifier.fillMaxWidth().semantics { contentDescription = editor.title.fieldLabel("название задачи") },
-                    enabled = !saving, label = { Text("что нужно сделать") }, maxLines = 3,
+                    Modifier.fillMaxWidth().semantics { contentDescription = editor.title.fieldLabel("Название задачи") },
+                    enabled = !saving, label = { Text("Что нужно сделать") }, maxLines = 3,
                     textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     colors = fieldColors,
                 )
                 HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = divider)
                 TextField(
                     editor.note, { editor.note = it.take(1000) },
-                    Modifier.fillMaxWidth().semantics { contentDescription = editor.note.fieldLabel("заметка") },
-                    enabled = !saving, label = { Text("заметка") }, maxLines = 6,
+                    Modifier.fillMaxWidth().semantics { contentDescription = editor.note.fieldLabel("Заметка") },
+                    enabled = !saving, label = { Text("Заметка") }, maxLines = 6,
                     textStyle = MaterialTheme.typography.bodyMedium, colors = fieldColors,
                 )
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TaskSettingsHeading("срок")
+            TaskSettingsHeading("Срок")
             Surface(shape = CardShape, color = colors.surface) {
                 Column(Modifier.fillMaxWidth()) {
                     val today = Clock.System.now().toLocalDateTime(editor.zone).date
@@ -687,7 +687,7 @@ internal fun TaskEditor(
                         Modifier.fillMaxWidth().padding(start = 13.dp, end = 13.dp, top = 4.dp).selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        for ((days, label) in listOf(0 to "сегодня", 1 to "завтра")) {
+                        for ((days, label) in listOf(0 to "Сегодня", 1 to "Завтра")) {
                             FilterChip(
                                 selected = editor.day == today.plus(days, DateTimeUnit.DAY),
                                 onClick = {
@@ -703,7 +703,7 @@ internal fun TaskEditor(
                         }
                     }
                     TaskSetting(
-                        TaskGlyph.Calendar, "дата", editor.day?.label() ?: "без срока", !saving,
+                        TaskGlyph.Calendar, "Дата", editor.day?.label() ?: "Без срока", !saving,
                         onClear = if (editor.day == null) null else ({
                             editor.time = null
                             editor.day = null
@@ -715,7 +715,7 @@ internal fun TaskEditor(
                     if (editor.day != null) {
                         HorizontalDivider(Modifier.padding(start = 58.dp, end = 14.dp), color = divider)
                         TaskSetting(
-                            TaskGlyph.Clock, "время", editor.time?.label() ?: "весь день", !saving,
+                            TaskGlyph.Clock, "Время", editor.time?.label() ?: "Весь день", !saving,
                             onClear = if (editor.time == null) null else ({
                                 editor.time = null
                                 editor.reminder = editor.activeReminder
@@ -726,12 +726,12 @@ internal fun TaskEditor(
                 }
             }
             if (editor.invalidTime) Text(
-                "в это время часы переводятся. выбери другое время",
+                "В это время часы переводятся. Выбери другое время",
                 Modifier.padding(horizontal = 4.dp), color = colors.error, style = MaterialTheme.typography.bodySmall,
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TaskSettingsHeading("исполнитель")
+            TaskSettingsHeading("Исполнитель")
             TaskSegments(
                 options = TaskAssignee.entries.map { it to it.label(partner) },
                 selected = editor.assignee,
@@ -742,16 +742,16 @@ internal fun TaskEditor(
         if (planning) {
             if (editor.day != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TaskSettingsHeading("планирование")
+                    TaskSettingsHeading("Планирование")
                     Surface(shape = CardShape, color = colors.surface) {
                         Column(Modifier.fillMaxWidth()) {
                             TaskSettingMenu(
-                                TaskGlyph.Repeat, "повтор", editor.repeat.label, !saving,
+                                TaskGlyph.Repeat, "Повтор", editor.repeat.label, !saving,
                                 TaskRepeat.entries.map { it to it.label },
                             ) { editor.repeat = it }
                             HorizontalDivider(Modifier.padding(start = 58.dp, end = 14.dp), color = divider)
                             TaskSettingMenu(
-                                TaskGlyph.Bell, "напоминание", editor.activeReminder.label, !saving,
+                                TaskGlyph.Bell, "Напоминание", editor.activeReminder.label, !saving,
                                 TaskReminderRule.entries.filter { it.timed == null || it.timed == (editor.time != null) }
                                     .map { it to it.label },
                             ) { editor.reminder = it }
@@ -759,7 +759,7 @@ internal fun TaskEditor(
                     }
                     if (editor.activeReminder != TaskReminderRule.None) {
                         if (editor.assignee == TaskAssignee.Anyone) Text(
-                            "напоминание получит исполнитель задачи",
+                            "Напоминание получит исполнитель задачи",
                             Modifier.padding(horizontal = 4.dp), color = colors.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -776,7 +776,7 @@ internal fun TaskEditor(
         if (editor.original != null) {
             TextButton(onClick = { confirmingDelete = true }, enabled = !saving) {
                 TaskIcon(TaskGlyph.Trash, colors.error, Modifier.size(18.dp))
-                Text("удалить задачу", Modifier.padding(start = 7.dp), color = colors.error)
+                Text("Удалить задачу", Modifier.padding(start = 7.dp), color = colors.error)
             }
         }
     }
@@ -784,7 +784,7 @@ internal fun TaskEditor(
         val selected = editor.day ?: Clock.System.now().toLocalDateTime(editor.zone).date
         val state = rememberDatePickerState(initialSelectedDateMillis = selected.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
             yearRange = 1900..2200)
-        TogetherDateModal("дата задачи", Res.drawable.tab_tasks, state, { pickingDay = false }) {
+        TogetherDateModal("Дата задачи", Res.drawable.tab_tasks, state, { pickingDay = false }) {
             editor.day = it.localDateTime(TimeZone.UTC).date
             pickingDay = false
         }
@@ -794,10 +794,10 @@ internal fun TaskEditor(
             is24Hour = true)
         val dismiss = { pickingTime = false }
         TogetherModal(
-            "время задачи", Res.drawable.tab_tasks, dismiss, bodyPadding = 0.dp,
+            "Время задачи", Res.drawable.tab_tasks, dismiss, bodyPadding = 0.dp,
             actions = {
-                ModalButton("отмена", dismiss, Modifier.weight(1f), secondary = true)
-                ModalButton("выбрать", {
+                ModalButton("Отмена", dismiss, Modifier.weight(1f), secondary = true)
+                ModalButton("Выбрать", {
                     editor.time = LocalTime(state.hour, state.minute)
                     editor.reminder = editor.activeReminder
                     dismiss()
@@ -810,15 +810,15 @@ internal fun TaskEditor(
     if (confirmingDelete) {
         val dismiss = { confirmingDelete = false }
         TogetherModal(
-            "удалить задачу?", Res.drawable.tab_tasks, dismiss, destructive = true, dismissEnabled = !saving,
+            "Удалить задачу?", Res.drawable.tab_tasks, dismiss, destructive = true, dismissEnabled = !saving,
             actions = {
-                ModalButton("отмена", dismiss, Modifier.weight(1f), enabled = !saving, secondary = true)
-                ModalButton("удалить", {
+                ModalButton("Отмена", dismiss, Modifier.weight(1f), enabled = !saving, secondary = true)
+                ModalButton("Удалить", {
                     scope.launch { if (onDelete()) dismiss() }
                 }, Modifier.weight(1f), enabled = !saving, destructive = true)
             },
         ) {
-            ModalDescription("она исчезнет из списка у обоих")
+            ModalDescription("Она исчезнет из списка у обоих")
         }
     }
 }
@@ -852,7 +852,7 @@ private fun <T> TaskSettingMenu(
 private fun TaskNotificationButton(request: () -> Unit) {
     FilledTonalButton(onClick = request, shape = ControlShape, modifier = Modifier.fillMaxWidth()) {
         TaskIcon(TaskGlyph.Bell, inactiveTabIconColor(), Modifier.size(19.dp))
-        Text("разрешить уведомления о задачах", Modifier.padding(start = 8.dp))
+        Text("Разрешить уведомления о задачах", Modifier.padding(start = 8.dp))
     }
 }
 
@@ -867,14 +867,14 @@ private fun TaskChecklistEditor(
 ) {
     val liveItems = remember(liveTask?.draft?.checklist) { liveTask?.draft?.checklist.orEmpty().associateBy { it.id } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TaskSettingsHeading("чек-лист")
+        TaskSettingsHeading("Чек-лист")
         Surface(shape = CardShape, color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth()) {
                 editor.checklist.forEachIndexed { index, item ->
                     key(item.id) {
                         if (index > 0) HorizontalDivider(Modifier.padding(start = 48.dp, end = 14.dp), color = divider)
                         val live = liveItems[item.id]
-                        val label = item.text.ifBlank { "пункт ${index + 1}" }
+                        val label = item.text.ifBlank { "Пункт ${index + 1}" }
                         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             TaskCheck(live?.done == true, enabled = !saving && live != null && liveTask?.done == false,
                                 onToggle = { if (live != null) toggle(item.id, !live.done) }, modifier = Modifier, itemLabel = label)
@@ -886,11 +886,11 @@ private fun TaskChecklistEditor(
                                     }
                                 },
                                 Modifier.weight(1f).semantics { contentDescription = label },
-                                enabled = !saving, placeholder = { Text("пункт ${index + 1}") },
+                                enabled = !saving, placeholder = { Text("Пункт ${index + 1}") },
                                 singleLine = true, textStyle = MaterialTheme.typography.bodyMedium, colors = colors,
                             )
                             IconButton(enabled = !saving, onClick = { editor.checklist = editor.checklist.filterNot { it.id == item.id } },
-                                modifier = Modifier.semantics { contentDescription = "удалить пункт $label" }) {
+                                modifier = Modifier.semantics { contentDescription = "Удалить пункт $label" }) {
                                 TaskIcon(TaskGlyph.Close, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(15.dp))
                             }
                         }
@@ -900,7 +900,7 @@ private fun TaskChecklistEditor(
                     onClick = { editor.checklist = editor.checklist + TaskChecklistItem(Uuid.random().toString()) },
                     enabled = !saving && editor.checklist.size < TaskChecklistLimit,
                     modifier = Modifier.padding(horizontal = 8.dp),
-                ) { Text("добавить пункт") }
+                ) { Text("Добавить пункт") }
             }
         }
     }

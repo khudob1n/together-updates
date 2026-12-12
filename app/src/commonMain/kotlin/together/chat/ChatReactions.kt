@@ -92,7 +92,7 @@ internal fun ChatReactionPicker(
                                 .selectable(selected = selected, role = Role.Button, onClick = {
                                     react(emoji.takeUnless { selected })
                                 })
-                                .semantics { contentDescription = if (selected) "убрать реакцию $name" else "реакция $name" },
+                                .semantics { contentDescription = if (selected) "Убрать реакцию «$name»" else "Реакция «$name»" },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(emoji, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineSmall)
@@ -141,7 +141,7 @@ internal fun ChatReactionPills(
                     onClick = { react(reaction.emoji.takeUnless { reaction.mine }) },
                     modifier = Modifier.semantics {
                         contentDescription = "$name, ${reaction.count}"
-                        if (reaction.mine) stateDescription = "твоя реакция"
+                        if (reaction.mine) stateDescription = "Твоя реакция"
                     },
                     shape = SquircleShape(13.dp),
                     color = when {

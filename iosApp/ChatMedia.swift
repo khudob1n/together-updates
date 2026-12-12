@@ -24,7 +24,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
 
     func pick(source: String, limit: Int32, result: @escaping (ChatPickedFile?, String?) -> Void) {
         guard let host, pickResult == nil else {
-            result(nil, "не удалось открыть выбор вложения")
+            result(nil, "Не удалось открыть выбор вложения")
             return
         }
 
@@ -46,7 +46,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
             picker.delegate = self
             presenter.present(picker, animated: true)
         default:
-            completePick(nil, "не удалось открыть выбор вложения")
+            completePick(nil, "Не удалось открыть выбор вложения")
         }
     }
 
@@ -55,7 +55,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
     func requestGalleryAccess(result: @escaping (String?) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
             DispatchQueue.main.async {
-                result(status == .authorized || status == .limited ? nil : "нет доступа к фото")
+                result(status == .authorized || status == .limited ? nil : "Нет доступа к фото")
             }
         }
     }
@@ -94,7 +94,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
 
     func pickGalleryItem(id: String, limit: Int32, result: @escaping (ChatPickedFile?, String?) -> Void) {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
-            result(nil, "файл недоступен")
+            result(nil, "Файл недоступен")
             return
         }
         let resources = PHAssetResource.assetResources(for: asset)
@@ -103,7 +103,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
         let original: PHAssetResourceType = video ? .video : .photo
         guard let resource = resources.first(where: { $0.type == preferred })
             ?? resources.first(where: { $0.type == original }) else {
-            result(nil, "файл недоступен")
+            result(nil, "Файл недоступен")
             return
         }
         let options = PHAssetResourceRequestOptions()
@@ -147,9 +147,9 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
 
     private static func describe(_ error: Error) -> String {
         if let fileError = error as? FileError, fileError == .tooLarge {
-            return "максимальный размер файла — 20 МБ"
+            return "Максимальный размер файла — 20 МБ"
         }
-        return "файл недоступен"
+        return "Файл недоступен"
     }
 
     private enum FileError: Error { case tooLarge, unavailable }
@@ -161,12 +161,12 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
         let onPermission: (Bool) -> Void = { [weak self] allowed in
             DispatchQueue.main.async {
                 guard let self, self.voiceRequest == request else {
-                    result("запись отменена")
+                    result("Запись отменена")
                     return
                 }
                 self.voiceRequest = nil
                 guard allowed else {
-                    result("разреши доступ к микрофону в настройках")
+                    result("Разреши доступ к микрофону в настройках")
                     return
                 }
                 let url = FileManager.default.temporaryDirectory
@@ -187,7 +187,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
                 } catch {
                     try? FileManager.default.removeItem(at: url)
                     try? session.setActive(false, options: [.notifyOthersOnDeactivation])
-                    result("не удалось включить микрофон")
+                    result("Не удалось включить микрофон")
                 }
             }
         }
@@ -234,17 +234,17 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
         Task { @MainActor in
             let camera = await AVCaptureDevice.requestAccess(for: .video)
             guard videoRequest == request else {
-                result("запись отменена")
+                result("Запись отменена")
                 return
             }
             let microphone = camera ? await AVCaptureDevice.requestAccess(for: .audio) : false
             guard videoRequest == request else {
-                result("запись отменена")
+                result("Запись отменена")
                 return
             }
             videoRequest = nil
             guard camera && microphone else {
-                result("разреши доступ к камере и микрофону в настройках")
+                result("Разреши доступ к камере и микрофону в настройках")
                 return
             }
             let recorder = TogetherVideoNoteRecorder(seconds: Int(limitSeconds), limit: Int(limitBytes), back: back, dual: dual)
@@ -259,12 +259,12 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
     }
 
     func switchVideoNoteCamera(result: @escaping (String?) -> Void) {
-        guard let videoRecorder else { result("нет активной видеозаписи"); return }
+        guard let videoRecorder else { result("Нет активной видеозаписи"); return }
         videoRecorder.switchCamera(result)
     }
 
     func setVideoNoteDual(enabled: Bool, result: @escaping (String?) -> Void) {
-        guard let videoRecorder else { result("нет активной видеозаписи"); return }
+        guard let videoRecorder else { result("Нет активной видеозаписи"); return }
         videoRecorder.setDual(enabled) { [weak self, weak videoRecorder] error in
             if error == nil && self?.videoRecorder === videoRecorder {
                 self?.videoPreviewDual = enabled
@@ -275,7 +275,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
     }
 
     func setVideoNoteTorch(enabled: Bool, result: @escaping (String?) -> Void) {
-        guard let videoRecorder else { result("нет активной видеозаписи"); return }
+        guard let videoRecorder else { result("Нет активной видеозаписи"); return }
         videoRecorder.setTorch(enabled, result)
     }
 
@@ -285,7 +285,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
 
     func finishVideoNote(result: @escaping (ChatPickedFile?, String?) -> Void) {
         guard let videoRecorder else {
-            result(nil, "нет активной видеозаписи")
+            result(nil, "Нет активной видеозаписи")
             return
         }
         videoRecorder.finish { [weak self, weak videoRecorder] file, error in
@@ -411,7 +411,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
                 ready = (try? data.write(to: cover, options: .atomic)) != nil
             }
             let success = ready
-            DispatchQueue.main.async { result(success ? nil : "не удалось открыть фото") }
+            DispatchQueue.main.async { result(success ? nil : "Не удалось открыть фото") }
         }
     }
 
@@ -454,7 +454,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
 
     func preview(path: String, finished: @escaping (String?) -> Void) {
         guard let host, host.presentedViewController == nil else {
-            finished("не удалось открыть файл")
+            finished("Не удалось открыть файл")
             return
         }
         let item = NSURL(fileURLWithPath: path)
@@ -468,7 +468,7 @@ final class TogetherChatMedia: NSObject, ChatMediaIos {
         } else {
             let share = UIActivityViewController(activityItems: [item], applicationActivities: nil)
             share.completionWithItemsHandler = { _, _, _, error in
-                finished(error == nil ? nil : "не удалось открыть файл")
+                finished(error == nil ? nil : "Не удалось открыть файл")
             }
             share.popoverPresentationController?.sourceView = host.view
             share.popoverPresentationController?.sourceRect = CGRect(
@@ -489,7 +489,7 @@ extension TogetherChatMedia: PHPickerViewControllerDelegate {
         guard let type = provider.registeredTypeIdentifiers.compactMap({ UTType($0) }).first(where: {
             ($0.conforms(to: .image) || $0.conforms(to: .movie)) && $0.preferredMIMEType != nil
         }), let mime = type.preferredMIMEType else {
-            completePick(nil, "не удалось распознать формат фото или видео")
+            completePick(nil, "Не удалось распознать формат фото или видео")
             return
         }
         let label = type.conforms(to: .image) ? "фото" : "видео"
@@ -503,7 +503,7 @@ extension TogetherChatMedia: PHPickerViewControllerDelegate {
         let limit = fileLimit
         provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { [weak self] url, _ in
             guard let url else {
-                DispatchQueue.main.async { self?.completePick(nil, "файл недоступен") }
+                DispatchQueue.main.async { self?.completePick(nil, "Файл недоступен") }
                 return
             }
             do {
@@ -594,12 +594,12 @@ private final class TogetherAttachmentCamera: NSObject, AttachmentCameraIos,
     func open(video: Bool, front: Bool, result: @escaping (String?) -> Void) {
         Task { @MainActor in
             guard await AVCaptureDevice.requestAccess(for: .video) else {
-                result("разреши доступ к камере в настройках")
+                result("Разреши доступ к камере в настройках")
                 return
             }
             if video {
                 guard await AVCaptureDevice.requestAccess(for: .audio) else {
-                    result("разреши доступ к микрофону в настройках")
+                    result("Разреши доступ к микрофону в настройках")
                     return
                 }
             }
@@ -618,7 +618,7 @@ private final class TogetherAttachmentCamera: NSObject, AttachmentCameraIos,
               let device = TogetherVideoNoteRecorder.camera(back: !front)
                   ?? TogetherVideoNoteRecorder.camera(back: front),
               let input = try? AVCaptureDeviceInput(device: device) else {
-            return "камера недоступна на этом устройстве"
+            return "Камера недоступна на этом устройстве"
         }
         let output: AVCaptureOutput = video ? movie : photo
         session.beginConfiguration()
@@ -628,14 +628,14 @@ private final class TogetherAttachmentCamera: NSObject, AttachmentCameraIos,
         if session.canSetSessionPreset(preset) { session.sessionPreset = preset }
         guard session.canAddInput(input), session.canAddOutput(output) else {
             session.commitConfiguration()
-            return "не удалось открыть камеру"
+            return "Не удалось открыть камеру"
         }
         session.addInput(input)
         if video {
             guard let microphone = AVCaptureDevice.default(for: .audio),
                   let audio = try? AVCaptureDeviceInput(device: microphone), session.canAddInput(audio) else {
                 session.commitConfiguration()
-                return "не удалось включить микрофон"
+                return "Не удалось включить микрофон"
             }
             session.addInput(audio)
         }
@@ -652,13 +652,13 @@ private final class TogetherAttachmentCamera: NSObject, AttachmentCameraIos,
         }
         session.commitConfiguration()
         if !session.isRunning { session.startRunning() }
-        return session.isRunning ? nil : "не удалось открыть камеру"
+        return session.isRunning ? nil : "Не удалось открыть камеру"
     }
 
     func takePhoto(limit: Int32, result: @escaping (ChatPickedFile?, String?) -> Void) {
         queue.async {
             guard !self.closed, self.photoResult == nil, self.photo.connection(with: .video) != nil else {
-                DispatchQueue.main.async { result(nil, "камера ещё не готова") }
+                DispatchQueue.main.async { result(nil, "Камера ещё не готова") }
                 return
             }
             self.photoLimit = Int(limit)
@@ -675,11 +675,11 @@ private final class TogetherAttachmentCamera: NSObject, AttachmentCameraIos,
             guard let completion = self.photoResult else { return }
             self.photoResult = nil
             guard !self.closed, error == nil, let data = photo.fileDataRepresentation(), !data.isEmpty else {
-                DispatchQueue.main.async { completion(nil, "не удалось сделать фото") }
+                DispatchQueue.main.async { completion(nil, "Не удалось сделать фото") }
                 return
             }
             guard data.count <= self.photoLimit else {
-                DispatchQueue.main.async { completion(nil, "максимальный размер файла — 20 мб") }
+                DispatchQueue.main.async { completion(nil, "Максимальный размер файла — 20 МБ") }
                 return
             }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("together-photo-\(UUID().uuidString).jpg")
@@ -689,7 +689,7 @@ private final class TogetherAttachmentCamera: NSObject, AttachmentCameraIos,
                 DispatchQueue.main.async { completion(file, nil) }
             } catch {
                 try? FileManager.default.removeItem(at: url)
-                DispatchQueue.main.async { completion(nil, "не удалось сохранить фото") }
+                DispatchQueue.main.async { completion(nil, "Не удалось сохранить фото") }
             }
         }
     }
@@ -699,7 +699,7 @@ private final class TogetherAttachmentCamera: NSObject, AttachmentCameraIos,
         queue.async {
             guard !self.closed, !self.movie.isRecording, self.movieResult == nil,
                   self.movie.connection(with: .video) != nil else {
-                DispatchQueue.main.async { result(nil, "камера ещё не готова") }
+                DispatchQueue.main.async { result(nil, "Камера ещё не готова") }
                 return
             }
             self.movieLimit = Int(limit)
@@ -730,7 +730,7 @@ private final class TogetherAttachmentCamera: NSObject, AttachmentCameraIos,
             let usable = error == nil || (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool == true
             guard !self.closed, let completion, usable, size > 0, size <= self.movieLimit else {
                 try? FileManager.default.removeItem(at: outputFileURL)
-                let message = size > self.movieLimit ? "максимальный размер файла — 20 мб" : "не удалось записать видео"
+                let message = size > self.movieLimit ? "Максимальный размер файла — 20 МБ" : "Не удалось записать видео"
                 DispatchQueue.main.async { completion?(nil, message) }
                 return
             }

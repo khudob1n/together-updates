@@ -216,7 +216,7 @@ internal class AppUpdates(private val context: Context) {
         val target = PendingIntent.getActivity(context, NOTIFICATION_ID, intent, PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             notifications.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "обновления", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(CHANNEL_ID, "Обновления", NotificationManager.IMPORTANCE_DEFAULT),
             )
             Notification.Builder(context, CHANNEL_ID)
         } else {
@@ -226,8 +226,8 @@ internal class AppUpdates(private val context: Context) {
         notifications.notify(
             NOTIFICATION_ID,
             builder.setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("доступна новая версия together")
-                .setContentText("нажмите, чтобы открыть обновление.")
+                .setContentTitle("Доступна новая версия Together")
+                .setContentText("Нажмите, чтобы открыть обновление.")
                 .setContentIntent(target)
                 .setAutoCancel(true)
                 .build(),

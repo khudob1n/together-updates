@@ -95,10 +95,10 @@ class MainActivity : ComponentActivity() {
                     { name -> accountScope.launch { account.saveName(name) } }
                 } else null,
                 profileExtras = {
-                    ProfileSection("обновления") {
+                    ProfileSection("Обновления") {
                         val versionName = remember { updates.versionName }
                         versionName?.let {
-                            Text("версия $it", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Версия $it", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         FilledTonalButton(
                             modifier = Modifier.fillMaxWidth(),
@@ -106,9 +106,9 @@ class MainActivity : ComponentActivity() {
                             enabled = updates.enabled && !checkingUpdate,
                             shape = ControlShape,
                         ) {
-                            Text(if (checkingUpdate) "проверяем обновления…" else "проверить обновления")
+                            Text(if (checkingUpdate) "Проверяем обновления…" else "Проверить обновления")
                         }
-                        val status = if (updates.enabled) updateMessage else "канал обновлений не настроен."
+                        val status = if (updates.enabled) updateMessage else "Канал обновлений не настроен."
                         status?.let {
                             Text(
                                 it,
@@ -122,16 +122,16 @@ class MainActivity : ComponentActivity() {
                 readyUpdate?.let { apk ->
                     val dismiss = { readyUpdate = null }
                     TogetherModal(
-                        "обновление готово", Res.drawable.chat_down, dismiss,
+                        "Обновление готово", Res.drawable.chat_down, dismiss,
                         actions = {
-                            ModalButton("позже", dismiss, Modifier.weight(1f), secondary = true)
-                            ModalButton("установить", {
+                            ModalButton("Позже", dismiss, Modifier.weight(1f), secondary = true)
+                            ModalButton("Установить", {
                                 dismiss()
                                 install(apk)
                             }, Modifier.weight(1f))
                         },
                     ) {
-                        ModalDescription("установите скачанную версию. после разрешения установки из этого источника будущие обновления могут устанавливаться в фоне.")
+                        ModalDescription("Установите скачанную версию. После разрешения установки из этого источника будущие обновления могут устанавливаться в фоне.")
                     }
                 }
             }
@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity() {
             try {
                 val apk = updates.checkAndDownload(manual = true)
                 if (apk == null) {
-                    updateMessage = "установлена последняя версия."
+                    updateMessage = "Установлена последняя версия."
                     if (fromNotification) Toast.makeText(this@MainActivity, updateMessage, Toast.LENGTH_SHORT).show()
                 } else {
                     lastOfferedUpdate = apk
@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
                 throw error
             } catch (error: Exception) {
                 Log.w("TogetherUpdates", "Manual update check failed", error)
-                updateMessage = "не удалось проверить обновления. попробуйте ещё раз."
+                updateMessage = "Не удалось проверить обновления. Попробуйте ещё раз."
                 if (fromNotification) Toast.makeText(this@MainActivity, updateMessage, Toast.LENGTH_LONG).show()
             } finally {
                 checkingUpdate = false
@@ -235,7 +235,7 @@ class MainActivity : ComponentActivity() {
                 startActivity(updates.installerIntent(apk))
             }
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "системный установщик недоступен", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Системный установщик недоступен", Toast.LENGTH_LONG).show()
         }
     }
 }

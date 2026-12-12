@@ -58,7 +58,7 @@ internal fun ChatAttachmentCameraScreen(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            error = (failure as? ChatMediaFailure)?.message ?: "не удалось открыть камеру"
+            error = (failure as? ChatMediaFailure)?.message ?: "Не удалось открыть камеру"
         }
     }
 
@@ -88,7 +88,7 @@ internal fun ChatAttachmentCameraScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = (failure as? ChatMediaFailure)?.message ?: "не удалось сохранить фото"
+                error = (failure as? ChatMediaFailure)?.message ?: "Не удалось сохранить фото"
             } finally {
                 saving = false
             }
@@ -121,7 +121,7 @@ internal fun ChatAttachmentCameraScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = (failure as? ChatMediaFailure)?.message ?: "не удалось записать видео"
+                error = (failure as? ChatMediaFailure)?.message ?: "Не удалось записать видео"
             } finally {
                 shutterHeld = false
                 recording = false
@@ -175,7 +175,7 @@ internal fun ChatAttachmentCameraScreen(
                                 if (expanded && sheet.hasPartiallyExpandedState) sheet.partialExpand() else sheet.expand()
                             }
                         }
-                        .semantics { contentDescription = if (expanded) "свернуть камеру" else "развернуть камеру" },
+                        .semantics { contentDescription = if (expanded) "Свернуть камеру" else "Развернуть камеру" },
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(Modifier.size(34.dp, 4.dp).background(Color.White.copy(alpha = .7f), CircleShape))
@@ -187,7 +187,7 @@ internal fun ChatAttachmentCameraScreen(
                         tint = Color.White,
                     )
                     if (media.videoNoteCameras.canSwitch) Box(Modifier.align(Alignment.CenterEnd)) {
-                        VideoCameraButton(VideoCameraGlyph.Switch, "переключить камеру", ready && !saving, flat = true) {
+                        VideoCameraButton(VideoCameraGlyph.Switch, "Переключить камеру", ready && !saving, flat = true) {
                             ready = false
                             front = !front
                         }
@@ -210,18 +210,18 @@ internal fun ChatAttachmentCameraScreen(
                     modifier = Modifier.padding(top = 4.dp, bottom = 16.dp).size(70.dp)
                         .semantics {
                             role = Role.Button
-                            contentDescription = "затвор камеры"
+                            contentDescription = "Затвор камеры"
                             if (recording && !shutterHeld) {
-                                onClick("остановить запись") {
+                                onClick("Остановить запись") {
                                     stopVideo()
                                     true
                                 }
                             } else if (ready && !saving) {
-                                onClick("снять фото") {
+                                onClick("Снять фото") {
                                     takePhoto()
                                     true
                                 }
-                                onLongClick("начать запись без удержания") {
+                                onLongClick("Начать запись без удержания") {
                                     startVideo(held = false)
                                     true
                                 }

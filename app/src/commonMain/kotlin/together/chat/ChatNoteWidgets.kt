@@ -104,7 +104,7 @@ internal fun VoiceNoteWidget(
             }
             Text(
                 when {
-                    duration <= 0 -> "голосовое сообщение"
+                    duration <= 0 -> "Голосовое сообщение"
                     shownPosition > 0 -> "${noteTime(shownPosition)} / ${noteTime(duration)}"
                     else -> noteTime(duration)
                 },
@@ -153,7 +153,7 @@ internal fun VideoNoteWidget(
     val playbackActions = if (open == null) Modifier else Modifier.combinedClickable(
         interactionSource = null,
         indication = null,
-        onClickLabel = if (active && !paused) "приостановить видеосообщение" else "воспроизвести видеосообщение",
+        onClickLabel = if (active && !paused) "Приостановить видеосообщение" else "Воспроизвести видеосообщение",
         onClick = open,
     )
     val shape = when {
@@ -162,7 +162,7 @@ internal fun VideoNoteWidget(
         else -> VideoNoteSquircleShape
     }
     Box(
-        Modifier.size(noteSize).then(playbackActions).semantics { contentDescription = "видеосообщение" },
+        Modifier.size(noteSize).then(playbackActions).semantics { contentDescription = "Видеосообщение" },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -252,7 +252,7 @@ private fun NoteSpeedButton(rate: NotePlaybackRate, select: (NotePlaybackRate) -
     val rates = NotePlaybackRate.entries
     Surface(
         onClick = { select(rates[(rate.ordinal + 1) % rates.size]) },
-        modifier = modifier.semantics { contentDescription = "сменить скорость. Сейчас ${rate.label}" },
+        modifier = modifier.semantics { contentDescription = "Сменить скорость. Сейчас ${rate.label}" },
         shape = ControlShape,
         color = colors.secondaryContainer,
         contentColor = colors.onSecondaryContainer,

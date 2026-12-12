@@ -16,7 +16,7 @@ internal const val LegacyDualVideoNoteName = "видеокружок-две-ка
 internal const val DualVideoNoteName = "видеокружок-две-камеры-сквиркл.mp4"
 
 internal enum class ChatMediaKind(val label: String) {
-    Photo("фото"), Video("видео"), Document("документ"), Voice("голосовое сообщение");
+    Photo("Фото"), Video("Видео"), Document("Документ"), Voice("Голосовое сообщение");
 }
 
 internal enum class ChatMediaSource { Library, Documents }
@@ -77,15 +77,15 @@ internal enum class NotePlaybackRate(val multiplier: Float, val label: String) {
 }
 
 internal val chatReactions = linkedMapOf(
-    "❤️" to "сердце", "👍" to "нравится", "😂" to "смех",
-    "😮" to "удивление", "😢" to "грусть", "🔥" to "огонь",
+    "❤️" to "Сердце", "👍" to "Нравится", "😂" to "Смех",
+    "😮" to "Удивление", "😢" to "Грусть", "🔥" to "Огонь",
 )
 
 internal class ChatMediaFailure(message: String) : Exception(message)
 
 internal fun chatDraft(source: ChatMediaSource, name: String, mime: String, bytes: ByteArray): ChatDraft {
-    if (bytes.isEmpty()) throw ChatMediaFailure("файл пуст")
-    if (bytes.size > ChatFileLimit) throw ChatMediaFailure("максимальный размер файла — 20 МБ")
+    if (bytes.isEmpty()) throw ChatMediaFailure("Файл пуст")
+    if (bytes.size > ChatFileLimit) throw ChatMediaFailure("Максимальный размер файла — 20 МБ")
     val safeMime = mime.lowercase().takeIf {
         it.matches(Regex("[a-z0-9][a-z0-9.+-]{0,62}/[a-z0-9][a-z0-9.+_-]{0,126}"))
     } ?: "application/octet-stream"
@@ -93,7 +93,7 @@ internal fun chatDraft(source: ChatMediaSource, name: String, mime: String, byte
         source == ChatMediaSource.Documents -> ChatMediaKind.Document
         safeMime.startsWith("image/") -> ChatMediaKind.Photo
         safeMime.startsWith("video/") -> ChatMediaKind.Video
-        else -> throw ChatMediaFailure("не удалось распознать формат фото или видео")
+        else -> throw ChatMediaFailure("Не удалось распознать формат фото или видео")
     }
     val safeName = name.map { if (it in "/\\" || it.code < 32) '_' else it }.joinToString("").trim()
         .takeUnless { it.isEmpty() || it == "." || it == ".." } ?: kind.label
@@ -107,13 +107,13 @@ internal fun chatDraft(source: ChatMediaSource, name: String, mime: String, byte
 }
 
 internal fun voiceDraft(bytes: ByteArray): ChatDraft {
-    if (bytes.isEmpty()) throw ChatMediaFailure("не удалось сохранить запись")
+    if (bytes.isEmpty()) throw ChatMediaFailure("Не удалось сохранить запись")
     return ChatDraft(recordedNoteAttachment(video = false, size = bytes.size), bytes)
 }
 
 internal fun videoNoteDraft(bytes: ByteArray, dual: Boolean = false): ChatDraft {
-    if (bytes.isEmpty()) throw ChatMediaFailure("не удалось сохранить запись")
-    if (bytes.size > ChatFileLimit) throw ChatMediaFailure("максимальный размер файла — 20 МБ")
+    if (bytes.isEmpty()) throw ChatMediaFailure("Не удалось сохранить запись")
+    if (bytes.size > ChatFileLimit) throw ChatMediaFailure("Максимальный размер файла — 20 МБ")
     return ChatDraft(recordedNoteAttachment(video = true, size = bytes.size, dual = dual), bytes)
 }
 

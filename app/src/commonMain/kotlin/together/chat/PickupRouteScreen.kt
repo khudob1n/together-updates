@@ -47,12 +47,12 @@ internal fun PickupRouteScreen(
     val service = remember(http, token) { token?.let { PickupRouting(http, it) } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var meeting by remember(pickup) {
-        mutableStateOf(pickup.point?.let { MeetingPoint(it.routeCoordinate(), pickup.address.ifBlank { "точка встречи" }) })
+        mutableStateOf(pickup.point?.let { MeetingPoint(it.routeCoordinate(), pickup.address.ifBlank { "Точка встречи" }) })
     }
     var addressConfirmed by remember(pickup) { mutableStateOf(pickup.point != null) }
     var origin by remember(pickup) { mutableStateOf<RouteCoordinate?>(null) }
     var route by remember(pickup) { mutableStateOf<DrivingRoute?>(null) }
-    var loading by remember { mutableStateOf("строим маршрут") }
+    var loading by remember { mutableStateOf("Строим маршрут") }
     var error by remember { mutableStateOf<String?>(null) }
     var following by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -62,26 +62,26 @@ internal fun PickupRouteScreen(
     LaunchedEffect(pickup, service, addressConfirmed, attempt) {
         error = null
         if (service == null) {
-            error = "маршрут недоступен: карта не настроена"
+            error = "Маршрут недоступен: карта не настроена"
             return@LaunchedEffect
         }
         try {
             if (!addressConfirmed) {
-                loading = "ищем адрес на карте"
+                loading = "Ищем адрес на карте"
                 meeting = service.findAddress(pickup.address)
             } else {
                 val target = meeting ?: return@LaunchedEffect
-                loading = "определяем твоё местоположение"
+                loading = "Определяем твоё местоположение"
                 val position = locate()?.routeCoordinate()
-                    ?: throw ChatMediaFailure("не удалось определить местоположение. проверь доступ к геопозиции")
+                    ?: throw ChatMediaFailure("Не удалось определить местоположение. Проверь доступ к геопозиции")
                 origin = position
-                loading = "строим маршрут"
+                loading = "Строим маршрут"
                 route = service.drive(position, target.position)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            error = (failure as? ChatMediaFailure)?.message ?: "не удалось построить маршрут. попробуй ещё раз"
+            error = (failure as? ChatMediaFailure)?.message ?: "Не удалось построить маршрут. Попробуй ещё раз"
         }
     }
 
@@ -103,7 +103,7 @@ internal fun PickupRouteScreen(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    error = "не удалось обновить маршрут"
+                    error = "Не удалось обновить маршрут"
                 }
             }
         }
@@ -111,15 +111,15 @@ internal fun PickupRouteScreen(
 
     val currentRoute = route
     val routeMap = destination?.let { MapRoute(it.position, origin, currentRoute?.path.orEmpty(), following) }
-    Box(Modifier.fillMaxSize().background(colors.background).semantics { paneTitle = "маршрут" }) {
+    Box(Modifier.fillMaxSize().background(colors.background).semantics { paneTitle = "Маршрут" }) {
         map(Modifier.matchParentSize(), routeMap)
         Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().background(screenEdgeFade(colors.background))
                 .statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).height(48.dp),
         ) {
-            HeaderActionButton(Modifier.align(Alignment.CenterStart), HeaderGlyph.Back, "назад в чат", dark, onClick = close)
+            HeaderActionButton(Modifier.align(Alignment.CenterStart), HeaderGlyph.Back, "Назад в чат", dark, onClick = close)
             Text(
-                "маршрут", Modifier.align(Alignment.Center).semantics { heading() },
+                "Маршрут", Modifier.align(Alignment.Center).semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center,
             )
         }
@@ -132,7 +132,7 @@ internal fun PickupRouteScreen(
                 Modifier.padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(destination?.label ?: pickup.address.ifBlank { "точка встречи" }, style = MaterialTheme.typography.titleMedium)
+                Text(destination?.label ?: pickup.address.ifBlank { "Точка встречи" }, style = MaterialTheme.typography.titleMedium)
                 when {
                     currentRoute != null -> {
                         Text(
@@ -142,17 +142,17 @@ internal fun PickupRouteScreen(
                         if (following) currentRoute.nextInstruction?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
                         ModalButton(
-                            if (following) "показать весь маршрут" else "вести по маршруту",
+                            if (following) "Показать весь маршрут" else "Вести по маршруту",
                             { following = !following }, Modifier.fillMaxWidth(), secondary = following,
                         )
                     }
                     error != null -> {
                         Text(checkNotNull(error), color = colors.error, style = MaterialTheme.typography.bodyMedium)
-                        if (service != null) ModalButton("попробовать ещё раз", { attempt++ }, Modifier.fillMaxWidth())
+                        if (service != null) ModalButton("Попробовать ещё раз", { attempt++ }, Modifier.fillMaxWidth())
                     }
                     destination != null && !addressConfirmed -> {
-                        Text("это нужный адрес?", style = MaterialTheme.typography.bodyMedium)
-                        ModalButton("построить маршрут", { addressConfirmed = true }, Modifier.fillMaxWidth())
+                        Text("Это нужный адрес?", style = MaterialTheme.typography.bodyMedium)
+                        ModalButton("Построить маршрут", { addressConfirmed = true }, Modifier.fillMaxWidth())
                     }
                     else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)

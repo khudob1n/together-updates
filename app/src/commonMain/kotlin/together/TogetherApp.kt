@@ -122,6 +122,8 @@ import together.chat.ChatReaction
 import together.chat.ChatRequest
 import together.chat.ChatScreen
 import together.chat.PickupRouteScreen
+import together.chat.PickupPointPicker
+import together.chat.PickupPointPickerScreen
 import together.chat.chatNowMillis
 import together.chat.rememberChatDiskCache
 
@@ -194,17 +196,17 @@ private class IconPart(color: Color, outline: Path.() -> Unit) {
 }
 
 private enum class Tab(val title: String, val icon: DrawableResource, color: Color, vararg val parts: IconPart) {
-    Profile("профиль", Res.drawable.tab_profile, Color(0xFFC08AFF), IconPart(Color(0xFFFFB179)) {
+    Profile("Профиль", Res.drawable.tab_profile, Color(0xFFC08AFF), IconPart(Color(0xFFFFB179)) {
         addOval(Rect(38.3f, 16f, 101.5f, 81f))
     }),
-    Ideas("идеи", Res.drawable.tab_ideas, Color(0xFFFFD323), IconPart(Color(0xFF7FC7F2)) {
+    Ideas("Идеи", Res.drawable.tab_ideas, Color(0xFFFFD323), IconPart(Color(0xFF7FC7F2)) {
         addRect(Rect(0f, 102f, 144f, 144f))
     }),
-    Map("карта", Res.drawable.tab_map, Color(0xFFFFD34E),
+    Map("Карта", Res.drawable.tab_map, Color(0xFFFFD34E),
         IconPart(Color(0xFF50EE83)) { addRect(Rect(0f, 0f, 43f, 144f)) },
         IconPart(Color(0xFF45DCFF)) { addRect(Rect(100f, 0f, 144f, 144f)) }),
-    Tasks("задачи", Res.drawable.tab_tasks, Color(0xFF66F446)),
-    Chat("чат", Res.drawable.tab_chat, Color.White, IconPart(Color(0xFF2352E5)) {
+    Tasks("Задачи", Res.drawable.tab_tasks, Color(0xFF66F446)),
+    Chat("Чат", Res.drawable.tab_chat, Color.White, IconPart(Color(0xFF2352E5)) {
         for (x in listOf(46.5f, 72f, 96.5f)) addOval(Rect(x - 7.7f, 59.7f, x + 7.7f, 75.8f))
     });
 
@@ -257,12 +259,12 @@ internal fun TogetherApp(
     var demoAppearance by remember(demoMode) { mutableStateOf(savedAppearance) }
     val appearance = if (demoMode) demoAppearance else savedAppearance
     val palette = remember(appearance) { Palette(appearance) }
-    var name by remember(demoMode) { mutableStateOf(if (demoMode) "демо" else "анна") }
+    var name by remember(demoMode) { mutableStateOf(if (demoMode) "Демо" else "Анна") }
     val displayName = if (demoMode) name else profileName ?: name
     val avatar = rememberAvatar(account.avatarUrl.takeUnless { demoMode })
     val messages = remember(demoMode, account.signedInEmail) {
         mutableStateListOf<ChatMessage>().apply {
-            if (demoMode) add(ChatMessage(1, false, "встречаемся в саду у реки в 12:00?"))
+            if (demoMode) add(ChatMessage(1, false, "Встречаемся в саду у реки в 12:00?"))
         }
     }
     var lastLocalMessageId by remember(messages) { mutableLongStateOf(messages.lastOrNull()?.id ?: 0L) }
@@ -271,15 +273,15 @@ internal fun TogetherApp(
         mutableStateListOf<SharedTask>().apply {
             if (demoMode) {
                 val now = chatNowMillis()
-                add(SharedTask(1, TaskDraft("подтвердить место встречи"), "Саша", now,
+                add(SharedTask(1, TaskDraft("Подтвердить место встречи"), "Саша", now,
                     done = true, completedBy = name, completedAt = now))
-                add(SharedTask(2, TaskDraft("собрать корзину для пикника", dueAt = now + 3_600_000,
+                add(SharedTask(2, TaskDraft("Собрать корзину для пикника", dueAt = now + 3_600_000,
                     assignee = TaskAssignee.Me), "Саша", now))
-                add(SharedTask(3, TaskDraft("купить фрукты", dueAt = now + 86_400_000,
+                add(SharedTask(3, TaskDraft("Купить фрукты", dueAt = now + 86_400_000,
                     planning = TaskPlanning(TaskRepeat.Weekly, TaskReminderRule.Hour),
                     checklist = listOf(
-                        TaskChecklistItem("demo-check-apples", "яблоки"),
-                        TaskChecklistItem("demo-check-pears", "груши"),
+                        TaskChecklistItem("demo-check-apples", "Яблоки"),
+                        TaskChecklistItem("demo-check-pears", "Груши"),
                     )), "Саша", now))
             }
         }
@@ -347,10 +349,11 @@ internal fun TogetherApp(
                 val editingTask = tab == Tab.Tasks && taskEditor != null
                 val taskSaving = content.saving && !demoMode
                 val taskPartner = if (demoMode) "Саша" else
-                    (account.pair?.get("partner") as? JsonObject)?.text("name")?.takeIf(String::isNotBlank) ?: "партнёр"
+                    (account.pair?.get("partner") as? JsonObject)?.text("name")?.takeIf(String::isNotBlank) ?: "Партнёр"
                 ScreenBackHandler(enabled = editingTask && !taskSaving) { taskEditor = null }
                 val chatComposer = remember(ideasAccountKey, chatPair) { ChatComposer() }
                 var pickupRoute by remember(chatComposer) { mutableStateOf<ChatRequest.Pickup?>(null) }
+                var pickupPointPicker by remember(chatComposer) { mutableStateOf<PickupPointPicker?>(null) }
                 val scope = rememberCoroutineScope()
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(content.error) {
@@ -363,7 +366,7 @@ internal fun TogetherApp(
                 LaunchedEffect(taskCompletion, tab, editingTask) {
                     val completion = taskCompletion ?: return@LaunchedEffect
                     if (tab == Tab.Tasks && !editingTask) {
-                        val result = snackbar.showSnackbar("задача выполнена", actionLabel = "отменить",
+                        val result = snackbar.showSnackbar("Задача выполнена", actionLabel = "Отменить",
                             duration = SnackbarDuration.Long)
                         if (result == SnackbarResult.ActionPerformed) scope.launch {
                             if (sharedPair != null) {
@@ -401,7 +404,8 @@ internal fun TogetherApp(
                 Box(Modifier.fillMaxSize()) {
                     // Keep the native map mounted so its camera and loaded tiles survive tab changes.
                     val accentHex = if (appearance.key.startsWith("pink")) "E52352" else "2352E5"
-                    val mapVisible = tab == Tab.Map && !demoMode && pickupRoute == null
+                    val mapOverlay = pickupRoute != null || pickupPointPicker != null
+                    val mapVisible = tab == Tab.Map && !demoMode && !mapOverlay
                     val mapStore = rememberMapPartner(account, active = mapVisible)
                     val partner = mapStore.data
                     var focusRequest by remember { mutableIntStateOf(0) }
@@ -412,7 +416,7 @@ internal fun TogetherApp(
                         focusRequest = focusRequest,
                         onLocation = mapStore::offer,
                     )
-                    mapContent(Modifier.matchParentSize(), appearance.dark, mapActive && pickupRoute == null, accentHex, demoMode,
+                    mapContent(Modifier.matchParentSize(), appearance.dark, mapActive && !mapOverlay, accentHex, demoMode,
                         displayName, avatar, tracking)
                     Box(Modifier.matchParentSize().drawBehind {
                         drawRect(palette.background, alpha = mapCover)
@@ -425,6 +429,7 @@ internal fun TogetherApp(
                     val tabBarSpace = if (tabBarHeight == 0) 82.dp else with(density) { tabBarHeight.toDp() }
                     val bottomSpace = if (keyboard || editingTask) 0.dp else tabBarSpace
                     val chatVisible = tab == Tab.Chat && pickupRoute == null
+                    val placeChat = chatVisible && pickupPointPicker == null
                     val safeEdges = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
                     Box(
                         Modifier.fillMaxSize().windowInsetsPadding(safeEdges),
@@ -459,10 +464,10 @@ internal fun TogetherApp(
                                         val editor = taskEditor
                                         if (!canUseTasks) {
                                             Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = topSpace)) {
-                                                ProfileSection("общие задачи") {
-                                                    Text("создай пару, чтобы ставить задачи друг другу")
+                                                ProfileSection("Общие задачи") {
+                                                    Text("Создай пару, чтобы ставить задачи друг другу")
                                                     FilledTonalButton(onClick = { tab = Tab.Profile }, shape = ControlShape) {
-                                                        Text("перейти в профиль")
+                                                        Text("Перейти в профиль")
                                                     }
                                                 }
                                             }
@@ -574,9 +579,9 @@ internal fun TogetherApp(
                                             }
                                         }
                                         if (demoMode) {
-                                            ProfileSection("демо-режим") {
+                                            ProfileSection("Демо-режим") {
                                                 FilledTonalButton(onClick = { demoMode = false }, shape = ControlShape) {
-                                                    Text("выйти из демо")
+                                                    Text("Выйти из демо")
                                                 }
                                             }
                                         } else {
@@ -593,10 +598,10 @@ internal fun TogetherApp(
                             Modifier.matchParentSize().layout { measurable, constraints ->
                                 val chat = measurable.measure(constraints)
                                 layout(chat.width, chat.height) {
-                                    if (chatVisible) chat.placeRelative(0, 0)
+                                    if (placeChat) chat.placeRelative(0, 0)
                                 }
                             }.background(palette.background)
-                                .then(if (chatVisible) Modifier.imePadding() else Modifier),
+                                .then(if (placeChat) Modifier.imePadding() else Modifier),
                         ) {
                             if (!demoMode && snapshot == null && sharedChat == null) {
                                 CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -604,6 +609,12 @@ internal fun TogetherApp(
                                 ChatScreen(
                                     messages = sharedChat?.messages ?: messages,
                                     openPickupRoute = { pickupRoute = it },
+                                    pickPickupPoint = { initial, complete ->
+                                        pickupPointPicker = PickupPointPicker(initial) { selection ->
+                                            pickupPointPicker = null
+                                            complete(selection)
+                                        }
+                                    },
                                     topSpace = topSpace,
                                     bottomSpace = if (chatVisible && keyboard) 0.dp else tabBarSpace,
                                     composer = chatComposer,
@@ -618,7 +629,7 @@ internal fun TogetherApp(
                                     send = { text, drafts, requestId, replyTo ->
                                         if (chatPair != null) {
                                             if (replyTo != null && !sharedChat.messageActions) {
-                                                throw ChatMediaFailure("для ответов нужно обновить сервер")
+                                                throw ChatMediaFailure("Для ответов нужно обновить сервер")
                                             }
                                             if (drafts.isEmpty()) ChatSendResult(content.edit(chatPair, "message.add", text, replyTo = replyTo))
                                             else content.sendAttachments(chatPair, requestId, text, drafts, replyTo)
@@ -626,7 +637,7 @@ internal fun TogetherApp(
                                             if (drafts.isNotEmpty() && localAttachments.values.sumOf { files ->
                                                     files.sumOf { it.attachment.size }
                                                 } + drafts.sumOf { it.attachment.size } > ChatDraftBytesLimit
-                                            ) throw ChatMediaFailure("хранилище вложений этого чата заполнено")
+                                            ) throw ChatMediaFailure("Хранилище вложений этого чата заполнено")
                                             val id = ++lastLocalMessageId
                                             if (drafts.isNotEmpty()) localAttachments[id] = drafts
                                             messages.add(ChatMessage(id, true, text, drafts.singleOrNull()?.attachment,
@@ -648,7 +659,7 @@ internal fun TogetherApp(
                                     load = { message, position ->
                                         if (chatPair != null) content.loadAttachment(chatPair, message, position)
                                         else localAttachments[message.id]?.getOrNull(position)
-                                            ?: throw ChatMediaFailure("вложение недоступно")
+                                            ?: throw ChatMediaFailure("Вложение недоступно")
                                     },
                                     react = { id, emoji ->
                                         if (chatPair != null) content.edit(chatPair, "message.react", id = id, emoji = emoji)
@@ -662,7 +673,7 @@ internal fun TogetherApp(
                                     },
                                     changeMessage = { action, id, text ->
                                         if (chatPair != null) {
-                                            if (!sharedChat.messageActions) throw ChatMediaFailure("для действий с сообщениями нужно обновить сервер")
+                                            if (!sharedChat.messageActions) throw ChatMediaFailure("Для действий с сообщениями нужно обновить сервер")
                                             content.edit(chatPair, action.apiAction, text = text, id = id)
                                         } else {
                                             val index = messages.indexOfFirst { it.id == id }
@@ -681,7 +692,7 @@ internal fun TogetherApp(
                             }
                         }
                     }
-                    if (!keyboard && !editingTask && pickupRoute == null) {
+                    if (!keyboard && !editingTask && !mapOverlay) {
                         Box(
                             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                                 .background(screenEdgeFade(palette.background, fromBottom = true))
@@ -704,7 +715,7 @@ internal fun TogetherApp(
                         ) {
                             if (partner.point != null) {
                                 FilledTonalButton(onClick = { focusRequest++ }, shape = SquircleShape(16.dp)) {
-                                    Text("к партнёру")
+                                    Text("К партнёру")
                                 }
                             } else if (partner.status != null) {
                                 Surface(shape = SquircleShape(12.dp)) {
@@ -717,19 +728,19 @@ internal fun TogetherApp(
                                     onClick = {
                                         scope.launch {
                                             if (!mapStore.changeSharing(pairId, !partner.sharing)) {
-                                                snackbar.showSnackbar("не удалось изменить доступ к геопозиции")
+                                                snackbar.showSnackbar("Не удалось изменить доступ к геопозиции")
                                             }
                                         }
                                     },
                                     enabled = !mapStore.changingSharing,
                                     shape = SquircleShape(16.dp),
                                 ) {
-                                    Text(if (partner.sharing) "скрыть геопозицию" else "делиться геопозицией")
+                                    Text(if (partner.sharing) "Скрыть геопозицию" else "Делиться геопозицией")
                                 }
                             }
                         }
                     }
-                    if (pickupRoute == null) Box(
+                    if (!mapOverlay) Box(
                         Modifier.fillMaxWidth()
                             .onSizeChanged { headerHeight = it.height }
                             .background(screenEdgeFade(palette.background))
@@ -747,7 +758,7 @@ internal fun TogetherApp(
                                     demoMode -> "Саша"
                                     presence != null -> chatPartner?.name
                                     else -> savedPartner?.let {
-                                        it.text("name")?.takeIf(String::isNotBlank) ?: "партнёр"
+                                        it.text("name")?.takeIf(String::isNotBlank) ?: "Партнёр"
                                     }
                                 }
                                 if (screen == Tab.Chat && chatName != null) {
@@ -766,7 +777,7 @@ internal fun TogetherApp(
                                             Text(chatName, Modifier.semantics { heading() }, color = palette.ink,
                                                 style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                                            val status = if (demoMode) "демо-партнёр" else chatPartner?.statusLabel()
+                                            val status = if (demoMode) "Демо-партнёр" else chatPartner?.statusLabel()
                                             status?.let {
                                                 Text(it, color = palette.muted, style = MaterialTheme.typography.labelMedium,
                                                     textAlign = TextAlign.Center)
@@ -776,7 +787,7 @@ internal fun TogetherApp(
                                 } else {
                                     Text(
                                         if (screen == Tab.Tasks && editingTask) {
-                                            if (taskEditor?.original == null) "новая задача" else "задача"
+                                            if (taskEditor?.original == null) "Новая задача" else "Задача"
                                         } else screen.title,
                                         modifier = Modifier.fillMaxWidth()
                                             .padding(horizontal = if (screen in listOf(Tab.Ideas, Tab.Tasks)) 76.dp else 0.dp)
@@ -796,7 +807,7 @@ internal fun TogetherApp(
                                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                                             .padding(horizontal = 24.dp),
                                         glyph = if (back) HeaderGlyph.Back else HeaderGlyph.AddFolder,
-                                        label = if (back) "назад к папкам" else "новая папка",
+                                        label = if (back) "Назад к папкам" else "Новая папка",
                                         dark = appearance.dark,
                                         onClick = {
                                             if (back) openIdeaFolder = null else creatingIdeaFolder = true
@@ -809,13 +820,13 @@ internal fun TogetherApp(
                                     if (editor != null) {
                                         HeaderActionButton(
                                             Modifier.align(Alignment.CenterStart).windowInsetsPadding(insets).padding(start = 20.dp),
-                                            HeaderGlyph.Back, "назад к задачам", appearance.dark, enabled = !taskSaving,
+                                            HeaderGlyph.Back, "Назад к задачам", appearance.dark, enabled = !taskSaving,
                                         ) { taskEditor = null }
                                     }
                                     HeaderActionButton(
                                         Modifier.align(Alignment.CenterEnd).windowInsetsPadding(insets).padding(end = 20.dp),
                                         if (editor == null) HeaderGlyph.Add else HeaderGlyph.Confirm,
-                                        if (editor == null) "новая задача" else "сохранить задачу",
+                                        if (editor == null) "Новая задача" else "Сохранить задачу",
                                         appearance.dark,
                                         enabled = !taskSaving && (editor == null || editor.canSave),
                                         prominent = true,
@@ -857,6 +868,14 @@ internal fun TogetherApp(
                             )
                         }
                     }
+                    pickupPointPicker?.let { picker ->
+                        PickupPointPickerScreen(picker, appearance.dark) { modifier, selection ->
+                            mapContent(
+                                modifier, appearance.dark, true, accentHex, false, displayName, avatar,
+                                MapTracking(null, null, false, 0, 0, {}, routePreview = true, pointSelection = selection),
+                            )
+                        }
+                    }
                 }
             }
             if (account.signedInEmail != null) overlay()
@@ -881,9 +900,9 @@ private fun AppearanceMenu(current: Appearance, onSelect: (Appearance) -> Unit) 
             else -> Appearance.BlueLight
         }
     )
-    ProfileSection("оформление") {
+    ProfileSection("Оформление") {
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(false to "синий", true to "розовый").forEach { (pink, label) ->
+            listOf(false to "Синий", true to "Розовый").forEach { (pink, label) ->
                 val selected = current.key.startsWith(if (pink) "pink" else "blue")
                 FilterChip(
                     modifier = Modifier.weight(1f),
@@ -909,7 +928,7 @@ private fun AppearanceMenu(current: Appearance, onSelect: (Appearance) -> Unit) 
             }
         }
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(false to "светлая", true to "тёмная").forEach { (dark, label) ->
+            listOf(false to "Светлая", true to "Тёмная").forEach { (dark, label) ->
                 FilterChip(
                     modifier = Modifier.weight(1f),
                     selected = current.dark == dark,
@@ -1055,7 +1074,7 @@ internal fun <T> TogetherTabs(
                             )
                             .semantics {
                                 contentDescription = title(item)
-                                if (unread) stateDescription = "есть непрочитанные сообщения"
+                                if (unread) stateDescription = "Есть непрочитанные сообщения"
                             },
                     ) {
                         icon(
@@ -1152,7 +1171,7 @@ internal fun ListWithEntry(
             content = rows,
         )
         EntryField(
-            label, "добавить",
+            label, "Добавить",
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottomSpace)
                 .onSizeChanged { entryHeight = it.height }.padding(horizontal = 24.dp),
             add,
@@ -1221,7 +1240,7 @@ private fun Profile(
                                 draft = name
                                 editing = true
                             },
-                        ) { Text("изменить имя") }
+                        ) { Text("Изменить имя") }
                     }
                 }
             }
@@ -1230,18 +1249,18 @@ private fun Profile(
                     value = draft,
                     onValueChange = { draft = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("имя") },
+                    label = { Text("Имя") },
                     singleLine = true,
                     shape = ControlShape,
                     colors = filledInputColors(),
                 )
                 Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { editing = false }) { Text("отмена") }
+                    TextButton(onClick = { editing = false }) { Text("Отмена") }
                     Button(
                         enabled = draft.isNotBlank() && draft.trim() != name,
                         shape = ControlShape,
                         onClick = { save(draft.trim()) },
-                    ) { Text("сохранить") }
+                    ) { Text("Сохранить") }
                 }
             }
         }

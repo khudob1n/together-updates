@@ -94,7 +94,7 @@ internal fun Ideas(
         ) {
             if (folders.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text("пока нет папок", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Пока нет папок", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             items(folders, key = { it.id }) { item ->
@@ -103,7 +103,7 @@ internal fun Ideas(
         }
     } else {
         ListWithEntry(
-            topSpace, bottomSpace, "новая идея",
+            topSpace, bottomSpace, "Новая идея",
             add = { idea ->
                 if (folder.id < 0 && shared != null && pairId != null) {
                     shared.edit(pairId, "idea.add", idea, -folder.id)
@@ -118,11 +118,11 @@ internal fun Ideas(
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(folder.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { deleting = true }) { Text("удалить папку", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { deleting = true }) { Text("Удалить папку", color = MaterialTheme.colorScheme.error) }
                 }
             }
             if (folder.ideas.isEmpty()) {
-                item { Text("пока нет идей", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item { Text("Пока нет идей", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             items(folder.ideas) { idea -> ProfileSection(null, outlined = true) { Text(idea) } }
         }
@@ -143,10 +143,10 @@ internal fun Ideas(
         val saving = shared?.saving == true
         val dismiss = { deleting = false }
         TogetherModal(
-            "удалить папку?", Res.drawable.tab_ideas, dismiss, destructive = true, dismissEnabled = !saving,
+            "Удалить папку?", Res.drawable.tab_ideas, dismiss, destructive = true, dismissEnabled = !saving,
             actions = {
-                ModalButton("отмена", dismiss, Modifier.weight(1f), enabled = !saving, secondary = true)
-                ModalButton("удалить", {
+                ModalButton("Отмена", dismiss, Modifier.weight(1f), enabled = !saving, secondary = true)
+                ModalButton("Удалить", {
                     scope.launch {
                         if (folder.id < 0 && shared != null && pairId != null) {
                             if (!shared.edit(pairId, "folder.remove", id = -folder.id)) return@launch
@@ -249,10 +249,10 @@ private fun FolderNameDialog(onDismiss: () -> Unit, saving: Boolean, create: (St
     var name by rememberSaveable { mutableStateOf("") }
     val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
     TogetherModal(
-        "новая папка", Res.drawable.tab_ideas, onDismiss, dismissEnabled = !saving,
+        "Новая папка", Res.drawable.tab_ideas, onDismiss, dismissEnabled = !saving,
         headerAction = {
             HeaderActionButton(
-                Modifier, HeaderGlyph.Confirm, "создать папку", dark,
+                Modifier, HeaderGlyph.Confirm, "Создать папку", dark,
                 enabled = !saving && name.isNotBlank(), prominent = true,
             ) { create(name.trim()) }
         },
@@ -261,7 +261,7 @@ private fun FolderNameDialog(onDismiss: () -> Unit, saving: Boolean, create: (St
             value = name,
             onValueChange = { name = it.take(64) },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("название папки") },
+            label = { Text("Название папки") },
             singleLine = true,
             shape = ControlShape,
             colors = filledInputColors(),
@@ -309,8 +309,8 @@ private fun FolderCard(folder: IdeaFolder, border: BorderStroke, showOwnership: 
             val count = ideaCount(folder.ideas.size)
             val detail = when {
                 !showOwnership -> count
-                folder.id < 0 -> "общая · $count"
-                else -> "на устройстве · $count"
+                folder.id < 0 -> "Общая · $count"
+                else -> "На устройстве · $count"
             }
             Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }

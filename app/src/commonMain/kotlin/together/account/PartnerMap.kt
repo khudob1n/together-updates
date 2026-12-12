@@ -45,6 +45,16 @@ data class MapLocationSample(
 
 data class RouteCoordinate(val latitude: Double, val longitude: Double)
 
+class MapPointSelection(val initial: RouteCoordinate) {
+    var center: RouteCoordinate = initial
+        private set
+
+    fun updateCenter(latitude: Double, longitude: Double) {
+        val wrappedLongitude = (longitude % 360 + 540) % 360 - 180
+        center = RouteCoordinate(latitude, wrappedLongitude)
+    }
+}
+
 data class MapRoute(
     val destination: RouteCoordinate,
     val origin: RouteCoordinate? = null,
@@ -61,6 +71,7 @@ data class MapTracking(
     private val onLocation: (MapLocationSample) -> Unit,
     val routePreview: Boolean = false,
     val route: MapRoute? = null,
+    val pointSelection: MapPointSelection? = null,
 ) {
     fun publish(sample: MapLocationSample) = onLocation(sample)
 }
@@ -89,7 +100,7 @@ private fun JsonObject.details(): MapPointDetails {
         minutes < 60 -> "$minutes мин"
         else -> "${minutes / 60} ч ${minutes % 60} мин"
     }
-    val lowBattery = text("battery_percent")?.toIntOrNull()?.takeIf { it in 0..20 }?.let { "заряд $it%" }
+    val lowBattery = text("battery_percent")?.toIntOrNull()?.takeIf { it in 0..20 }?.let { "Заряд $it%" }
     return MapPointDetails(activity, lowBattery)
 }
 
@@ -111,16 +122,16 @@ internal fun JsonObject.mapPartner(): MapPartner {
         ownDetails = (this["my_location"] as? JsonObject).freshLocation()?.details(),
     )
     if (location?.text("status") == "not_sharing") {
-        return base.copy(status = "партнёр не делится геопозицией")
+        return base.copy(status = "Партнёр не делится геопозицией")
     }
     val point = location.freshLocation()
     val latitude = point?.text("lat")?.toDoubleOrNull()
     val longitude = point?.text("lon")?.toDoubleOrNull()
     if (point == null || latitude == null || latitude !in -90.0..90.0 ||
         longitude == null || longitude !in -180.0..180.0) {
-        return base.copy(status = "ждём свежую точку партнёра")
+        return base.copy(status = "Ждём свежую точку партнёра")
     }
-    return base.copy(point = PartnerMapPoint(partner?.text("name") ?: "партнёр",
+    return base.copy(point = PartnerMapPoint(partner?.text("name") ?: "Партнёр",
         latitude, longitude, partner?.text("avatar_url"), point.details()))
 }
 
@@ -140,7 +151,7 @@ internal class MapPartnerStore(private val account: Account) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            MapPartner(status = "не удалось обновить геопозицию")
+            MapPartner(status = "Не удалось обновить геопозицию")
         }
         if (next.pairId != data.pairId || !next.sharing) clearSamples()
         data = next

@@ -43,9 +43,9 @@ import together.ui.ModalShape
 private const val GalleryPageSize = 72
 
 private enum class AttachmentTab(val title: String, val glyph: ChatGlyph, val activeColor: Color) {
-    Gallery("галерея", ChatGlyph.Gallery, Color(0xFF78EFAD)),
-    Camera("камера", ChatGlyph.Video, Color(0xFFFFD34E)),
-    Files("файл", ChatGlyph.File, Color(0xFF88E7FF)),
+    Gallery("Галерея", ChatGlyph.Gallery, Color(0xFF78EFAD)),
+    Camera("Камера", ChatGlyph.Video, Color(0xFFFFD34E)),
+    Files("Файл", ChatGlyph.File, Color(0xFF88E7FF)),
 }
 
 private data class AttachmentChoice(val id: String, val gallery: ChatGalleryItem? = null, val draft: ChatDraft? = null) {
@@ -113,7 +113,7 @@ internal fun ChatAttachmentSheet(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = (failure as? ChatMediaFailure)?.message ?: "не удалось открыть вложение"
+                error = (failure as? ChatMediaFailure)?.message ?: "Не удалось открыть вложение"
             } finally {
                 picking = false
             }
@@ -123,7 +123,7 @@ internal fun ChatAttachmentSheet(
     fun addChoice(draft: ChatDraft) {
         val knownBytes = existingBytes + choices.sumOf { it.draft?.attachment?.size ?: 0 }
         if (knownBytes + draft.attachment.size > ChatDraftBytesLimit) {
-            throw ChatMediaFailure("общий размер вложений в черновике превышает 60 мб")
+            throw ChatMediaFailure("Общий размер вложений в черновике превышает 60 МБ")
         }
         choices = choices + AttachmentChoice("picked-${sourceCount++}", draft = draft)
         reviewing = true
@@ -162,7 +162,7 @@ internal fun ChatAttachmentSheet(
         for (choice in choices) {
             val draft = choice.load(media)
             bytes += draft.attachment.size
-            if (bytes > ChatDraftBytesLimit) throw ChatMediaFailure("общий размер вложений в черновике превышает 60 мб")
+            if (bytes > ChatDraftBytesLimit) throw ChatMediaFailure("Общий размер вложений в черновике превышает 60 МБ")
             drafts.add(draft)
         }
         if (drafts.isNotEmpty()) sendAttachments(drafts, text)
@@ -231,7 +231,7 @@ internal fun ChatAttachmentSheet(
                             enabled = !picking,
                             modifier = Modifier.align(Alignment.CenterEnd),
                             contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) { Text("убрать") }
+                        ) { Text("Убрать") }
                     }
                 }
             } else {
@@ -248,14 +248,14 @@ internal fun ChatAttachmentSheet(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        if (allowed == true && !galleryError) "нет доступных фото и видео"
-                                        else "фото и видео можно выбрать в системной галерее",
+                                        if (allowed == true && !galleryError) "Нет доступных фото и видео"
+                                        else "Фото и видео можно выбрать в системной галерее",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     FilledTonalButton(
                                         onClick = { pickSource(ChatMediaSource.Library) }, enabled = !picking,
                                         shape = ControlShape,
-                                    ) { Text("открыть галерею") }
+                                    ) { Text("Открыть галерею") }
                                 }
                             }
                             else -> LazyVerticalGrid(
@@ -281,7 +281,7 @@ internal fun ChatAttachmentSheet(
                                 }
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     TextButton(onClick = { pickSource(ChatMediaSource.Library) }, enabled = !picking) {
-                                        Text("открыть системную галерею")
+                                        Text("Открыть системную галерею")
                                     }
                                 }
                             }
@@ -291,7 +291,7 @@ internal fun ChatAttachmentSheet(
                             { pickSource(ChatMediaSource.Documents) }, enabled = !picking,
                             modifier = Modifier.padding(top = headerHeight, bottom = footerInset),
                             shape = ControlShape,
-                        ) { Text("выбрать файл") }
+                        ) { Text("Выбрать файл") }
                     }
                 }
             }
@@ -310,7 +310,7 @@ internal fun ChatAttachmentSheet(
                     enabled = !picking,
                 )
                 if (showReview) {
-                    Text("предпросмотр", Modifier.align(Alignment.Center).semantics { heading() },
+                    Text("Предпросмотр", Modifier.align(Alignment.Center).semantics { heading() },
                         style = MaterialTheme.typography.titleMedium)
                 } else if (openRequest != null && choices.isEmpty()) {
                     Row(
@@ -335,7 +335,7 @@ internal fun ChatAttachmentSheet(
                         choices.size.toString(),
                         Modifier.align(Alignment.CenterEnd).background(colors.secondaryContainer, ControlShape)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .semantics { contentDescription = "выбрано: ${choices.size}" },
+                            .semantics { contentDescription = "Выбрано: ${choices.size}" },
                         color = colors.onSecondaryContainer,
                         style = MaterialTheme.typography.labelLarge,
                     )
@@ -359,8 +359,8 @@ internal fun ChatAttachmentSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
-                        ComposerInput(caption, "подпись", Modifier.weight(1f), enabled = !picking)
-                        ComposerButton(ChatGlyph.Send, "отправить вложения", !picking, primary = true, onClick = ::sendSelection)
+                        ComposerInput(caption, "Подпись", Modifier.weight(1f), enabled = !picking)
+                        ComposerButton(ChatGlyph.Send, "Отправить вложения", !picking, primary = true, onClick = ::sendSelection)
                     }
                 }
                 TogetherTabs(
@@ -399,7 +399,7 @@ internal fun ChatBackButton(
     enabled: Boolean = true,
     tint: Color = composerAccent(),
 ) {
-    IconButton(onClick = back, enabled = enabled, modifier = modifier.semantics { contentDescription = "назад" }) {
+    IconButton(onClick = back, enabled = enabled, modifier = modifier.semantics { contentDescription = "Назад" }) {
         Canvas(Modifier.size(20.dp)) {
             val stroke = 2.dp.toPx()
             val center = Offset(size.width * .26f, size.height * .5f)
@@ -422,8 +422,8 @@ private fun GalleryTile(
     val thumbnail by produceState<ImageBitmap?>(null, media, item.id) {
         value = loadThumbnail { media.galleryThumbnail(item) }
     }
-    val description = if (selectedOrder == null) "открыть предпросмотр"
-        else if (item.video) "выбрать видео" else "выбрать фото"
+    val description = if (selectedOrder == null) "Открыть предпросмотр"
+        else if (item.video) "Выбрать видео" else "Выбрать фото"
     AttachmentThumbnail(modifier, thumbnail, item.video, description, enabled, selectedOrder, pick)
 }
 
@@ -453,14 +453,14 @@ private fun AttachmentThumbnail(
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = description
-                if (selectedOrder != null) stateDescription = if (selectedOrder > 0) "выбрано, номер $selectedOrder" else "не выбрано"
+                if (selectedOrder != null) stateDescription = if (selectedOrder > 0) "Выбрано, номер $selectedOrder" else "Не выбрано"
             },
         contentAlignment = Alignment.Center,
     ) {
         if (frame == null) {
             Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 ChatIcon(if (video) ChatGlyph.Video else if (selectedOrder == null) ChatGlyph.File else ChatGlyph.Gallery, null, accent)
-                if (selectedOrder == null && description != "открыть предпросмотр") {
+                if (selectedOrder == null && description != "Открыть предпросмотр") {
                     Text(description, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
                 }
             }

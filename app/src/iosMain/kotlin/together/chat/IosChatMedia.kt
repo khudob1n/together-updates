@@ -135,7 +135,7 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
         val file = suspendCancellableCoroutine<ChatPickedFile> { continuation ->
             native.pickGalleryItem(item.id, ChatFileLimit) { picked, error ->
                 if (!continuation.isActive) picked?.let { remove(it.path) }
-                else if (picked == null) continuation.resumeWithException(ChatMediaFailure(error ?: "файл недоступен"))
+                else if (picked == null) continuation.resumeWithException(ChatMediaFailure(error ?: "Файл недоступен"))
                 else continuation.resume(picked) { _, undelivered, _ -> remove(undelivered.path) }
             }
         }
@@ -173,7 +173,7 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
                 val file = suspendCancellableCoroutine<ChatPickedFile> { continuation ->
                     load(ChatFileLimit) { picked, error ->
                         if (!continuation.isActive) picked?.let { remove(it.path) }
-                        else if (picked == null) continuation.resumeWithException(ChatMediaFailure(error ?: "файл недоступен"))
+                        else if (picked == null) continuation.resumeWithException(ChatMediaFailure(error ?: "Файл недоступен"))
                         else continuation.resume(picked) { _, undelivered, _ -> remove(undelivered.path) }
                     }
                 }
@@ -199,7 +199,7 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
     override fun voiceRecordingLevel(): Float = native.voiceRecordingLevel()
 
     override suspend fun finishVoice(): ChatDraft {
-        val file = native.finishVoice() ?: throw ChatMediaFailure("не удалось сохранить запись")
+        val file = native.finishVoice() ?: throw ChatMediaFailure("Не удалось сохранить запись")
         return try {
             withContext(Dispatchers.Default) { voiceDraft(file.readBytes()) }
         } finally {
@@ -255,7 +255,7 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
                 if (!continuation.isActive) picked?.let { remove(it.path) }
                 else if (picked != null) {
                     continuation.resume(picked) { _, undelivered, _ -> remove(undelivered.path) }
-                } else continuation.resumeWithException(ChatMediaFailure(error ?: "не удалось сохранить видео"))
+                } else continuation.resumeWithException(ChatMediaFailure(error ?: "Не удалось сохранить видео"))
             }
         }
         return try {
@@ -391,7 +391,7 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
                 stopVoice()
                 finished()
             }) {
-                throw ChatMediaFailure("не удалось воспроизвести запись")
+                throw ChatMediaFailure("Не удалось воспроизвести запись")
             }
         } catch (failure: Exception) {
             stopVoice()
@@ -426,8 +426,8 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
     }
 
     private fun ChatPickedFile.readBytes(): ByteArray {
-        val data = NSData.dataWithContentsOfFile(path) ?: throw ChatMediaFailure("файл недоступен")
-        if (data.length > ChatFileLimit.toULong()) throw ChatMediaFailure("максимальный размер файла — 20 МБ")
+        val data = NSData.dataWithContentsOfFile(path) ?: throw ChatMediaFailure("Файл недоступен")
+        if (data.length > ChatFileLimit.toULong()) throw ChatMediaFailure("Максимальный размер файла — 20 МБ")
         return data.copyBytes()
     }
 
@@ -438,7 +438,7 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
     private fun newFolder(): String {
         val folder = NSTemporaryDirectory() + "together-chat-" + NSUUID().UUIDString
         if (!NSFileManager.defaultManager.createDirectoryAtPath(folder, false, null, null)) {
-            throw ChatMediaFailure("не удалось подготовить файл")
+            throw ChatMediaFailure("Не удалось подготовить файл")
         }
         return folder
     }
@@ -448,7 +448,7 @@ internal class IosChatMedia(private val native: ChatMediaIos) : ChatMedia {
         val written = draft.bytes.usePinned {
             NSData.create(bytes = it.addressOf(0), length = draft.bytes.size.convert()).writeToFile(path, atomically = true)
         }
-        if (!written) throw ChatMediaFailure("не удалось подготовить файл")
+        if (!written) throw ChatMediaFailure("Не удалось подготовить файл")
         path
     }
 

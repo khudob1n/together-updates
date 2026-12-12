@@ -102,18 +102,18 @@ internal fun AccountSignIn(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("вход", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                    Text("Вход", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
                     if (account.hasStoredSession) {
-                        AuthStatus(account.message ?: "проверяем вход…")
+                        AuthStatus(account.message ?: "Проверяем вход…")
                         if (!account.busy && account.message != null) {
                             FilledTonalButton(onClick = { scope.launch { account.refresh() } }, shape = ControlShape) {
-                                Text("повторить")
+                                Text("Повторить")
                             }
                         }
                     } else {
                         Text(
-                            if (incomingInvite != null) "подтверди аккаунт Telegram, чтобы принять приглашение"
-                            else "подтверди аккаунт Telegram. если ты здесь впервые, откроется регистрация",
+                            if (incomingInvite != null) "Подтверди аккаунт Telegram, чтобы принять приглашение"
+                            else "Подтверди аккаунт Telegram. Если ты здесь впервые, откроется регистрация",
                             color = colors.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
@@ -140,15 +140,15 @@ internal fun AccountSignIn(
                                     signIn = scope.launch { account.signInWithTelegram(browser::openUri, openTelegram) }
                                 }
                             },
-                        ) { Text("продолжить через Telegram") }
+                        ) { Text("Продолжить через Telegram") }
                         if (openTelegram != null && !account.busy) {
                             TextButton(onClick = {
                                 signIn = scope.launch { account.signInWithTelegram(browser::openUri, null) }
-                            }) { Text("открыть в браузере") }
+                            }) { Text("Открыть в браузере") }
                         }
-                        (account.message ?: if (account.busy) "подключаемся…" else null)?.let { AuthStatus(it) }
+                        (account.message ?: if (account.busy) "Подключаемся…" else null)?.let { AuthStatus(it) }
                         if (signIn?.isActive == true && account.busy) {
-                            TextButton(onClick = { signIn?.cancel() }) { Text("отмена") }
+                            TextButton(onClick = { signIn?.cancel() }) { Text("Отмена") }
                         }
                     }
                 }
@@ -158,9 +158,9 @@ internal fun AccountSignIn(
 }
 
 private enum class RegistrationGender(val value: String, val label: String) {
-    Female("female", "женский"),
-    Male("male", "мужской"),
-    Other("other", "другой"),
+    Female("female", "Женский"),
+    Male("male", "Мужской"),
+    Other("other", "Другой"),
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -181,16 +181,16 @@ private fun RegistrationScreen(account: Account, registration: TelegramRegistrat
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-            HeaderActionButton(Modifier.align(Alignment.CenterStart), HeaderGlyph.Back, "назад к входу", dark,
+            HeaderActionButton(Modifier.align(Alignment.CenterStart), HeaderGlyph.Back, "Назад к входу", dark,
                 enabled = !account.busy, onClick = account::cancelRegistration)
             Text(
-                "регистрация",
+                "Регистрация",
                 Modifier.align(Alignment.Center).padding(horizontal = 52.dp).semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.ExtraBold,
                 textAlign = TextAlign.Center,
             )
-            HeaderActionButton(Modifier.align(Alignment.CenterEnd), HeaderGlyph.Confirm, "создать аккаунт", dark,
+            HeaderActionButton(Modifier.align(Alignment.CenterEnd), HeaderGlyph.Confirm, "Создать аккаунт", dark,
                 enabled = canRegister) {
                 val selected = gender ?: return@HeaderActionButton
                 val date = birthDate ?: return@HeaderActionButton
@@ -209,7 +209,7 @@ private fun RegistrationScreen(account: Account, registration: TelegramRegistrat
                         value = name,
                         onValueChange = { name = it.take(100) },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("имя") },
+                        label = { Text("Имя") },
                         enabled = !account.busy,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
@@ -217,7 +217,7 @@ private fun RegistrationScreen(account: Account, registration: TelegramRegistrat
                         colors = filledInputColors(),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("пол", style = MaterialTheme.typography.labelLarge)
+                        Text("Пол", style = MaterialTheme.typography.labelLarge)
                         FlowRow(
                             Modifier.selectableGroup(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -241,7 +241,7 @@ private fun RegistrationScreen(account: Account, registration: TelegramRegistrat
                         }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("дата рождения", style = MaterialTheme.typography.labelLarge)
+                        Text("Дата рождения", style = MaterialTheme.typography.labelLarge)
                         FilledTonalButton(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !account.busy,
@@ -251,12 +251,12 @@ private fun RegistrationScreen(account: Account, registration: TelegramRegistrat
                                 showDatePicker = true
                             },
                         ) {
-                            Text(birthDate?.isoDate()?.split('-')?.asReversed()?.joinToString(".") ?: "выбрать дату")
+                            Text(birthDate?.isoDate()?.split('-')?.asReversed()?.joinToString(".") ?: "Выбрать дату")
                         }
                     }
                 }
             }
-            (account.message ?: if (account.busy) "создаём аккаунт…" else null)?.let { AuthStatus(it) }
+            (account.message ?: if (account.busy) "Создаём аккаунт…" else null)?.let { AuthStatus(it) }
         }
     }
     if (showDatePicker) {
@@ -283,7 +283,7 @@ private fun BirthDateDialog(value: Long?, onDismiss: () -> Unit, onSelect: (Long
         yearRange = 1900..now.isoDate().take(4).toInt(),
         selectableDates = dates,
     )
-    TogetherDateModal("дата рождения", Res.drawable.tab_profile, state, onDismiss, onSelect)
+    TogetherDateModal("Дата рождения", Res.drawable.tab_profile, state, onDismiss, onSelect)
 }
 
 @Composable

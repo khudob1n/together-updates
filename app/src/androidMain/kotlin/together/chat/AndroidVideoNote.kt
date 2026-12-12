@@ -100,7 +100,7 @@ internal class AndroidVideoNoteRecorder(private val activity: ComponentActivity)
         val provider = awaitCameraProvider(activity)
         val preferred = selector(back)
         val selected = if (provider.hasCamera(preferred)) preferred else selector(!back)
-        if (!provider.hasCamera(selected)) throw ChatMediaFailure("на устройстве нет камеры")
+        if (!provider.hasCamera(selected)) throw ChatMediaFailure("На устройстве нет камеры")
         val capture = Capture(provider, selected, dual)
         active = capture
         try {
@@ -113,7 +113,7 @@ internal class AndroidVideoNoteRecorder(private val activity: ComponentActivity)
 
     @SuppressLint("MissingPermission")
     private suspend fun startSegment(capture: Capture, selector: CameraSelector, dual: Boolean) {
-        if (capture.finishing || capture.discarded) throw ChatMediaFailure("видеозапись уже завершена")
+        if (capture.finishing || capture.discarded) throw ChatMediaFailure("Видеозапись уже завершена")
         val view = PreviewView(activity).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -150,14 +150,14 @@ internal class AndroidVideoNoteRecorder(private val activity: ComponentActivity)
                         )
                         segment.finished.complete(success)
                         if (!success) {
-                            segment.started.completeExceptionally(ChatMediaFailure("не удалось начать видеозапись"))
+                            segment.started.completeExceptionally(ChatMediaFailure("Не удалось начать видеозапись"))
                         }
                         if (segment.discard) segment.file.delete()
                     }
                 }
             }
             if (withTimeoutOrNull(5_000) { segment.started.await() } == null) {
-                throw ChatMediaFailure("камера не успела включиться")
+                throw ChatMediaFailure("Камера не успела включиться")
             }
             if (capture.zoom != 1f) applyZoom(segment, capture.zoom)
         } catch (failure: Exception) {
@@ -179,14 +179,14 @@ internal class AndroidVideoNoteRecorder(private val activity: ComponentActivity)
         val combination = provider.availableConcurrentCameraInfos.firstOrNull { cameras ->
             cameras.any { it.lensFacing == CameraSelector.LENS_FACING_BACK } &&
                 cameras.any { it.lensFacing == CameraSelector.LENS_FACING_FRONT }
-        } ?: throw ChatMediaFailure("одновременная запись с двух камер недоступна")
+        } ?: throw ChatMediaFailure("Одновременная запись с двух камер недоступна")
         val primaryFacing = if (selector === CameraSelector.DEFAULT_BACK_CAMERA) {
             CameraSelector.LENS_FACING_BACK
         } else CameraSelector.LENS_FACING_FRONT
         val primary = combination.first { it.lensFacing == primaryFacing }.cameraSelector
         val secondary = combination.first { it.lensFacing != primaryFacing }.cameraSelector
         val effect = Media3Effect(activity, CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE, main) {
-            segment.started.completeExceptionally(ChatMediaFailure("не удалось обработать два ракурса"))
+            segment.started.completeExceptionally(ChatMediaFailure("Не удалось обработать два ракурса"))
             segment.recording?.stop()
         }
         segment.effect = effect
@@ -201,21 +201,21 @@ internal class AndroidVideoNoteRecorder(private val activity: ComponentActivity)
             ))
             return cameras.cameras
         } catch (_: IllegalArgumentException) {
-            throw ChatMediaFailure("не удалось запустить обе камеры")
+            throw ChatMediaFailure("Не удалось запустить обе камеры")
         } catch (_: UnsupportedOperationException) {
-            throw ChatMediaFailure("одновременная запись с двух камер недоступна")
+            throw ChatMediaFailure("Одновременная запись с двух камер недоступна")
         }
     }
 
     suspend fun switchCamera() {
-        val capture = active ?: throw ChatMediaFailure("нет активной видеозаписи")
+        val capture = active ?: throw ChatMediaFailure("Нет активной видеозаписи")
         val next = selector(capture.selector === CameraSelector.DEFAULT_FRONT_CAMERA)
-        if (!capture.provider.hasCamera(next)) throw ChatMediaFailure("вторая камера недоступна")
+        if (!capture.provider.hasCamera(next)) throw ChatMediaFailure("Вторая камера недоступна")
         changeCameras(capture, next, capture.dual)
     }
 
     suspend fun setDual(enabled: Boolean) {
-        val capture = active ?: throw ChatMediaFailure("нет активной видеозаписи")
+        val capture = active ?: throw ChatMediaFailure("Нет активной видеозаписи")
         if (capture.dual != enabled) changeCameras(capture, capture.selector, enabled)
     }
 
@@ -251,7 +251,7 @@ internal class AndroidVideoNoteRecorder(private val activity: ComponentActivity)
     suspend fun setTorch(enabled: Boolean) {
         val camera = active?.segment?.torchCamera
         if (camera == null) {
-            if (enabled) throw ChatMediaFailure("вспышка доступна с задней камерой")
+            if (enabled) throw ChatMediaFailure("Вспышка доступна с задней камерой")
             return
         }
         suspendCancellableCoroutine<Unit> { continuation ->
@@ -262,7 +262,7 @@ internal class AndroidVideoNoteRecorder(private val activity: ComponentActivity)
                         change.get()
                         continuation.resume(Unit)
                     } catch (_: Exception) {
-                        continuation.resumeWithException(ChatMediaFailure("не удалось изменить вспышку"))
+                        continuation.resumeWithException(ChatMediaFailure("Не удалось изменить вспышку"))
                     }
                 }
             }, main)
@@ -284,14 +284,14 @@ internal class AndroidVideoNoteRecorder(private val activity: ComponentActivity)
     }
 
     suspend fun finish(): ChatDraft {
-        val capture = active ?: throw ChatMediaFailure("нет активной видеозаписи")
+        val capture = active ?: throw ChatMediaFailure("Нет активной видеозаписи")
         capture.finishing = true
         capture.segment?.recording?.stop()
         return try {
             capture.changes.withLock {
                 closeSegment(capture)
                 val parts = capture.files.toList()
-                if (parts.isEmpty()) throw ChatMediaFailure("не удалось сохранить видеозапись")
+                if (parts.isEmpty()) throw ChatMediaFailure("Не удалось сохранить видеозапись")
                 if (parts.size == 1) return@withLock readDraft(parts.single().file, parts.single().dual)
                 val output = File.createTempFile("video-note-joined-", ".mp4", activity.cacheDir).also { it.delete() }
                 try {

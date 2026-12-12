@@ -12,19 +12,19 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
 internal enum class TaskRepeat(val key: String, val label: String) {
-    None("none", "без повтора"),
-    Daily("daily", "каждый день"),
-    Weekly("weekly", "каждую неделю"),
-    Monthly("monthly", "каждый месяц"),
+    None("none", "Без повтора"),
+    Daily("daily", "Каждый день"),
+    Weekly("weekly", "Каждую неделю"),
+    Monthly("monthly", "Каждый месяц"),
 }
 
 internal enum class TaskReminderRule(val key: String, val label: String, val timed: Boolean? = null) {
-    None("none", "без напоминания"),
-    QuarterHour("quarter_hour", "за 15 минут", true),
-    Hour("hour", "за час", true),
-    Day("day", "за день", true),
-    Morning("morning", "в день срока в 09:00", false),
-    PreviousEvening("previous_evening", "накануне в 19:00", false),
+    None("none", "Без напоминания"),
+    QuarterHour("quarter_hour", "За 15 минут", true),
+    Hour("hour", "За час", true),
+    Day("day", "За день", true),
+    Morning("morning", "В день срока в 09:00", false),
+    PreviousEvening("previous_evening", "Накануне в 19:00", false),
 }
 
 internal data class TaskPlanning(

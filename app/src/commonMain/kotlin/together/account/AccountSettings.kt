@@ -70,11 +70,11 @@ internal fun PairSettings(account: Account) {
         if (account.signedInEmail != null) inviteToConfirm = incomingInvite
     }
 
-    ProfileSection("пара") {
+    ProfileSection("Пара") {
         if (account.pair != null) {
             val partner = account.pair?.get("partner") as? JsonObject
             Text(
-                partner?.text("name")?.takeIf(String::isNotBlank)?.let { "в паре с $it" } ?: "пара подключена",
+                partner?.text("name")?.takeIf(String::isNotBlank)?.let { "В паре с $it" } ?: "Пара подключена",
                 style = MaterialTheme.typography.titleSmall,
             )
             TextButton(
@@ -82,33 +82,33 @@ internal fun PairSettings(account: Account) {
                 shape = ControlShape,
                 colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
                 onClick = { confirmLeave = true },
-            ) { Text("выйти из пары") }
+            ) { Text("Выйти из пары") }
         } else {
             val code = visibleCode
             if (code == null) {
-                if (invitation?.code != null) Text("срок действия кода истёк", color = colors.onSurfaceVariant)
+                if (invitation?.code != null) Text("Срок действия кода истёк", color = colors.onSurfaceVariant)
                 FilledTonalButton(
                     modifier = Modifier.fillMaxWidth(),
                     enabled = enabled,
                     shape = ControlShape,
                     onClick = { scope.launch { account.invite() } },
                 ) {
-                    Text("создать код пары")
+                    Text("Создать код пары")
                 }
             } else {
                 Text(code, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("одноразовый код действует 10 минут", color = colors.onSurfaceVariant)
+                Text("Одноразовый код действует 10 минут", color = colors.onSurfaceVariant)
                 FilledTonalButton(
                     modifier = Modifier.fillMaxWidth(),
                     shape = ControlShape,
                     onClick = { clipboard.setText(AnnotatedString(code)) },
                 ) {
-                    Text("скопировать код")
+                    Text("Скопировать код")
                 }
             }
             if (invitation != null) {
                 TextButton(shape = ControlShape, onClick = { clipboard.setText(AnnotatedString(invitation.url)) }) {
-                    Text("скопировать ссылку для пульта")
+                    Text("Скопировать ссылку для пульта")
                 }
             }
             TextField(
@@ -127,9 +127,9 @@ internal fun PairSettings(account: Account) {
                 enabled = enabled && invitationValue(inviteInput) != null,
                 shape = ControlShape,
                 onClick = { inviteToConfirm = inviteInput },
-            ) { Text("принять приглашение") }
+            ) { Text("Принять приглашение") }
         }
-        (account.message ?: if (account.busy) "подключаемся…" else null)?.let {
+        (account.message ?: if (account.busy) "Подключаемся…" else null)?.let {
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
     }
@@ -140,32 +140,32 @@ internal fun PairSettings(account: Account) {
             if (incomingInvite == invite) pendingInvitation.value = null
         }
         TogetherModal(
-            "принять приглашение?", Res.drawable.tab_profile, dismiss,
+            "Принять приглашение?", Res.drawable.tab_profile, dismiss,
             actions = {
-                ModalButton("отмена", dismiss, Modifier.weight(1f), secondary = true)
-                ModalButton("создать пару", {
+                ModalButton("Отмена", dismiss, Modifier.weight(1f), secondary = true)
+                ModalButton("Создать пару", {
                     dismiss()
                     scope.launch { if (account.accept(invite)) inviteInput = "" }
                 }, Modifier.weight(1f), enabled = enabled)
             },
         ) {
-            ModalDescription("вы и отправитель свяжете свои аккаунты в пару.")
+            ModalDescription("Вы и отправитель свяжете свои аккаунты в пару.")
         }
     }
 
     if (confirmLeave) {
         val dismiss = { confirmLeave = false }
         TogetherModal(
-            "выйти из пары?", Res.drawable.tab_profile, dismiss, destructive = true,
+            "Выйти из пары?", Res.drawable.tab_profile, dismiss, destructive = true,
             actions = {
-                ModalButton("отмена", dismiss, Modifier.weight(1f), secondary = true)
-                ModalButton("выйти", {
+                ModalButton("Отмена", dismiss, Modifier.weight(1f), secondary = true)
+                ModalButton("Выйти", {
                     dismiss()
                     scope.launch { account.leavePair() }
                 }, Modifier.weight(1f), destructive = true)
             },
         ) {
-            ModalDescription("пара будет завершена для обоих участников.")
+            ModalDescription("Пара будет завершена для обоих участников.")
         }
     }
 }
@@ -174,10 +174,10 @@ internal fun PairSettings(account: Account) {
 internal fun AccountSettings(account: Account) {
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
-    ProfileSection("аккаунт") {
+    ProfileSection("Аккаунт") {
         account.signedInEmail?.let {
             Text(
-                if (it.endsWith("@telegram.together.invalid")) "вход через Telegram" else it,
+                if (it.endsWith("@telegram.together.invalid")) "Вход через Telegram" else it,
                 color = colors.onSurfaceVariant,
             )
         }
@@ -186,13 +186,13 @@ internal fun AccountSettings(account: Account) {
                 enabled = !account.busy,
                 shape = ControlShape,
                 onClick = { scope.launch { account.refresh() } },
-            ) { Text("обновить данные") }
+            ) { Text("Обновить данные") }
             TextButton(
                 enabled = !account.busy,
                 shape = ControlShape,
                 colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
                 onClick = { scope.launch { account.signOut() } },
-            ) { Text("выйти") }
+            ) { Text("Выйти") }
         }
     }
 }

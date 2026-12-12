@@ -16,9 +16,9 @@
         </dict>
     </array>
     <key>NSLocationWhenInUseUsageDescription</key>
-    <string>чтобы показать тебя на карте и, если включишь обмен, передавать геопозицию партнёру</string>
+    <string>Чтобы показать тебя на карте и, если включишь обмен, передавать геопозицию партнёру</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>чтобы записывать голосовые сообщения и звук для видео в чате</string>
+    <string>Чтобы записывать голосовые сообщения и звук для видео в чате</string>
     <key>NSCameraUsageDescription</key>
     <string>Камера нужна, чтобы снимать фото и видео для чата Together.</string>
     <key>NSPhotoLibraryUsageDescription</key>

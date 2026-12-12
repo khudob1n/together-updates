@@ -120,7 +120,7 @@ private object AndroidTaskAlarms {
         if (!context.notificationsAllowed() || ready.isEmpty()) return
         val notifications = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
-            notifications.createNotificationChannel(NotificationChannel(ChannelId, "напоминания о задачах",
+            notifications.createNotificationChannel(NotificationChannel(ChannelId, "Напоминания о задачах",
                 NotificationManager.IMPORTANCE_DEFAULT))
         }
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).setAction(OpenTasksAction),
@@ -129,7 +129,7 @@ private object AndroidTaskAlarms {
             val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, ChannelId) else Notification.Builder(context)
             notifications.notify("task", reminder.id.toInt(), builder
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                .setContentTitle("напоминание о задаче").setContentText(reminder.title)
+                .setContentTitle("Напоминание о задаче").setContentText(reminder.title)
                 .setStyle(Notification.BigTextStyle().bigText(reminder.title))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(true).setContentIntent(open).build())

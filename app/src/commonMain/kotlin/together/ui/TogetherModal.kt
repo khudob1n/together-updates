@@ -94,7 +94,7 @@ internal fun TogetherModal(
                 ) {
                     HeaderActionButton(
                         Modifier.align(Alignment.TopStart).padding(10.dp),
-                        HeaderGlyph.Back, "закрыть окно", dark, enabled = dismissEnabled, onClick = onDismiss,
+                        HeaderGlyph.Back, "Закрыть окно", dark, enabled = dismissEnabled, onClick = onDismiss,
                     )
                     if (headerAction != null) {
                         Box(Modifier.align(Alignment.TopEnd).padding(10.dp)) { headerAction() }
@@ -175,9 +175,9 @@ internal fun TogetherDateModal(
     TogetherModal(
         title, icon, onDismiss, bodyPadding = 0.dp,
         actions = {
-            ModalButton("отмена", onDismiss, Modifier.weight(1f), secondary = true)
+            ModalButton("Отмена", onDismiss, Modifier.weight(1f), secondary = true)
             ModalButton(
-                "выбрать", { state.selectedDateMillis?.let(onSelect) }, Modifier.weight(1f),
+                "Выбрать", { state.selectedDateMillis?.let(onSelect) }, Modifier.weight(1f),
                 enabled = state.selectedDateMillis != null,
             )
         },

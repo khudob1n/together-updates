@@ -45,7 +45,7 @@ internal suspend fun joinAndroidNoteParts(activity: ComponentActivity, parts: Li
 
                 override fun onError(composition: Composition, exportResult: ExportResult, exception: ExportException) {
                     if (continuation.isActive) {
-                        continuation.resumeWithException(ChatMediaFailure("не удалось объединить фрагменты видеозаписи"))
+                        continuation.resumeWithException(ChatMediaFailure("Не удалось объединить фрагменты видеозаписи"))
                     }
                 }
             }).build()

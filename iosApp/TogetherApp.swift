@@ -40,15 +40,35 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     private var routeDots: CircleAnnotationManager?
     private var drawnRoute: MapRoute?
     private var needsRouteCamera = false
+    private var pointSelection: MapPointSelection?
+    private var pointSelectionCamera: AnyCancelable?
+    private var pointSelectionTap: AnyCancelable?
 
     func applyTracking(_ tracking: MapTracking) {
         self.tracking = tracking
         locateButton?.isHidden = isDemo || tracking.routePreview
         if tracking.routePreview, let map = viewIfLoaded as? MapView {
-            let margins = CGPoint(x: 8, y: 210)
+            let margins = CGPoint(x: 8, y: tracking.pointSelection == nil ? 210 : 90)
             map.ornaments.options.logo.margins = margins
             map.ornaments.options.attributionButton.margins = margins
             drawPickupRoute(tracking.route, on: map)
+            if pointSelection !== tracking.pointSelection {
+                pointSelectionCamera?.cancel()
+                pointSelectionCamera = nil
+                pointSelectionTap?.cancel()
+                pointSelectionTap = nil
+                pointSelection = tracking.pointSelection
+                if let selection = pointSelection {
+                    map.mapboxMap.setCamera(to: CameraOptions(center: coordinate(selection.initial), zoom: 15))
+                    pointSelectionCamera = map.mapboxMap.onCameraChanged.observe { event in
+                        let center = event.cameraState.center
+                        selection.updateCenter(latitude: center.latitude, longitude: center.longitude)
+                    }
+                    pointSelectionTap = map.gestures.onMapTap.observe { [weak map] event in
+                        map?.mapboxMap.setCamera(to: CameraOptions(center: event.coordinate))
+                    }
+                }
+            }
         }
         ownDetails = tracking.ownDetails
         updateMarkerDetails()
@@ -62,7 +82,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
                     locationRequest = .permission
                     locationManager.requestWhenInUseAuthorization()
                 } else if locationManager.authorizationStatus == .denied || locationManager.authorizationStatus == .restricted {
-                    showLocationMessage("разреши доступ к геопозиции в настройках ios.")
+                    showLocationMessage("Разреши доступ к геопозиции в настройках iOS.")
                 }
             }
         }
@@ -185,7 +205,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             labelText.addAttribute(.foregroundColor, value: UIColor.systemRed, range: NSRange(range, in: labelText.string))
         }
         partnerLabel.attributedText = labelText
-        partnerLabel.accessibilityLabel = "метка партнёра: " + lines.joined(separator: ", ")
+        partnerLabel.accessibilityLabel = "Метка партнёра: " + lines.joined(separator: ", ")
         if let partnerMarker {
             partnerMarker.annotatedFeature = .geometry(Point(coordinate))
         } else {
@@ -209,7 +229,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             else { map.camera.fly(to: target, duration: 0.95) }
         }
     }
-    private var markerName = "я"
+    private var markerName = "Я"
     private var photoURL: String?
     private var photoTask: URLSessionDataTask?
     private let markerAvatar = UIImageView(frame: CGRect(x: 40, y: 0, width: 44, height: 44))
@@ -220,7 +240,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     func applyProfile(name: String, avatarURL: String?) {
         markerName = name
         updateMarkerDetails()
-        markerInitial.text = name.first.map { String($0).lowercased() } ?? "я"
+        markerInitial.text = name.first.map { String($0).uppercased() } ?? "Я"
         guard photoURL != avatarURL else { return }
         photoURL = avatarURL
         photoTask?.cancel()
@@ -256,7 +276,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             placeholder.overrideUserInterfaceStyle = isDark ? .dark : .light
             placeholder.backgroundColor = .systemBackground
             placeholder.textColor = .secondaryLabel
-            placeholder.text = "карта недоступна: нужен публичный токен mapbox"
+            placeholder.text = "Карта недоступна: нужен публичный токен Mapbox"
             placeholder.textAlignment = .center
             placeholder.numberOfLines = 0
             view = placeholder
@@ -362,7 +382,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         button.layer.cornerCurve = .continuous
         button.layer.borderWidth = 1
         button.layer.borderColor = UIColor.separator.resolvedColor(with: map.traitCollection).cgColor
-        button.accessibilityLabel = "моё местоположение"
+        button.accessibilityLabel = "Моё местоположение"
         button.addTarget(self, action: #selector(locateTapped), for: .touchUpInside)
         map.addSubview(button)
         NSLayoutConstraint.activate([
@@ -445,9 +465,9 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         case .authorizedWhenInUse, .authorizedAlways:
             requestFix(using: manager)
         case .denied, .restricted:
-            showLocationMessage("разреши доступ к геопозиции в настройках ios.")
+            showLocationMessage("Разреши доступ к геопозиции в настройках iOS.")
         @unknown default:
-            showLocationMessage("доступ к геопозиции недоступен.")
+            showLocationMessage("Доступ к геопозиции недоступен.")
         }
     }
 
@@ -458,7 +478,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         fixTimeout = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
             guard let self, self.locationRequest == .fix else { return }
             self.finishLocationRequest()
-            self.showLocationMessage("не удалось определить местоположение. попробуй ещё раз.")
+            self.showLocationMessage("Не удалось определить местоположение. Попробуй ещё раз.")
         }
         manager.startUpdatingLocation()
     }
@@ -486,7 +506,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         case .denied, .restricted:
             if locationRequest != .idle {
                 finishLocationRequest()
-                showLocationMessage("разреши доступ к геопозиции в настройках ios.")
+                showLocationMessage("Разреши доступ к геопозиции в настройках iOS.")
             }
         case .notDetermined:
             break
@@ -545,7 +565,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         } else {
             let view = UIView(frame: CGRect(x: 0, y: 0, width: 124, height: 90))
             view.isUserInteractionEnabled = false
-            markerInitial.text = markerName.first.map { String($0).lowercased() } ?? "я"
+            markerInitial.text = markerName.first.map { String($0).uppercased() } ?? "Я"
             markerInitial.font = .preferredFont(forTextStyle: .headline)
             markerInitial.textAlignment = .center
             markerInitial.backgroundColor = .secondarySystemBackground
@@ -590,14 +610,14 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         finishLocationRequest()
         let denied = (error as? CLError)?.code == .denied
         showLocationMessage(denied
-            ? "проверь разрешение на геопозицию в настройках ios."
-            : "не удалось определить местоположение. попробуй ещё раз.")
+            ? "Проверь разрешение на геопозицию в настройках iOS."
+            : "Не удалось определить местоположение. Попробуй ещё раз.")
     }
 
     private func showLocationMessage(_ message: String) {
         guard isActive, viewIfLoaded?.window != nil, presentedViewController == nil else { return }
-        let alert = UIAlertController(title: "моё местоположение", message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "понятно", style: .default))
+        let alert = UIAlertController(title: "Моё местоположение", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Понятно", style: .default))
         present(alert, animated: true)
     }
 }

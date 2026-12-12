@@ -41,7 +41,7 @@ internal fun rememberPairPresence(account: Account, enabled: Boolean, chatVisibl
                     val partner = account.reportPresence()["partner"] as? JsonObject
                     presence = PairPresence(partner?.let {
                         ChatPartner(
-                            it.text("name")?.takeIf(String::isNotBlank) ?: "партнёр",
+                            it.text("name")?.takeIf(String::isNotBlank) ?: "Партнёр",
                             it.text("avatar_url"),
                             it.text("last_seen_seconds_ago")?.toLongOrNull(),
                             it.text("online_for_seconds")?.toLongOrNull() ?: 0,
@@ -69,11 +69,11 @@ internal fun ChatPartner.statusLabel(): String {
             delay(1_000)
         }
     }
-    val age = lastSeenSecondsAgo?.plus(elapsed) ?: return "статус неизвестен"
+    val age = lastSeenSecondsAgo?.plus(elapsed) ?: return "Статус неизвестен"
     return when {
-        elapsed < onlineForSeconds -> "онлайн"
-        age < 60 -> "в сети недавно"
-        age < 86_400 -> "был в сети в ${formatChatTime(chatNowMillis() - age * 1_000)}"
-        else -> "в сети ${age / 86_400} дн назад"
+        elapsed < onlineForSeconds -> "Онлайн"
+        age < 60 -> "В сети недавно"
+        age < 86_400 -> "Был в сети в ${formatChatTime(chatNowMillis() - age * 1_000)}"
+        else -> "В сети ${age / 86_400} дн назад"
     }
 }
