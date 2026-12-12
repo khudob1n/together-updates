@@ -36,9 +36,20 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     private var startedBatteryMonitoring = false
     private var ownDetails: MapPointDetails?
     private var tracking: MapTracking?
+    private var routeLines: PolylineAnnotationManager?
+    private var routeDots: CircleAnnotationManager?
+    private var drawnRoute: MapRoute?
+    private var needsRouteCamera = false
 
     func applyTracking(_ tracking: MapTracking) {
         self.tracking = tracking
+        locateButton?.isHidden = isDemo || tracking.routePreview
+        if tracking.routePreview, let map = viewIfLoaded as? MapView {
+            let margins = CGPoint(x: 8, y: 210)
+            map.ornaments.options.logo.margins = margins
+            map.ornaments.options.attributionButton.margins = margins
+            drawPickupRoute(tracking.route, on: map)
+        }
         ownDetails = tracking.ownDetails
         updateMarkerDetails()
         sharing = tracking.sharing
@@ -56,6 +67,86 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             }
         }
         startSharedTrackingIfNeeded()
+    }
+
+    private func drawPickupRoute(_ route: MapRoute?, on map: MapView) {
+        guard let route, route != drawnRoute else { return }
+        let previous = drawnRoute
+        drawnRoute = route
+        let rgb = UInt32(accentHex, radix: 16) ?? 0x2352E5
+        let tint: CGFloat = isDark ? 0.42 : 0
+        func channel(_ shift: UInt32) -> CGFloat {
+            CGFloat((rgb >> shift) & 255) / 255 * (1 - tint) + tint
+        }
+        let color = StyleColor(UIColor(
+            red: channel(16), green: channel(8), blue: channel(0),
+            alpha: 1
+        ))
+        let edge = StyleColor(isDark ? UIColor(red: 0.09, green: 0.11, blue: 0.16, alpha: 1) : .white)
+        if previous?.path != route.path {
+            let lines = routeLines ?? map.annotations.makePolylineAnnotationManager(id: "pickup-line")
+            routeLines = lines
+            lines.lineEmissiveStrength = 1
+            let path = route.path.map { coordinate($0) }
+            if path.count >= 2 {
+                var outline = PolylineAnnotation(lineCoordinates: path)
+                outline.lineColor = edge
+                outline.lineWidth = 9
+                var main = PolylineAnnotation(lineCoordinates: path)
+                main.lineColor = color
+                main.lineWidth = 6
+                lines.annotations = [outline, main]
+            }
+        }
+        let dots = routeDots ?? map.annotations.makeCircleAnnotationManager(id: "pickup-points")
+        routeDots = dots
+        dots.circleEmissiveStrength = 1
+        var destination = CircleAnnotation(centerCoordinate: coordinate(route.destination))
+        destination.circleRadius = 9
+        destination.circleColor = color
+        destination.circleStrokeColor = edge
+        destination.circleStrokeWidth = 3
+        var markers = [destination]
+        if let location = route.origin {
+            var origin = CircleAnnotation(centerCoordinate: coordinate(location))
+            origin.circleRadius = 6
+            origin.circleColor = color
+            origin.circleStrokeColor = edge
+            origin.circleStrokeWidth = 2.5
+            markers.append(origin)
+        }
+        dots.annotations = markers
+        if previous?.path != route.path || previous?.destination != route.destination ||
+            previous?.following != route.following || (route.following && previous?.origin != route.origin) {
+            needsRouteCamera = true
+            updateRouteCamera(on: map)
+        }
+    }
+
+    private func coordinate(_ point: RouteCoordinate) -> CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
+    }
+
+    private func updateRouteCamera(on map: MapView) {
+        guard needsRouteCamera, let route = drawnRoute, map.bounds.height > 0 else { return }
+        needsRouteCamera = false
+        let padding = UIEdgeInsets(top: min(map.bounds.height * 0.18, 110), left: map.bounds.width * 0.09,
+                                   bottom: min(map.bounds.height * 0.42, 225), right: map.bounds.width * 0.09)
+        let camera: CameraOptions
+        if route.following, let origin = route.origin {
+            camera = CameraOptions(center: coordinate(origin), padding: padding, zoom: 16)
+        } else if route.path.count >= 2 {
+            camera = map.mapboxMap.camera(for: route.path.map { coordinate($0) },
+                                          padding: padding, bearing: 0, pitch: 0)
+        } else {
+            camera = CameraOptions(center: coordinate(route.destination), padding: padding, zoom: 15)
+        }
+        map.mapboxMap.setCamera(to: camera)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if let map = viewIfLoaded as? MapView { updateRouteCamera(on: map) }
     }
 
     private func startSharedTrackingIfNeeded() {
@@ -231,7 +322,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
 
     private func applyVisibility(to view: UIView) {
         // Keep the MapView attached so tab switches do not recreate or reset its camera.
-        locateButton?.isHidden = isDemo
+        locateButton?.isHidden = isDemo || tracking?.routePreview == true
         view.isHidden = !isActive
         view.isUserInteractionEnabled = isActive
         view.accessibilityElementsHidden = !isActive

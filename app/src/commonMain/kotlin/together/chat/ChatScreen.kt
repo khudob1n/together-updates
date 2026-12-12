@@ -143,6 +143,7 @@ internal fun ChatScreen(
     onViewLatest: (Long) -> Unit,
     send: suspend (String, List<ChatDraft>, String, Long?) -> ChatSendResult,
     sendRequest: (suspend (ChatRequest) -> Boolean)?,
+    openPickupRoute: (ChatRequest.Pickup) -> Unit,
     load: suspend (ChatMessage, Int) -> ChatDraft,
     react: suspend (Long, String?) -> Boolean,
     changeMessage: suspend (ChatMessageAction, Long, String?) -> Boolean,
@@ -641,6 +642,7 @@ internal fun ChatScreen(
                         val preview = movingNote?.preview ?: mediaStore.preview(message.id)
                         ChatBubble(
                             message = message,
+                            openPickupRoute = openPickupRoute,
                             reply = message.replyTo?.let(messagesById::get),
                             onReplyJump = { replyId ->
                                 val index = displayedMessages.asReversed().indexOfFirst { it.id == replyId }
@@ -1094,6 +1096,7 @@ private fun Exception.chatDescription(fallback: String) = (this as? ChatMediaFai
 @Composable
 private fun ChatBubble(
     message: ChatMessage,
+    openPickupRoute: (ChatRequest.Pickup) -> Unit,
     reply: ChatMessage?,
     onReplyJump: (Long) -> Unit,
     selected: Boolean,
@@ -1193,7 +1196,7 @@ private fun ChatBubble(
                                 else if (!videoNote && attachment != null) AttachmentLabel(attachment, loading)
                                 val request = message.request
                                 if (request != null) {
-                                    ChatRequestWidget(request)
+                                    ChatRequestWidget(request, openPickupRoute)
                                 } else if (message.text.isNotEmpty()) {
                                     val hasTime = message.sentAtMillis != null || message.receivedAtMillis != null || readByPartner != null
                                     val bottom = if (!videoNote && (hasTime || inlineReactions)) 3.dp else 10.dp

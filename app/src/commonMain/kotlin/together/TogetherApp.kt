@@ -119,7 +119,9 @@ import together.chat.ChatMediaFailure
 import together.chat.ChatMessage
 import together.chat.ChatMessageAction
 import together.chat.ChatReaction
+import together.chat.ChatRequest
 import together.chat.ChatScreen
+import together.chat.PickupRouteScreen
 import together.chat.chatNowMillis
 import together.chat.rememberChatDiskCache
 
@@ -348,6 +350,7 @@ internal fun TogetherApp(
                     (account.pair?.get("partner") as? JsonObject)?.text("name")?.takeIf(String::isNotBlank) ?: "партнёр"
                 ScreenBackHandler(enabled = editingTask && !taskSaving) { taskEditor = null }
                 val chatComposer = remember(ideasAccountKey, chatPair) { ChatComposer() }
+                var pickupRoute by remember(chatComposer) { mutableStateOf<ChatRequest.Pickup?>(null) }
                 val scope = rememberCoroutineScope()
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(content.error) {
@@ -398,7 +401,7 @@ internal fun TogetherApp(
                 Box(Modifier.fillMaxSize()) {
                     // Keep the native map mounted so its camera and loaded tiles survive tab changes.
                     val accentHex = if (appearance.key.startsWith("pink")) "E52352" else "2352E5"
-                    val mapVisible = tab == Tab.Map && !demoMode
+                    val mapVisible = tab == Tab.Map && !demoMode && pickupRoute == null
                     val mapStore = rememberMapPartner(account, active = mapVisible)
                     val partner = mapStore.data
                     var focusRequest by remember { mutableIntStateOf(0) }
@@ -409,7 +412,7 @@ internal fun TogetherApp(
                         focusRequest = focusRequest,
                         onLocation = mapStore::offer,
                     )
-                    mapContent(Modifier.matchParentSize(), appearance.dark, mapActive, accentHex, demoMode,
+                    mapContent(Modifier.matchParentSize(), appearance.dark, mapActive && pickupRoute == null, accentHex, demoMode,
                         displayName, avatar, tracking)
                     Box(Modifier.matchParentSize().drawBehind {
                         drawRect(palette.background, alpha = mapCover)
@@ -421,7 +424,7 @@ internal fun TogetherApp(
                     val keyboard = WindowInsets.ime.getBottom(density) > 0
                     val tabBarSpace = if (tabBarHeight == 0) 82.dp else with(density) { tabBarHeight.toDp() }
                     val bottomSpace = if (keyboard || editingTask) 0.dp else tabBarSpace
-                    val chatVisible = tab == Tab.Chat
+                    val chatVisible = tab == Tab.Chat && pickupRoute == null
                     val safeEdges = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
                     Box(
                         Modifier.fillMaxSize().windowInsetsPadding(safeEdges),
@@ -600,6 +603,7 @@ internal fun TogetherApp(
                             } else key(chatComposer) {
                                 ChatScreen(
                                     messages = sharedChat?.messages ?: messages,
+                                    openPickupRoute = { pickupRoute = it },
                                     topSpace = topSpace,
                                     bottomSpace = if (chatVisible && keyboard) 0.dp else tabBarSpace,
                                     composer = chatComposer,
@@ -677,7 +681,7 @@ internal fun TogetherApp(
                             }
                         }
                     }
-                    if (!keyboard && !editingTask) {
+                    if (!keyboard && !editingTask && pickupRoute == null) {
                         Box(
                             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                                 .background(screenEdgeFade(palette.background, fromBottom = true))
@@ -725,7 +729,7 @@ internal fun TogetherApp(
                             }
                         }
                     }
-                    Box(
+                    if (pickupRoute == null) Box(
                         Modifier.fillMaxWidth()
                             .onSizeChanged { headerHeight = it.height }
                             .background(screenEdgeFade(palette.background))
@@ -843,6 +847,14 @@ internal fun TogetherApp(
                                     }
                                 }
                             }
+                        }
+                    }
+                    pickupRoute?.let { pickup ->
+                        PickupRouteScreen(pickup, appearance.dark, close = { pickupRoute = null }) { modifier, route ->
+                            mapContent(
+                                modifier, appearance.dark, true, accentHex, false, displayName, avatar,
+                                MapTracking(null, null, false, 0, 0, {}, routePreview = true, route = route),
+                            )
                         }
                     }
                 }

@@ -17,14 +17,12 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import io.ktor.http.encodeURLQueryComponent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import together.ControlShape
@@ -150,19 +148,10 @@ internal fun ChatRequestDialog(
 }
 
 @Composable
-internal fun ChatRequestWidget(request: ChatRequest) {
+internal fun ChatRequestWidget(request: ChatRequest, onRoute: (ChatRequest.Pickup) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val accent = composerAccent()
-    val uriHandler = LocalUriHandler.current
-    var routeFailed by remember(request) { mutableStateOf(false) }
-    val openRoute = (request as? ChatRequest.Pickup)?.let { pickup ->
-        {
-            val destination = pickup.destination.encodeURLQueryComponent()
-            routeFailed = runCatching {
-                uriHandler.openUri("https://www.google.com/maps/dir/?api=1&destination=$destination&travelmode=driving")
-            }.isFailure
-        }
-    }
+    val openRoute = (request as? ChatRequest.Pickup)?.let { pickup -> { onRoute(pickup) } }
     val detail = when (request) {
         is ChatRequest.Money -> request.amountLabel
         is ChatRequest.Pickup -> request.address.ifBlank { "точка встречи на карте" }
@@ -170,7 +159,7 @@ internal fun ChatRequestWidget(request: ChatRequest) {
     val routeAction = if (openRoute == null) Modifier else Modifier.semantics {
         customActions = listOf(CustomAccessibilityAction("открыть маршрут") {
             openRoute()
-            !routeFailed
+            true
         })
     }
     val iconSize = 36.dp
@@ -233,10 +222,6 @@ internal fun ChatRequestWidget(request: ChatRequest) {
             ) {
                 Text("открыть маршрут")
             }
-            if (routeFailed) Text(
-                "не удалось открыть карты", Modifier.padding(start = detailIndent),
-                color = colors.error, style = MaterialTheme.typography.labelMedium,
-            )
         }
     }
 }

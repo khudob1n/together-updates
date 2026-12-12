@@ -15,6 +15,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import together.R
+
+@Composable
+internal actual fun pickupMapToken(): String? =
+    LocalContext.current.getString(R.string.mapbox_public_token).takeIf { it.startsWith("pk.") }
 
 private val locationPermissions = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 

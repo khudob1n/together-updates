@@ -43,6 +43,15 @@ data class MapLocationSample(
     val batteryPercent: Int,
 )
 
+data class RouteCoordinate(val latitude: Double, val longitude: Double)
+
+data class MapRoute(
+    val destination: RouteCoordinate,
+    val origin: RouteCoordinate? = null,
+    val path: List<RouteCoordinate> = emptyList(),
+    val following: Boolean = false,
+)
+
 data class MapTracking(
     val partner: PartnerMapPoint?,
     val ownDetails: MapPointDetails?,
@@ -50,6 +59,8 @@ data class MapTracking(
     val permissionRequest: Int,
     val focusRequest: Int,
     private val onLocation: (MapLocationSample) -> Unit,
+    val routePreview: Boolean = false,
+    val route: MapRoute? = null,
 ) {
     fun publish(sample: MapLocationSample) = onLocation(sample)
 }

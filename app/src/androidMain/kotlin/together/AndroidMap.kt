@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.location.LocationListenerCompat
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -54,11 +56,17 @@ import com.mapbox.common.SettingsServiceFactory
 import com.mapbox.common.SettingsServiceStorageType
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
+import com.mapbox.maps.EdgeInsets
 import com.mapbox.maps.MapInitOptions
 import com.mapbox.maps.MapView
 import com.mapbox.maps.ViewAnnotationAnchor
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
 import com.mapbox.maps.plugin.animation.flyTo
+import com.mapbox.maps.plugin.annotation.annotations
+import com.mapbox.maps.plugin.annotation.generated.CircleAnnotationOptions
+import com.mapbox.maps.plugin.annotation.generated.PolylineAnnotationOptions
+import com.mapbox.maps.plugin.annotation.generated.createCircleAnnotationManager
+import com.mapbox.maps.plugin.annotation.generated.createPolylineAnnotationManager
 import com.mapbox.maps.plugin.attribution.attribution
 import com.mapbox.maps.plugin.compass.compass
 import com.mapbox.maps.plugin.logo.logo
@@ -74,6 +82,8 @@ import together.ui.AvatarShape
 import together.ui.rememberAvatar
 import together.account.MapLocationSample
 import together.account.MapPointDetails
+import together.account.MapRoute
+import together.account.RouteCoordinate
 import together.account.MapTracking
 
 private fun hasLocationPermission(context: Context): Boolean =
@@ -121,7 +131,9 @@ internal fun AndroidMap(
     val shape = RoundedCornerShape(18.dp)
     val density = LocalDensity.current
     val insets = WindowInsets.safeDrawing
-    val bottomMargin = (insets.getBottom(density) + with(density) { 90.dp.roundToPx() }).toFloat()
+    val bottomMargin = (insets.getBottom(density) + with(density) {
+        (if (tracking.routePreview) 210.dp else 90.dp).roundToPx()
+    }).toFloat()
 
     DisposableEffect(owner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -155,8 +167,8 @@ internal fun AndroidMap(
         }
     }
 
-    DisposableEffect(context, active, foreground, permitted, demo, tracking.sharing) {
-        if (!active || !foreground || !permitted || demo) return@DisposableEffect onDispose {}
+    DisposableEffect(context, active, foreground, permitted, demo, tracking.sharing, tracking.routePreview) {
+        if (!active || !foreground || !permitted || demo || tracking.routePreview) return@DisposableEffect onDispose {}
         val manager = context.getSystemService(LocationManager::class.java)
         val battery = context.getSystemService(BatteryManager::class.java)
         var previous: Location? = null
@@ -255,6 +267,8 @@ internal fun AndroidMap(
         )
 
         val map = view
+        val route = tracking.route
+        if (active && map != null && route != null) DrawPickupRoute(map, route, dark)
         val point = position
         if (active && foreground && permitted && !demo && map != null && point != null) {
             MapLocationMarker(map, point, name, avatar, own = true, details = tracking.ownDetails)
@@ -269,7 +283,7 @@ internal fun AndroidMap(
             }
         }
 
-        if (active && !demo) Column(
+        if (active && !demo && !tracking.routePreview) Column(
             modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(end = 16.dp, start = 16.dp, bottom = 132.dp).widthIn(max = 280.dp),
             horizontalAlignment = Alignment.End,
@@ -319,6 +333,61 @@ internal fun AndroidMap(
         }
     }
 }
+
+@Composable
+private fun DrawPickupRoute(map: MapView, route: MapRoute, dark: Boolean) {
+    val primary = MaterialTheme.colorScheme.primary
+    val accent = (if (dark) lerp(primary, Color.White, .42f) else primary).toArgb()
+    val outline = (if (dark) Color(0xFF171B29) else Color.White).toArgb()
+    val lines = remember(map) { map.annotations.createPolylineAnnotationManager().apply { lineEmissiveStrength = 1.0 } }
+    val dots = remember(map) { map.annotations.createCircleAnnotationManager().apply { circleEmissiveStrength = 1.0 } }
+    DisposableEffect(map, lines, dots) {
+        onDispose {
+            map.annotations.removeAnnotationManager(lines)
+            map.annotations.removeAnnotationManager(dots)
+        }
+    }
+
+    LaunchedEffect(lines, route.path, accent) {
+        lines.deleteAll()
+        if (route.path.size >= 2) {
+            val coordinates = route.path.map { it.mapPoint() }
+            lines.create(PolylineAnnotationOptions().withPoints(coordinates).withLineColor(outline).withLineWidth(9.0))
+            lines.create(PolylineAnnotationOptions().withPoints(coordinates).withLineColor(accent).withLineWidth(6.0))
+        }
+    }
+    LaunchedEffect(dots, route.origin, route.destination, accent) {
+        dots.deleteAll()
+        dots.create(CircleAnnotationOptions().withPoint(route.destination.mapPoint()).withCircleRadius(9.0)
+            .withCircleColor(accent).withCircleStrokeColor(outline).withCircleStrokeWidth(3.0))
+        route.origin?.let { coordinate ->
+            dots.create(CircleAnnotationOptions().withPoint(coordinate.mapPoint()).withCircleRadius(6.0)
+                .withCircleColor(accent).withCircleStrokeColor(outline).withCircleStrokeWidth(2.5))
+        }
+    }
+    val followedPoint = route.origin.takeIf { route.following }
+    LaunchedEffect(map, route.destination, route.path, followedPoint) {
+        map.doOnLayout { view ->
+            val padding = EdgeInsets(
+                minOf(view.height * .18, 110.0 * view.resources.displayMetrics.density),
+                view.width * .09,
+                minOf(view.height * .42, 225.0 * view.resources.displayMetrics.density),
+                view.width * .09,
+            )
+            val camera = when {
+                followedPoint != null -> CameraOptions.Builder().center(followedPoint.mapPoint())
+                    .zoom(16.0).padding(padding).build()
+                route.path.size >= 2 -> map.mapboxMap.cameraForCoordinates(route.path.map { it.mapPoint() },
+                    CameraOptions.Builder().build(), padding, 16.0, null)
+                else -> CameraOptions.Builder().center(route.destination.mapPoint())
+                    .zoom(15.0).padding(padding).build()
+            }
+            map.mapboxMap.setCamera(camera)
+        }
+    }
+}
+
+private fun RouteCoordinate.mapPoint() = Point.fromLngLat(longitude, latitude)
 
 @Composable
 private fun MapLocationMarker(

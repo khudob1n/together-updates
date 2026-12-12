@@ -10,10 +10,15 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import platform.CoreLocation.*
 import platform.Foundation.NSError
+import platform.Foundation.NSBundle
 import platform.Foundation.timeIntervalSince1970
 import platform.darwin.NSObject
 import kotlin.coroutines.resume
 import kotlin.math.abs
+
+@Composable
+internal actual fun pickupMapToken(): String? =
+    (NSBundle.mainBundle.objectForInfoDictionaryKey("MBXAccessToken") as? String)?.takeIf { it.startsWith("pk.") }
 
 @Composable
 internal actual fun rememberPickupLocation(): suspend () -> PickupPoint? = remember {
