@@ -8,6 +8,100 @@ import TogetherKit
 import UIKit
 import UserNotifications
 
+private final class PersonMarker: UIView {
+    private let portrait = UIImageView()
+    private let frameView = UIView()
+    private let initial = UILabel()
+    private let caption = UILabel()
+    private let dot = UIView()
+    private let gradient = CAGradientLayer()
+    private var photoURL: String?
+    private var photoTask: URLSessionDataTask?
+    private let own: Bool
+
+    init(own: Bool) {
+        self.own = own
+        super.init(frame: CGRect(x: 0, y: 0, width: 116, height: 85))
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        layer.shadowOffset = CGSize(width: 0, height: 2)
+        layer.shadowRadius = 4
+        layer.shadowOpacity = 0.2
+        frameView.frame = CGRect(x: 32, y: own ? 9 : 24, width: 52, height: 52)
+        frameView.layer.cornerRadius = 19
+        frameView.layer.cornerCurve = .continuous
+        addSubview(frameView)
+        portrait.frame = frameView.bounds.insetBy(dx: 3, dy: 3)
+        portrait.contentMode = .scaleAspectFill
+        portrait.layer.cornerRadius = 16
+        portrait.layer.cornerCurve = .continuous
+        portrait.clipsToBounds = true
+        frameView.addSubview(portrait)
+        gradient.frame = portrait.bounds
+        gradient.startPoint = .zero
+        gradient.endPoint = CGPoint(x: 1, y: 1)
+        portrait.layer.addSublayer(gradient)
+        initial.frame = portrait.bounds
+        initial.font = .systemFont(ofSize: 21, weight: .heavy)
+        initial.textColor = .white
+        initial.textAlignment = .center
+        portrait.addSubview(initial)
+        caption.font = .systemFont(ofSize: 12, weight: .bold)
+        caption.textAlignment = .center
+        caption.layer.cornerRadius = 8
+        caption.layer.cornerCurve = .continuous
+        caption.clipsToBounds = true
+        addSubview(caption)
+        dot.frame = CGRect(x: 52, y: own ? 0 : 73, width: 12, height: 12)
+        dot.layer.cornerRadius = 6
+        dot.layer.borderWidth = 2
+        addSubview(dot)
+    }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: 116, height: 85) }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func apply(name: String, avatarURL: String?, pink: Bool, dark: Bool, details: MapPointDetails?) {
+        func color(_ rgb: Int) -> UIColor {
+            UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                    blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+        let surface = dark ? color(pink ? 0x39182f : 0x182343) : .white
+        let hues = own == pink ? [0xff8489, 0xe52364, 0xa72bb5] : [0x52beff, 0x255eed, 0x7144ed]
+        gradient.colors = hues.map { color($0).cgColor }
+        frameView.backgroundColor = surface
+        dot.backgroundColor = color(hues[1])
+        dot.layer.borderColor = surface.cgColor
+        initial.text = name.first.map { String($0).uppercased() } ?? "Я"
+        caption.text = own ? "Я" : name
+        caption.backgroundColor = surface
+        caption.textColor = dark ? .white : color(0x171b31)
+        let width = min(116, max(32, ceil(caption.intrinsicContentSize.width) + 16))
+        caption.frame = CGRect(x: (116 - width) / 2, y: own ? 64 : 0, width: width, height: 21)
+        accessibilityLabel = [own ? "Моя метка" : name, details?.activity, details?.lowBattery]
+            .compactMap { $0 }.joined(separator: ", ")
+        guard photoURL != avatarURL else { return }
+        photoURL = avatarURL
+        photoTask?.cancel()
+        portrait.image = nil
+        gradient.isHidden = false
+        initial.isHidden = false
+        guard let avatarURL, let url = URL(string: avatarURL), url.scheme == "https" else { return }
+        photoTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let data, let image = UIImage(data: data) else { return }
+            DispatchQueue.main.async {
+                guard let self, self.photoURL == avatarURL else { return }
+                self.portrait.image = image
+                self.gradient.isHidden = true
+                self.initial.isHidden = true
+            }
+        }
+        photoTask?.resume()
+    }
+}
+
 private final class TogetherMapViewController: UIViewController, CLLocationManagerDelegate, GestureManagerDelegate {
     private enum LocationRequest { case idle, permission, fix, tracking }
 
@@ -29,12 +123,13 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
 
     private var marker: ViewAnnotation?
     private var partnerMarker: ViewAnnotation?
-    private let partnerLabel = UILabel()
-    private var lastPartnerFocus = 0
+    private let ownPin = PersonMarker(own: true)
+    private let partnerPin = PersonMarker(own: false)
+    private var lastFocus: MapFocus?
     private var sharing = false
-    private var permissionRequest = 0
+    private var localTracking = false
+    private var locateRequest = 0
     private var startedBatteryMonitoring = false
-    private var ownDetails: MapPointDetails?
     private var tracking: MapTracking?
     private var routeLines: PolylineAnnotationManager?
     private var routeDots: CircleAnnotationManager?
@@ -48,8 +143,13 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     private var pointSelectionTap: AnyCancelable?
 
     func applyTracking(_ tracking: MapTracking) {
+        if self.tracking?.viewport !== tracking.viewport {
+            if self.tracking?.viewport != nil { finishLocationRequest() }
+            locateRequest = 0
+            lastFocus = nil
+        }
         self.tracking = tracking
-        locateButton?.isHidden = isDemo || tracking.routePreview
+
         if tracking.routePreview, let map = viewIfLoaded as? MapView {
             let guiding = tracking.route?.guiding == true
             let panelHeight = CGFloat(tracking.route?.panelHeightDp ?? 0)
@@ -76,21 +176,26 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
                 }
             }
         }
-        ownDetails = tracking.ownDetails
-        updateMarkerDetails()
+        guard !tracking.routePreview else { return }
+        if let map = view as? MapView {
+            let inset = CGFloat(tracking.bottomInsetDp)
+            map.ornaments.options.logo.margins = CGPoint(x: 12, y: inset + 12)
+            map.ornaments.options.attributionButton.position = .bottomLeading
+            map.ornaments.options.attributionButton.margins = CGPoint(x: 104, y: inset + 10)
+            applyPartner(tracking.partner, map: map)
+            updateMapFocus(on: map)
+        }
+        if !tracking.hasLocalFix && tracking.viewport?.fix == nil {
+            marker?.remove()
+            marker = nil
+        }
+        if sharing && !tracking.sharing && !localTracking { finishLocationRequest() }
         sharing = tracking.sharing
         if !sharing { stopBatteryMonitoring() }
-        let request = Int(tracking.permissionRequest)
-        if request != permissionRequest {
-            permissionRequest = request
-            if sharing && isActive && !isDemo && locationRequest == .idle {
-                if locationManager.authorizationStatus == .notDetermined {
-                    locationRequest = .permission
-                    locationManager.requestWhenInUseAuthorization()
-                } else if locationManager.authorizationStatus == .denied || locationManager.authorizationStatus == .restricted {
-                    showLocationMessage("Разреши доступ к геопозиции в настройках iOS.")
-                }
-            }
+        if isActive && !isDemo && locateRequest != Int(tracking.locateRequest) {
+            locateRequest = Int(tracking.locateRequest)
+            if view is MapView { locateTapped() }
+            else { showLocationMessage("Карта недоступна") }
         }
         startSharedTrackingIfNeeded()
     }
@@ -231,7 +336,9 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     }
 
     func gestureManager(_ gestureManager: GestureManager, didBegin gestureType: GestureType) {
-        guard gestureType != .singleTap, let route = drawnRoute, route.following else { return }
+        guard gestureType != .singleTap else { return }
+        tracking?.viewport?.explored()
+        guard let route = drawnRoute, route.following else { return }
         needsRouteCamera = false
         wasFollowingRoute = false
         route.onExplore?()
@@ -242,7 +349,10 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if let map = viewIfLoaded as? MapView { updateRouteCamera(on: map) }
+        if let map = viewIfLoaded as? MapView {
+            updateRouteCamera(on: map)
+            updateMapFocus(on: map)
+        }
     }
 
     private func startSharedTrackingIfNeeded() {
@@ -266,73 +376,55 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         }
     }
 
-    func applyPartner(_ point: PartnerMapPoint?, focusRequest: Int) {
-        let shouldFocus = focusRequest != lastPartnerFocus
-        lastPartnerFocus = focusRequest
-        guard isActive, !isDemo, let point, let map = view as? MapView else {
+    private func updateMapFocus(on map: MapView) {
+        guard isActive, !isDemo, let tracking, let focus = tracking.focus, focus !== lastFocus,
+              map.bounds.height > 0, map.bounds.width > 0 else { return }
+        lastFocus = focus
+        let height = map.bounds.height
+        let padding = UIEdgeInsets(top: min(height * 0.28, map.safeAreaInsets.top + 130), left: 64,
+                                   bottom: min(height * 0.46, CGFloat(tracking.bottomInsetDp) + map.safeAreaInsets.bottom + 86),
+                                   right: 64)
+        var target = CameraOptions(center: coordinate(focus.center), padding: padding,
+                                   zoom: max(map.mapboxMap.cameraState.zoom, 15), bearing: 0, pitch: 0)
+        if let other = focus.other, let fitted = try? map.mapboxMap.camera(
+            for: [coordinate(focus.center), coordinate(other)],
+            camera: CameraOptions(padding: padding, bearing: 0, pitch: 0),
+            coordinatesPadding: .zero, maxZoom: 16, offset: nil
+        ) {
+            target = fitted
+        }
+        if UIAccessibility.isReduceMotionEnabled || !map.mapboxMap.isStyleLoaded {
+            map.mapboxMap.setCamera(to: target)
+        } else {
+            map.camera.fly(to: target, duration: 0.75)
+        }
+    }
+
+    private func applyPartner(_ point: PartnerMapPoint?, map: MapView) {
+        guard isActive, !isDemo, let point else {
             partnerMarker?.remove()
             partnerMarker = nil
             return
         }
+        partnerPin.apply(name: point.name, avatarURL: point.avatarUrl, pink: accentHex == "E52352",
+                         dark: isDark, details: point.details)
         let coordinate = CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
-        let lines = [point.name, point.details.activity, point.details.lowBattery].compactMap { $0 }
-        let labelText = NSMutableAttributedString(string: lines.joined(separator: "\n"))
-        if let battery = point.details.lowBattery, let range = labelText.string.range(of: battery, options: .backwards) {
-            labelText.addAttribute(.foregroundColor, value: UIColor.systemRed, range: NSRange(range, in: labelText.string))
-        }
-        partnerLabel.attributedText = labelText
-        partnerLabel.accessibilityLabel = "Метка партнёра: " + lines.joined(separator: ", ")
         if let partnerMarker {
             partnerMarker.annotatedFeature = .geometry(Point(coordinate))
         } else {
-            partnerLabel.frame = CGRect(x: 0, y: 0, width: 124, height: 62)
-            partnerLabel.font = .preferredFont(forTextStyle: .caption1)
-            partnerLabel.textAlignment = .center
-            partnerLabel.numberOfLines = 3
-            partnerLabel.textColor = .label
-            partnerLabel.backgroundColor = .secondarySystemBackground
-            partnerLabel.layer.cornerRadius = 12
-            partnerLabel.clipsToBounds = true
-            let annotation = ViewAnnotation(coordinate: coordinate, view: partnerLabel)
+            let annotation = ViewAnnotation(coordinate: coordinate, view: partnerPin)
             annotation.allowOverlap = true
-            annotation.variableAnchors = [ViewAnnotationAnchorConfig(anchor: .bottom, offsetY: 28)]
+            annotation.variableAnchors = [ViewAnnotationAnchorConfig(anchor: .bottom, offsetY: -6)]
             map.viewAnnotations.add(annotation)
             partnerMarker = annotation
         }
-        if shouldFocus {
-            let target = CameraOptions(center: coordinate, zoom: max(map.mapboxMap.cameraState.zoom, 15))
-            if UIAccessibility.isReduceMotionEnabled { map.mapboxMap.setCamera(to: target) }
-            else { map.camera.fly(to: target, duration: 0.95) }
-        }
     }
-    private var markerName = "Я"
-    private var photoURL: String?
-    private var photoTask: URLSessionDataTask?
-    private let markerAvatar = UIImageView(frame: CGRect(x: 40, y: 0, width: 44, height: 44))
-    private let markerInitial = UILabel(frame: CGRect(x: 40, y: 0, width: 44, height: 44))
-    private let markerTime = UILabel(frame: CGRect(x: 0, y: 47, width: 124, height: 20))
-    private let markerBattery = UILabel(frame: CGRect(x: 0, y: 70, width: 124, height: 20))
 
     func applyProfile(name: String, avatarURL: String?) {
-        markerName = name
-        updateMarkerDetails()
-        markerInitial.text = name.first.map { String($0).uppercased() } ?? "Я"
-        guard photoURL != avatarURL else { return }
-        photoURL = avatarURL
-        photoTask?.cancel()
-        markerAvatar.image = nil
-        markerInitial.isHidden = false
-        guard let avatarURL, let url = URL(string: avatarURL), url.scheme == "https" else { return }
-        photoTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let data, let image = UIImage(data: data) else { return }
-            DispatchQueue.main.async {
-                guard let self, self.photoURL == avatarURL else { return }
-                self.markerAvatar.image = image
-                self.markerInitial.isHidden = true
-            }
-        }
-        photoTask?.resume()
+        ownPin.apply(name: name, avatarURL: avatarURL, pink: accentHex == "E52352", dark: isDark,
+                     details: tracking?.ownDetails)
     }
+
     private lazy var locationManager: CLLocationManager = {
         let manager = CLLocationManager()
         manager.desiredAccuracy = kCLLocationAccuracyBest
@@ -341,7 +433,6 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     }()
     private var locationRequest = LocationRequest.idle
     private var fixTimeout: Timer?
-    private weak var locateButton: UIButton?
 
     override func loadView() {
         guard
@@ -370,7 +461,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         let map = MapView(frame: .zero, mapInitOptions: MapInitOptions(mapStyle: mapStyle, cameraOptions: camera))
         map.overrideUserInterfaceStyle = isDark ? .dark : .light
         map.gestures.delegate = self
-        // Mapbox adds these margins to the safe area; the tab bar occupies 82 points.
+        // The dashboard replaces this initial safe-area offset once Compose measures it.
         let ornamentMargins = CGPoint(x: 8, y: 90)
         map.ornaments.options.logo.position = .bottomLeading
         map.ornaments.options.logo.margins = ornamentMargins
@@ -379,7 +470,6 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         map.ornaments.options.scaleBar.visibility = .hidden
         map.ornaments.options.compass.visibility = .hidden
         view = map
-        addLocateButton(to: map)
         applyVisibility(to: map)
     }
 
@@ -414,14 +504,11 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         if modeChanged {
             // The URI stays the same, so the SDK applies the incremental style configuration.
             map.mapboxMap.mapStyle = mapStyle
-            locateButton?.layer.borderColor = UIColor.separator.resolvedColor(with: map.traitCollection).cgColor
         }
-        locateButton?.setImage(locatePointerImage(), for: .normal)
     }
 
     private func applyVisibility(to view: UIView) {
         // Keep the MapView attached so tab switches do not recreate or reset its camera.
-        locateButton?.isHidden = isDemo || tracking?.routePreview == true
         view.isHidden = !isActive
         view.isUserInteractionEnabled = isActive
         view.accessibilityElementsHidden = !isActive
@@ -452,94 +539,12 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         if locationRequest != .permission { finishLocationRequest() }
     }
 
-    private func addLocateButton(to map: MapView) {
-        let button = UIButton(type: .system)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.setImage(locatePointerImage(), for: .normal)
-        button.backgroundColor = .systemBackground
-        button.layer.cornerRadius = 18
-        button.layer.cornerCurve = .continuous
-        button.layer.borderWidth = 1
-        button.layer.borderColor = UIColor.separator.resolvedColor(with: map.traitCollection).cgColor
-        button.accessibilityLabel = "Моё местоположение"
-        button.addTarget(self, action: #selector(locateTapped), for: .touchUpInside)
-        map.addSubview(button)
-        NSLayoutConstraint.activate([
-            button.trailingAnchor.constraint(equalTo: map.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            button.bottomAnchor.constraint(equalTo: map.safeAreaLayoutGuide.bottomAnchor, constant: -144),
-            button.widthAnchor.constraint(equalToConstant: 48),
-            button.heightAnchor.constraint(equalToConstant: 48),
-        ])
-        locateButton = button
-    }
-
-    private func locatePointerImage() -> UIImage {
-        let rgb = UInt32(accentHex, radix: 16) ?? 0x2352E5
-        let red = CGFloat((rgb >> 16) & 0xFF) / 255
-        let green = CGFloat((rgb >> 8) & 0xFF) / 255
-        let blue = CGFloat(rgb & 0xFF) / 255
-
-        func tone(_ neutral: CGFloat, _ amount: CGFloat) -> CGColor {
-            UIColor(
-                red: red + (neutral - red) * amount,
-                green: green + (neutral - green) * amount,
-                blue: blue + (neutral - blue) * amount,
-                alpha: 1
-            ).cgColor
-        }
-
-        let colors = [
-            tone(1, 0.67),
-            tone(1, isDark ? 0.30 : 0.10),
-            tone(0, isDark ? 0.04 : 0.25),
-        ]
-
-        // Match the tab bar's tonal highlights without relying on a system glyph.
-        return UIGraphicsImageRenderer(size: CGSize(width: 26, height: 26)).image { output in
-            let context = output.cgContext
-            context.scaleBy(x: 26.0 / 24.0, y: 26.0 / 24.0)
-            let pointer = UIBezierPath()
-            pointer.move(to: CGPoint(x: 19.1, y: 3.1))
-            pointer.addCurve(to: CGPoint(x: 20.9, y: 4.9),
-                             controlPoint1: CGPoint(x: 20.3, y: 2.6), controlPoint2: CGPoint(x: 21.4, y: 3.7))
-            pointer.addLine(to: CGPoint(x: 14.5, y: 20.1))
-            pointer.addCurve(to: CGPoint(x: 11.9, y: 20.0),
-                             controlPoint1: CGPoint(x: 14.0, y: 21.3), controlPoint2: CGPoint(x: 12.3, y: 21.2))
-            pointer.addLine(to: CGPoint(x: 9.8, y: 14.2))
-            pointer.addLine(to: CGPoint(x: 4.0, y: 12.1))
-            pointer.addCurve(to: CGPoint(x: 3.9, y: 9.5),
-                             controlPoint1: CGPoint(x: 2.8, y: 11.7), controlPoint2: CGPoint(x: 2.7, y: 10.0))
-            pointer.close()
-
-            guard let gradient = CGGradient(
-                colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: colors as CFArray,
-                locations: [0, 0.50, 1]
-            ) else { return }
-            context.saveGState()
-            pointer.addClip()
-            context.drawLinearGradient(
-                gradient, start: CGPoint(x: 3, y: 4), end: CGPoint(x: 19, y: 23),
-                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-            )
-            context.restoreGState()
-
-            // The dark rim keeps the brightest highlight legible on a light button.
-            if !isDark {
-                context.setStrokeColor(tone(0, 0.25))
-                pointer.lineWidth = 0.75
-                pointer.stroke()
-            }
-        }.withRenderingMode(.alwaysOriginal)
-    }
-
-    @objc private func locateTapped() {
+    private func locateTapped() {
         guard isActive, !isDemo, locationRequest == .idle || locationRequest == .tracking else { return }
         let manager = locationManager
         switch manager.authorizationStatus {
         case .notDetermined:
             locationRequest = .permission
-            locateButton?.isEnabled = false
             manager.requestWhenInUseAuthorization()
         case .authorizedWhenInUse, .authorizedAlways:
             requestFix(using: manager)
@@ -551,8 +556,8 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     }
 
     private func requestFix(using manager: CLLocationManager) {
+        localTracking = true
         locationRequest = .fix
-        locateButton?.isEnabled = false
         fixTimeout?.invalidate()
         fixTimeout = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
             guard let self, self.locationRequest == .fix else { return }
@@ -567,12 +572,13 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             locationManager.stopUpdatingLocation()
         }
         locationRequest = .idle
+        localTracking = false
+        tracking?.viewport?.resetLocation()
         marker?.remove()
         marker = nil
         stopBatteryMonitoring()
         fixTimeout?.invalidate()
         fixTimeout = nil
-        locateButton?.isEnabled = true
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -599,12 +605,11 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard isActive, !isDemo, UIApplication.shared.applicationState == .active,
               locationRequest == .fix || locationRequest == .tracking else { return }
-        let recenter = locationRequest == .fix
         guard
             let map = viewIfLoaded as? MapView,
             let fix = locations.last(where: {
                 $0.horizontalAccuracy >= 0 &&
-                    abs($0.timestamp.timeIntervalSinceNow) <= 30 &&
+                    (-30...5).contains($0.timestamp.timeIntervalSinceNow) &&
                     CLLocationCoordinate2DIsValid($0.coordinate)
             })
         else {
@@ -612,80 +617,26 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         }
         fixTimeout?.invalidate()
         fixTimeout = nil
-        locateButton?.isEnabled = true
         locationRequest = .tracking
-        updateMarker(on: map, fix: fix)
-        if sharing {
-            let level = UIDevice.current.batteryLevel
-            tracking?.publish(sample: MapLocationSample(
-                latitude: fix.coordinate.latitude,
-                longitude: fix.coordinate.longitude,
-                accuracyMeters: fix.horizontalAccuracy,
-                capturedAtMillis: Int64(fix.timestamp.timeIntervalSince1970 * 1000),
-                speedMetersPerSecond: fix.speed,
-                batteryPercent: level >= 0 ? Int32((level * 100).rounded()) : -1
-            ))
-        }
-        guard recenter else { return }
-        let target = CameraOptions(
-            center: fix.coordinate,
-            zoom: max(map.mapboxMap.cameraState.zoom, 15)
-        )
-        if UIAccessibility.isReduceMotionEnabled {
-            map.mapboxMap.setCamera(to: target)
-        } else {
-            map.camera.fly(to: target, duration: 1.15)
-        }
-    }
-
-    private func updateMarker(on map: MapView, fix: CLLocation) {
         if let marker {
             marker.annotatedFeature = .geometry(Point(fix.coordinate))
         } else {
-            let view = UIView(frame: CGRect(x: 0, y: 0, width: 124, height: 90))
-            view.isUserInteractionEnabled = false
-            markerInitial.text = markerName.first.map { String($0).uppercased() } ?? "Я"
-            markerInitial.font = .preferredFont(forTextStyle: .headline)
-            markerInitial.textAlignment = .center
-            markerInitial.backgroundColor = .secondarySystemBackground
-            markerInitial.layer.cornerRadius = 14
-            markerInitial.layer.cornerCurve = .continuous
-            markerInitial.clipsToBounds = true
-            markerAvatar.contentMode = .scaleAspectFill
-            markerAvatar.layer.cornerRadius = 14
-            markerAvatar.layer.cornerCurve = .continuous
-            markerAvatar.clipsToBounds = true
-            markerTime.font = .preferredFont(forTextStyle: .caption2)
-            markerTime.textAlignment = .center
-            markerTime.backgroundColor = .secondarySystemBackground
-            markerTime.layer.cornerRadius = 9
-            markerTime.clipsToBounds = true
-            markerBattery.font = .preferredFont(forTextStyle: .caption2)
-            markerBattery.textAlignment = .center
-            markerBattery.textColor = .systemRed
-            markerBattery.backgroundColor = .secondarySystemBackground
-            markerBattery.layer.cornerRadius = 9
-            markerBattery.clipsToBounds = true
-            view.addSubview(markerInitial)
-            view.addSubview(markerAvatar)
-            view.addSubview(markerTime)
-            view.addSubview(markerBattery)
-            let annotation = ViewAnnotation(coordinate: fix.coordinate, view: view)
+            let annotation = ViewAnnotation(coordinate: fix.coordinate, view: ownPin)
             annotation.allowOverlap = true
+            annotation.variableAnchors = [ViewAnnotationAnchorConfig(anchor: .top, offsetY: 6)]
             map.viewAnnotations.add(annotation)
             marker = annotation
         }
-        updateMarkerDetails()
-    }
-
-    private func updateMarkerDetails() {
-        markerTime.text = ownDetails?.activity ?? markerName
-        markerBattery.text = ownDetails?.lowBattery
-        markerBattery.isHidden = ownDetails?.lowBattery == nil
+        let level = sharing ? UIDevice.current.batteryLevel : -1
+        tracking?.publish(sample: MapLocationSample(
+            latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude,
+            accuracyMeters: fix.horizontalAccuracy, capturedAtMillis: Int64(fix.timestamp.timeIntervalSince1970 * 1000),
+            speedMetersPerSecond: fix.speed, batteryPercent: level >= 0 ? Int32((level * 100).rounded()) : -1
+        ))
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        guard locationRequest == .fix else { return }
+        guard locationRequest == .fix, (error as? CLError)?.code != .locationUnknown else { return }
         finishLocationRequest()
         let denied = (error as? CLError)?.code == .denied
         showLocationMessage(denied
@@ -694,10 +645,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     }
 
     private func showLocationMessage(_ message: String) {
-        guard isActive, viewIfLoaded?.window != nil, presentedViewController == nil else { return }
-        let alert = UIAlertController(title: "Моё местоположение", message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Понятно", style: .default))
-        present(alert, animated: true)
+        tracking?.viewport?.unavailable(message: message)
     }
 }
 
@@ -747,7 +695,6 @@ struct TogetherScreen: UIViewControllerRepresentable {
                 guard let map = controller as? TogetherMapViewController else { return }
                 map.apply(mode: mode, visibility: visibility, accentHex: accentHex)
                 map.applyProfile(name: name, avatarURL: avatarURL)
-                map.applyPartner(tracking.partner, focusRequest: Int(tracking.focusRequest))
                 map.applyTracking(tracking)
             },
             readSession: TogetherSession.read,

@@ -14,34 +14,28 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import together.account.accentGradient
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.location.LocationListenerCompat
@@ -90,8 +84,6 @@ import com.mapbox.maps.viewannotation.geometry
 import com.mapbox.maps.viewannotation.viewAnnotationOptions
 import kotlinx.coroutines.delay
 import together.ui.SquircleShape
-import together.ui.Avatar
-import together.ui.AvatarShape
 import together.ui.rememberAvatar
 import together.account.MapLocationSample
 import together.account.MapPointDetails
@@ -103,9 +95,20 @@ private fun hasLocationPermission(context: Context): Boolean =
     context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
         context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-private fun MapView.centerOnLocation(point: Point) {
-    val zoom = maxOf(mapboxMap.cameraState.zoom, 15.0)
-    val target = CameraOptions.Builder().center(point).zoom(zoom).build()
+private fun MapView.focusPeople(focus: together.account.MapFocus, bottomMargin: Float) {
+    val density = resources.displayMetrics.density
+    val padding = EdgeInsets(
+        minOf(height * .28, 180.0 * density), 64.0 * density,
+        minOf(height * .46, bottomMargin + 86.0 * density), 64.0 * density,
+    )
+    val point = focus.center.mapPoint()
+    val other = focus.other
+    val target = if (other != null) {
+        mapboxMap.cameraForCoordinates(listOf(point, other.mapPoint()),
+            CameraOptions.Builder().padding(padding).bearing(0.0).pitch(0.0).build(),
+            EdgeInsets(0.0, 0.0, 0.0, 0.0), 16.0, null)
+    } else CameraOptions.Builder().center(point).zoom(maxOf(mapboxMap.cameraState.zoom, 15.0))
+        .padding(padding).bearing(0.0).pitch(0.0).build()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()) {
         mapboxMap.setCamera(target)
     } else {
@@ -121,6 +124,9 @@ internal fun AndroidMap(
     val context = LocalContext.current
     val token = context.getString(R.string.mapbox_public_token)
     if (token.isBlank()) {
+        LaunchedEffect(tracking.locateRequest) {
+            if (tracking.viewport?.locating == true) tracking.viewport.unavailable("Карта недоступна")
+        }
         if (active) Box(modifier.windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
             Surface { Text("Для карты не задан токен Mapbox", Modifier.padding(16.dp)) }
         }
@@ -130,32 +136,30 @@ internal fun AndroidMap(
     val owner = LocalLifecycleOwner.current
     val isActive by rememberUpdatedState(active && !demo)
     val sendSample by rememberUpdatedState(tracking::publish)
-    val sharing by rememberUpdatedState(tracking.sharing)
     val partner = tracking.partner
-    val focusRequest = tracking.focusRequest
+    val viewport = tracking.viewport
     var styleDark by remember { mutableStateOf(dark) }
     var view by remember { mutableStateOf<MapView?>(null) }
     var permitted by remember { mutableStateOf(hasLocationPermission(context)) }
     var foreground by remember { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
-    var awaitingFix by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    var position by remember { mutableStateOf<Point?>(null) }
-    var permissionRequest by remember { mutableIntStateOf(0) }
-    val shape = RoundedCornerShape(18.dp)
+    var awaitingFix by remember(viewport) { mutableStateOf(false) }
+    var localTracking by remember(viewport) { mutableStateOf(false) }
+    var locateRequest by remember(viewport) { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val insets = WindowInsets.safeDrawing
     val guiding = tracking.route?.guiding == true
     val panelMargin = (tracking.route?.panelHeightDp ?: 0.0).dp + 24.dp
-    val attributionLeftMargin = with(density) { 75.dp.toPx() }
+    val attributionLeftMargin = with(density) { if (tracking.routePreview) 75.dp.toPx() else 104.dp.toPx() }
     val bottomMargin = (insets.getBottom(density) + with(density) {
         when {
             guiding -> maxOf(170.dp, panelMargin)
             tracking.routePreview && tracking.pointSelection == null -> maxOf(210.dp, panelMargin)
+            !tracking.routePreview -> tracking.bottomInsetDp.dp + 10.dp
             else -> 90.dp
         }.roundToPx()
     }).toFloat()
 
-    DisposableEffect(owner, context) {
+    DisposableEffect(owner, context, viewport) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
@@ -164,7 +168,7 @@ internal fun AndroidMap(
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     foreground = false
-                    position = null
+                    if (!awaitingFix) viewport?.resetLocation()
                 }
                 else -> Unit
             }
@@ -176,19 +180,30 @@ internal fun AndroidMap(
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         permitted = hasLocationPermission(context)
         if (!isActive) return@rememberLauncherForActivityResult
-        if (permitted) awaitingFix = true
-        else notice = "Разреши доступ к геопозиции в настройках телефона"
+        if (permitted) {
+            localTracking = true
+            awaitingFix = true
+        } else {
+            awaitingFix = false
+            viewport?.unavailable("Разреши доступ к геопозиции в настройках телефона.")
+        }
     }
-    LaunchedEffect(tracking.permissionRequest, active, foreground) {
-        if (active && foreground && !demo && tracking.permissionRequest != permissionRequest) {
-            permissionRequest = tracking.permissionRequest
+    LaunchedEffect(tracking.locateRequest, active, foreground) {
+        if (active && foreground && !demo && tracking.locateRequest != locateRequest) {
+            locateRequest = tracking.locateRequest
             permitted = hasLocationPermission(context)
-            if (!permitted) permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            if (!permitted) {
+                permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            } else {
+                localTracking = true
+                awaitingFix = true
+            }
         }
     }
 
-    DisposableEffect(context, active, foreground, permitted, demo, tracking.sharing, tracking.routePreview) {
-        if (!active || !foreground || !permitted || demo || tracking.routePreview) return@DisposableEffect onDispose {}
+    val track = active && foreground && permitted && !demo && !tracking.routePreview && (localTracking || tracking.sharing)
+    DisposableEffect(context, track, viewport) {
+        if (!track) return@DisposableEffect onDispose {}
         val manager = context.getSystemService(LocationManager::class.java)
         val battery = context.getSystemService(BatteryManager::class.java)
         var previous: Location? = null
@@ -201,14 +216,8 @@ internal fun AndroidMap(
                 return@LocationListenerCompat
             }
             previous = fix
-            val point = Point.fromLngLat(fix.longitude, fix.latitude)
-            position = point
-            if (awaitingFix) {
-                view?.centerOnLocation(point)
-                awaitingFix = false
-                notice = null
-            }
-            if (sharing) sendSample(MapLocationSample(
+            awaitingFix = false
+            sendSample(MapLocationSample(
                 fix.latitude, fix.longitude, fix.accuracy.toDouble(), fix.time,
                 if (fix.hasSpeed()) fix.speed.toDouble() else -1.0,
                 battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1,
@@ -228,18 +237,19 @@ internal fun AndroidMap(
         }
         onDispose { manager?.removeUpdates(listener) }
     }
-    LaunchedEffect(active) {
+    LaunchedEffect(active, track, viewport) {
         if (!active) {
             awaitingFix = false
-            notice = null
-            position = null
+            localTracking = false
         }
+        if (!active || (!track && !awaitingFix && viewport?.locating == false)) viewport?.resetLocation()
     }
     LaunchedEffect(awaitingFix, foreground, active) {
         if (awaitingFix && foreground && active) {
             delay(12_000)
             awaitingFix = false
-            notice = "Не удалось определить местоположение. Проверь, включена ли геолокация, и попробуй ещё раз."
+            localTracking = false
+            viewport?.unavailable("Не удалось определить местоположение. Проверь, включена ли геолокация, и попробуй ещё раз.")
         }
     }
 
@@ -276,8 +286,9 @@ internal fun AndroidMap(
             update = {
                 it.logo.marginBottom = bottomMargin
                 it.attribution.marginBottom = bottomMargin
-                it.attribution.position = Gravity.BOTTOM or (if (guiding) Gravity.START else Gravity.END)
-                it.attribution.marginLeft = if (guiding) attributionLeftMargin else 0f
+                val leading = guiding || !tracking.routePreview
+                it.attribution.position = Gravity.BOTTOM or (if (leading) Gravity.START else Gravity.END)
+                it.attribution.marginLeft = if (leading) attributionLeftMargin else 0f
                 it.visibility = if (active) View.VISIBLE else View.INVISIBLE
                 it.importantForAccessibility = if (active) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -311,67 +322,29 @@ internal fun AndroidMap(
         }
         val route = tracking.route
         if (active && map != null && route != null) DrawPickupRoute(map, route, dark)
-        val point = position
-        if (active && foreground && permitted && !demo && map != null && point != null) {
+        val point = viewport?.fix?.let { Point.fromLngLat(it.longitude, it.latitude) }
+        if (track && map != null && point != null) {
             MapLocationMarker(map, point, name, avatar, own = true, details = tracking.ownDetails)
         }
         if (active && foreground && !demo && map != null && partner != null) {
             val coordinate = Point.fromLngLat(partner.longitude, partner.latitude)
             MapLocationMarker(map, coordinate, partner.name, rememberAvatar(partner.avatarUrl), own = false, details = partner.details)
         }
-        LaunchedEffect(focusRequest) {
-            if (focusRequest > 0 && partner != null) {
-                map?.centerOnLocation(Point.fromLngLat(partner.longitude, partner.latitude))
+        LaunchedEffect(map, tracking.focus) {
+            val command = tracking.focus ?: return@LaunchedEffect
+            if (isActive) map?.doOnLayout {
+                if (isActive && viewport?.focus === command) map.focusPeople(command, bottomMargin)
             }
         }
-
-        if (active && !demo && !tracking.routePreview) Column(
-            modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(end = 16.dp, start = 16.dp, bottom = 132.dp).widthIn(max = 280.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            notice?.let {
-                Surface(
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    shape = shape,
-                    color = MaterialTheme.colorScheme.surface,
-                ) { Text(it, Modifier.padding(12.dp)) }
+        DisposableEffect(map, viewport) {
+            if (map == null || viewport == null) return@DisposableEffect onDispose {}
+            val listener = object : OnMoveListener {
+                override fun onMoveBegin(detector: MoveGestureDetector) = viewport.explored()
+                override fun onMove(detector: MoveGestureDetector) = false
+                override fun onMoveEnd(detector: MoveGestureDetector) = Unit
             }
-            Surface(
-                onClick = {
-                    notice = null
-                    permitted = hasLocationPermission(context)
-                    if (!permitted) {
-                        permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                    } else {
-                        val point = position
-                        if (point != null) {
-                            view?.centerOnLocation(point)
-                        } else {
-                            awaitingFix = true
-                        }
-                    }
-                },
-                enabled = !awaitingFix,
-                modifier = Modifier.size(48.dp).semantics {
-                    contentDescription = "Моё местоположение"
-                    role = Role.Button
-                    if (awaitingFix) stateDescription = "Ищу местоположение"
-                },
-                shape = SquircleShape(18.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .32f)),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 2.dp,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (awaitingFix) {
-                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                    } else {
-                        LocateGlyph(MaterialTheme.colorScheme.primary, dark)
-                    }
-                }
-            }
+            map.gestures.addOnMoveListener(listener)
+            onDispose { map.gestures.removeOnMoveListener(listener) }
         }
     }
 }
@@ -529,7 +502,7 @@ private fun MapLocationMarker(
     val currentName by rememberUpdatedState(name)
     val currentAvatar by rememberUpdatedState(avatar)
     val currentDetails by rememberUpdatedState(details)
-    val anchorOffset = with(LocalDensity.current) { 22.dp.toPx().toDouble() }
+    val anchorOffset = with(LocalDensity.current) { 6.dp.toPx().toDouble() }
     val marker = remember(map, parent) {
         ComposeView(map.context).apply {
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
@@ -548,7 +521,7 @@ private fun MapLocationMarker(
             allowOverlapWithPuck(true)
             annotationAnchor {
                 anchor(if (own) ViewAnnotationAnchor.TOP else ViewAnnotationAnchor.BOTTOM)
-                if (own) offsetY(anchorOffset)
+                offsetY(if (own) anchorOffset else -anchorOffset)
             }
         })
         onDispose {
@@ -563,62 +536,30 @@ private fun MapLocationMarker(
 
 @Composable
 private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, own: Boolean, details: MapPointDetails?) {
-    Column(
-        modifier = Modifier.width(124.dp).semantics {
-            contentDescription = if (own) "Моя метка на карте" else "Метка партнёра: $name"
+    val colors = MaterialTheme.colorScheme
+    val pink = (colors.primary == Appearance.PinkLight.accent) == own
+    val pointColor = if (pink) Color(0xFFE52364) else Color(0xFF255EED)
+    val caption = if (own) "Я" else name
+    Box(
+        Modifier.size(116.dp, 85.dp).clearAndSetSemantics {
+            contentDescription = listOfNotNull(caption, details?.activity, details?.lowBattery).joinToString(", ")
         },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        Surface(
-            shape = AvatarShape,
-            border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
-            shadowElevation = 2.dp,
-        ) { Avatar(name, avatar, Modifier.size(44.dp)) }
-        Surface(shape = SquircleShape(9.dp), shadowElevation = 2.dp) {
-            val label = if (own) details?.activity ?: name else name
-            Text(label, Modifier.padding(horizontal = 5.dp, vertical = 2.dp), maxLines = 1,
+        Surface(Modifier.offset(y = if (own) 9.dp else 24.dp).size(52.dp),
+            shape = SquircleShape(23.dp), shadowElevation = 4.dp) {
+            Box(Modifier.padding(3.dp).clip(SquircleShape(20.dp)).background(accentGradient(pink)), Alignment.Center) {
+                if (avatar != null) Image(avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Text(name.trim().take(1).uppercase().ifEmpty { "Я" }, color = Color.White,
+                    style = MaterialTheme.typography.titleLarge)
+            }
+        }
+        Surface(Modifier.offset(y = if (own) 64.dp else 0.dp), shape = SquircleShape(9.dp), shadowElevation = 2.dp) {
+            Text(caption, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelSmall)
+                style = MaterialTheme.typography.labelMedium)
         }
-        if (!own) details?.activity?.let { label ->
-            Surface(shape = SquircleShape(9.dp), shadowElevation = 2.dp) {
-                Text(label, Modifier.padding(horizontal = 5.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
-            }
-        }
-        details?.lowBattery?.let { battery ->
-            Surface(shape = SquircleShape(9.dp), shadowElevation = 2.dp) {
-                Text(battery, Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-            }
-        }
-    }
-}
-
-@Composable
-private fun LocateGlyph(accent: Color, dark: Boolean) {
-    Canvas(Modifier.size(26.dp)) {
-        fun x(value: Float) = size.width * value / 24f
-        fun y(value: Float) = size.height * value / 24f
-        val arrow = Path().apply {
-            moveTo(x(19.1f), y(3.1f))
-            cubicTo(x(20.3f), y(2.6f), x(21.4f), y(3.7f), x(20.9f), y(4.9f))
-            lineTo(x(14.5f), y(20.1f))
-            cubicTo(x(14.0f), y(21.3f), x(12.3f), y(21.2f), x(11.9f), y(20.0f))
-            lineTo(x(9.8f), y(14.2f))
-            lineTo(x(4.0f), y(12.1f))
-            cubicTo(x(2.8f), y(11.7f), x(2.7f), y(10.0f), x(3.9f), y(9.5f))
-            close()
-        }
-        drawPath(
-            arrow,
-            Brush.linearGradient(
-                .0f to lerp(accent, Color.White, .67f),
-                .50f to lerp(accent, Color.White, if (dark) .30f else .10f),
-                1f to lerp(accent, Color.Black, if (dark) .04f else .25f),
-                start = Offset(x(3f), y(4f)),
-                end = Offset(x(19f), y(23f)),
-            ),
-        )
+        Box(Modifier.offset(y = if (own) 0.dp else 73.dp).size(12.dp)
+            .background(colors.surface, CircleShape).padding(2.dp).background(pointColor, CircleShape))
     }
 }

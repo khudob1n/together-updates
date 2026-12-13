@@ -74,6 +74,10 @@ import together.account.rememberPairPresence
 import together.account.statusLabel
 import together.account.text
 import together.account.MapTracking
+import together.account.MapStatus
+import together.account.MapPanel
+import together.chat.PickupPoint
+import together.chat.formatChatTime
 import together.account.SharedTask
 import together.account.TaskAssignee
 import together.account.TaskChecklistItem
@@ -156,6 +160,7 @@ private val LocalPalette = staticCompositionLocalOf { Palette(Appearance.BlueLig
 internal val ControlShape = SquircleShape(18.dp)
 internal val CardShape = SquircleShape(24.dp)
 private data class TaskCompletion(val id: Long, val revision: Int)
+private data class ActiveRoute(val pickup: ChatRequest.Pickup, val message: ChatMessage? = null)
 private data class DemoTaskRepeat(val id: Long, val completionRevision: Int)
 
 @Composable
@@ -322,7 +327,7 @@ internal fun TogetherApp(
                     (account.pair?.get("partner") as? JsonObject)?.text("name")?.takeIf(String::isNotBlank) ?: "Партнёр"
                 ScreenBackHandler(enabled = editingTask && !taskSaving) { taskEditor = null }
                 val chatComposer = remember(ideasAccountKey, chatPair) { ChatComposer() }
-                var pickupRoute by remember(chatComposer) { mutableStateOf<ChatMessage?>(null) }
+                var pickupRoute by remember(chatComposer) { mutableStateOf<ActiveRoute?>(null) }
                 var minimized by remember(pickupRoute) { mutableStateOf(false) }
                 var pickupPointPicker by remember(chatComposer) { mutableStateOf<PickupPointPicker?>(null) }
                 val scope = rememberCoroutineScope()
@@ -377,14 +382,18 @@ internal fun TogetherApp(
                     val accentHex = if (appearance.pink) "E52352" else "2352E5"
                     val mapOverlay = (pickupRoute != null && !minimized) || pickupPointPicker != null
                     val mapVisible = tab == Tab.Map && !demoMode && !mapOverlay
-                    val incomingTrip = pickupRoute?.mine == false && chatPair != null
+                    val incomingTrip = pickupRoute?.message?.mine == false && chatPair != null
                     var sharingTrip by remember(pickupRoute) { mutableStateOf(false) }
-                    val sharingMap = mapVisible && !incomingTrip
+                    val sharingMap = mapVisible && pickupRoute == null
                     val mapStore = rememberMapPartner(
                         account, active = mapVisible || incomingTrip, sendLocation = sharingMap || sharingTrip,
                     )
                     val partner = mapStore.data
-                    var focusRequest by remember { mutableIntStateOf(0) }
+                    val viewport = mapStore.viewport
+                    var mapInset by remember { mutableStateOf(232.dp) }
+                    LaunchedEffect(mapVisible, viewport, partner.point != null) {
+                        if (mapVisible) viewport.initial(partner.point)
+                    }
                     var focusPartner by remember(chatPair) { mutableStateOf(false) }
                     val showPartner = {
                         tab = Tab.Map
@@ -395,15 +404,14 @@ internal fun TogetherApp(
                         if (!focusPartner) return@LaunchedEffect
                         if (mapVisible) {
                             mapStore.refresh()
-                            if (mapStore.data.point != null) focusRequest++
+                            mapStore.data.point?.takeIf { it.valid() }?.let { viewport.center(it.coordinate()) }
                         }
                         focusPartner = false
                     }
                     val tracking = MapTracking(
                         partner.point, partner.ownDetails,
-                        sharing = sharingMap && partner.sharing && !mapStore.changingSharing,
-                        permissionRequest = mapStore.permissionRequest,
-                        focusRequest = focusRequest,
+                        sharing = sharingMap && partner.sharing && !mapStore.changingSharing && partner.status != MapStatus.Offline,
+                        viewport = viewport, bottomInsetDp = mapInset.value.toDouble(),
                         onLocation = mapStore::offer,
                     )
                     mapContent(Modifier.matchParentSize(), appearance.dark, mapActive && !mapOverlay, accentHex, demoMode,
@@ -598,8 +606,8 @@ internal fun TogetherApp(
                                     pickupTrips = sharedChat?.pickupTrips.orEmpty(),
                                     openPickupRoute = { message ->
                                         when {
-                                            pickupRoute == null -> pickupRoute = message
-                                            pickupRoute?.id == message.id -> minimized = false
+                                            pickupRoute == null -> (message.request as? ChatRequest.Pickup)?.let { pickupRoute = ActiveRoute(it, message) }
+                                            pickupRoute?.message?.id == message.id -> minimized = false
                                             else -> scope.launch { snackbar.showSnackbar("Сначала завершите текущую поездку") }
                                         }
                                     },
@@ -700,41 +708,23 @@ internal fun TogetherApp(
                             ) { tab = it }
                         }
                     }
-                    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(bottom = 94.dp))
-                    if (mapVisible && (partner.pairId != null || partner.status != null)) {
-                        Column(
-                            Modifier.align(Alignment.BottomStart).windowInsetsPadding(WindowInsets.safeDrawing)
-                                .padding(start = 16.dp, end = 80.dp, bottom = 132.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            if (partner.point != null) {
-                                FilledTonalButton(onClick = { focusRequest++ }, shape = SquircleShape(16.dp)) {
-                                    Text("К партнёру")
+                    if (mapVisible && !keyboard) {
+                        MapPanel(
+                            store = mapStore, account = account, appearance = appearance, photo = partnerPhoto,
+                            tabBarSpace = tabBarSpace, tripActive = minimized, sharingTrip = sharingTrip,
+                            onInset = { mapInset = it }, openChat = { tab = Tab.Chat },
+                            openRoute = { point ->
+                                if (pickupRoute == null && point.valid()) {
+                                    pickupRoute = ActiveRoute(ChatRequest.Pickup(
+                                        point.name, PickupPoint(point.latitude, point.longitude),
+                                        "Геопозиция на ${formatChatTime(point.capturedAt)}. Точка прибытия не меняется.",
+                                    ))
                                 }
-                            } else if (partner.status != null) {
-                                Surface(shape = SquircleShape(12.dp)) {
-                                    Text(partner.status.orEmpty(), Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                        style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-                            partner.pairId?.let { pairId ->
-                                FilledTonalButton(
-                                    onClick = {
-                                        scope.launch {
-                                            if (!mapStore.changeSharing(pairId, !partner.sharing)) {
-                                                snackbar.showSnackbar("Не удалось изменить доступ к геопозиции")
-                                            }
-                                        }
-                                    },
-                                    enabled = !mapStore.changingSharing,
-                                    shape = SquircleShape(16.dp),
-                                ) {
-                                    Text(if (partner.sharing) "Скрыть геопозицию" else "Делиться геопозицией")
-                                }
-                            }
-                        }
+                            },
+                        )
                     }
+                    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(bottom = if (mapVisible) mapInset + 66.dp else 94.dp))
                     if (!mapOverlay) Box(
                         Modifier.fillMaxWidth()
                             .onSizeChanged { headerHeight = it.height }
@@ -861,16 +851,16 @@ internal fun TogetherApp(
                             }
                         }
                     }
-                    pickupRoute?.let { message ->
-                        val pickup = message.request as ChatRequest.Pickup
-                        val navigation = remember(message.id) { createPickupNavigation() }
-                        val shareTrip: (() -> PickupTripReporter)? = if (message.mine || chatPair == null) null else ({
+                    pickupRoute?.let { trip ->
+                        val message = trip.message
+                        val navigation = remember(trip) { createPickupNavigation() }
+                        val shareTrip: (() -> PickupTripReporter)? = if (message == null || message.mine || chatPair == null) null else ({
                             PickupTripReporter(
                                 scope, chatPair, message.id, content.chat?.pickupTrips?.get(message.id)?.id, content::publishPickup,
                             )
                         })
                         PickupRouteScreen(
-                            pickup, navigation, shareTrip, appearance.dark,
+                            trip.pickup, navigation, shareTrip, appearance.dark,
                             minimized = minimized,
                             onMinimized = { minimized = it },
                             onSharingChanged = { sharingTrip = it },
@@ -880,7 +870,7 @@ internal fun TogetherApp(
                         ) { modifier, route ->
                             mapContent(
                                 modifier, appearance.dark, true, accentHex, false, displayName, avatar,
-                                MapTracking(null, null, false, 0, 0, {}, routePreview = true, route = route),
+                                MapTracking(routePreview = true, route = route),
                             )
                         }
                     }
@@ -888,7 +878,7 @@ internal fun TogetherApp(
                         PickupPointPickerScreen(picker, appearance.dark) { modifier, selection ->
                             mapContent(
                                 modifier, appearance.dark, true, accentHex, false, displayName, avatar,
-                                MapTracking(null, null, false, 0, 0, {}, routePreview = true, pointSelection = selection),
+                                MapTracking(routePreview = true, pointSelection = selection),
                             )
                         }
                     }

@@ -547,7 +547,7 @@ private fun arrivalLabel(eta: Instant): String {
     return "${time.hour}:${time.minute.toString().padStart(2, '0')}"
 }
 
-private fun distanceLabel(meters: Double): String {
+internal fun distanceLabel(meters: Double): String {
     if (meters < 1_000) return "${meters.roundToInt()} м"
     val tenths = (meters / 100).roundToInt()
     return if (tenths % 10 == 0) "${tenths / 10} км" else "${tenths / 10},${tenths % 10} км"
