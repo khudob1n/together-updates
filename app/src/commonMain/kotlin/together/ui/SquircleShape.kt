@@ -35,7 +35,15 @@ data class SquircleShape(val cornerRadius: Dp) : Shape {
             .coerceAtMost(size.minDimension / 2f)
         if (radius == 0f) return Outline.Rectangle(Rect(0f, 0f, width, height))
 
-        val path = Path().apply {
+        return Outline.Generic(path(width, height, radius))
+    }
+
+    companion object {
+        private const val CORNER_SEGMENTS = 32
+
+        // Symbols use the same curve as Compose surfaces, in their own 48-unit coordinate space.
+        internal fun path(width: Float, height: Float, corner: Float) = Path().apply {
+            val radius = corner.coerceIn(0f, minOf(width, height) / 2f)
             moveTo(radius, 0f)
             lineTo(width - radius, 0f)
             for ((x, y) in quarterCurve) {
@@ -55,14 +63,9 @@ data class SquircleShape(val cornerRadius: Dp) : Shape {
             }
             close()
         }
-        return Outline.Generic(path)
-    }
-
-    private companion object {
-        const val CORNER_SEGMENTS = 32
 
         // Sample one quadrant of x⁴ + y⁴ = 1, then rotate it for each corner.
-        val quarterCurve = (1..CORNER_SEGMENTS).map { step ->
+        private val quarterCurve = (1..CORNER_SEGMENTS).map { step ->
             if (step == CORNER_SEGMENTS) {
                 1f to 0f
             } else {

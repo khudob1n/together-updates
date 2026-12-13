@@ -18,9 +18,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.roundToInt
 import together.account.Account
-import together.account.AccountSettings
+import together.account.ProfileScreen
 import together.account.AccountSignIn
-import together.account.PairSettings
 import together.account.pendingInvitation
 
 import androidx.compose.animation.core.Spring
@@ -28,10 +27,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
@@ -62,13 +58,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.Dp
 import kotlin.math.abs
 import together.ui.SquircleShape
 import together.ui.Avatar
 import together.ui.rememberAvatar
 import together.ui.Symbol
 import together.ui.TogetherSymbol
+import together.ui.labelColor
 import together.ui.togetherTypography
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -111,15 +107,17 @@ import together.chat.PickupPointPickerScreen
 import together.chat.chatNowMillis
 import together.chat.rememberChatDiskCache
 
-private enum class Appearance(val key: String, val accent: Color, val dark: Boolean) {
+internal enum class Appearance(val key: String, val accent: Color, val dark: Boolean) {
     BlueLight("blue-light", Color(0xFF2352E5), false),
     BlueDark("blue-dark", Color(0xFF2352E5), true),
     PinkLight("pink-light", Color(0xFFE52352), false),
-    PinkDark("pink-dark", Color(0xFFE52352), true),
+    PinkDark("pink-dark", Color(0xFFE52352), true);
+
+    val pink get() = this == PinkLight || this == PinkDark
 }
 
 private data class Palette(val appearance: Appearance) {
-    private val pink = appearance == Appearance.PinkLight || appearance == Appearance.PinkDark
+    private val pink = appearance.pink
     val background = when {
         appearance.dark -> if (pink) Color(0xFF260E22) else Color(0xFF0C1430)
         pink -> Color(0xFFFFF5F8)
@@ -133,6 +131,8 @@ private data class Palette(val appearance: Appearance) {
     val ink = if (appearance.dark) Color(0xFFFCFBFF) else Color(0xFF171B31)
     val muted = lerp(ink, panel, if (appearance.dark) .26f else .32f)
     val border = lerp(panel, ink, if (appearance.dark) .12f else .085f)
+    val inactiveIcon = if (appearance.dark) Color(0xFFBDBFC6) else Color(0xFF83868F)
+    val inactiveLabel = if (appearance.dark) inactiveIcon else Color(0xFF70737C)
     val accentSurface = lerp(panel, appearance.accent, if (appearance.dark) .28f else .10f)
     val accentInk = when {
         appearance.dark -> lerp(appearance.accent, Color.White, .62f)
@@ -193,7 +193,7 @@ private enum class Tab(val title: String, val symbol: TogetherSymbol) {
     Profile("Профиль", TogetherSymbol.Profile),
     Ideas("Идеи", TogetherSymbol.Bulb),
     Map("Карта", TogetherSymbol.Pin),
-    Tasks("Задачи", TogetherSymbol.Document),
+    Tasks("Задачи", TogetherSymbol.Tasks),
     Chat("Чат", TogetherSymbol.Chat),
 }
 
@@ -205,8 +205,6 @@ internal fun TogetherApp(
     createPickupNavigation: () -> PickupNavigation,
     initialAppearance: String = "blue-light",
     onAppearanceChanged: (String) -> Unit = {},
-    profileName: String? = null,
-    onProfileNameChanged: ((String) -> Unit)? = null,
     profileExtras: @Composable () -> Unit = {},
     openTelegram: (suspend (String) -> String?)? = null,
     overlay: @Composable () -> Unit = {},
@@ -230,8 +228,8 @@ internal fun TogetherApp(
     var demoAppearance by remember(demoMode) { mutableStateOf(savedAppearance) }
     val appearance = if (demoMode) demoAppearance else savedAppearance
     val palette = remember(appearance) { Palette(appearance) }
-    var name by remember(demoMode) { mutableStateOf(if (demoMode) "Демо" else "Анна") }
-    val displayName = if (demoMode) name else profileName ?: name
+    var demoName by remember(demoMode) { mutableStateOf("Демо") }
+    val displayName = if (demoMode) demoName else account.name?.takeIf(String::isNotBlank) ?: "Я"
     val avatar = rememberAvatar(account.avatarUrl.takeUnless { demoMode })
     val messages = remember(demoMode, account.signedInEmail) {
         mutableStateListOf<ChatMessage>().apply {
@@ -245,7 +243,7 @@ internal fun TogetherApp(
             if (demoMode) {
                 val now = chatNowMillis()
                 add(SharedTask(1, TaskDraft("Подтвердить место встречи"), "Саша", now,
-                    done = true, completedBy = name, completedAt = now))
+                    done = true, completedBy = displayName, completedAt = now))
                 add(SharedTask(2, TaskDraft("Собрать корзину для пикника", dueAt = now + 3_600_000,
                     assignee = TaskAssignee.Me), "Саша", now))
                 add(SharedTask(3, TaskDraft("Купить фрукты", dueAt = now + 86_400_000,
@@ -376,7 +374,7 @@ internal fun TogetherApp(
                 }
                 Box(Modifier.fillMaxSize()) {
                     // Keep the native map mounted so its camera and loaded tiles survive tab changes.
-                    val accentHex = if (appearance.key.startsWith("pink")) "E52352" else "2352E5"
+                    val accentHex = if (appearance.pink) "E52352" else "2352E5"
                     val mapOverlay = (pickupRoute != null && !minimized) || pickupPointPicker != null
                     val mapVisible = tab == Tab.Map && !demoMode && !mapOverlay
                     val incomingTrip = pickupRoute?.mine == false && chatPair != null
@@ -559,11 +557,14 @@ internal fun TogetherApp(
                                         bottomSpace = bottomSpace,
                                         border = BorderStroke(1.dp, palette.border),
                                     )
-                                    Tab.Profile -> Profile(displayName, avatar, topSpace, bottomSpace, save = {
-                                        if (!demoMode && onProfileNameChanged != null) onProfileNameChanged(it) else name = it
-                                    }, extras = {
-                                        if (!demoMode) PairSettings(account)
-                                        AppearanceMenu(appearance) { chosen ->
+                                    Tab.Profile -> ProfileScreen(
+                                        account = account, name = displayName, photo = avatar,
+                                        partner = chatPartner, partnerName = chatPartner?.name ?: taskPartner,
+                                        partnerPhoto = partnerPhoto, openChat = { tab = Tab.Chat },
+                                        demoMode = demoMode, onDemoName = { demoName = it },
+                                        onExitDemo = { demoMode = false },
+                                        topSpace = topSpace, bottomSpace = bottomSpace,
+                                        appearance = appearance, onSelect = { chosen ->
                                             if (chosen != appearance) {
                                                 if (demoMode) {
                                                     demoAppearance = chosen
@@ -572,18 +573,9 @@ internal fun TogetherApp(
                                                     onAppearanceChanged(chosen.key)
                                                 }
                                             }
-                                        }
-                                        if (demoMode) {
-                                            ProfileSection("Демо-режим") {
-                                                FilledTonalButton(onClick = { demoMode = false }, shape = ControlShape) {
-                                                    Text("Выйти из демо")
-                                                }
-                                            }
-                                        } else {
-                                            AccountSettings(account)
-                                            profileExtras()
-                                        }
-                                    })
+                                        },
+                                        profileExtras = profileExtras,
+                                    )
                                     Tab.Map -> Unit
                                 }
                             }
@@ -908,71 +900,11 @@ internal fun TogetherApp(
 }
 
 @Composable
-private fun AppearanceMenu(current: Appearance, onSelect: (Appearance) -> Unit) {
-    val palette = LocalPalette.current
-    val chipColors = FilterChipDefaults.filterChipColors(
-        containerColor = palette.background,
-        labelColor = palette.muted,
-        selectedContainerColor = palette.accentSurface,
-        selectedLabelColor = palette.ink,
-    )
-    fun select(dark: Boolean, pink: Boolean) = onSelect(
-        when {
-            pink && dark -> Appearance.PinkDark
-            pink -> Appearance.PinkLight
-            dark -> Appearance.BlueDark
-            else -> Appearance.BlueLight
-        }
-    )
-    ProfileSection("Оформление") {
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(false to "Синий", true to "Розовый").forEach { (pink, label) ->
-                val selected = current.key.startsWith(if (pink) "pink" else "blue")
-                FilterChip(
-                    modifier = Modifier.weight(1f),
-                    selected = selected,
-                    onClick = { select(current.dark, pink) },
-                    label = {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(12.dp).background(
-                                if (pink) Appearance.PinkLight.accent else Appearance.BlueLight.accent,
-                                SquircleShape(5.dp),
-                            ))
-                            Text(label)
-                        }
-                    },
-                    shape = ControlShape,
-                    border = null,
-                    colors = chipColors,
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(false to "Светлая", true to "Тёмная").forEach { (dark, label) ->
-                FilterChip(
-                    modifier = Modifier.weight(1f),
-                    selected = current.dark == dark,
-                    onClick = { select(dark, current.key.startsWith("pink")) },
-                    label = { Text(label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
-                    shape = ControlShape,
-                    border = null,
-                    colors = chipColors,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun TogetherTabBar(selectedTab: Tab, chatUnread: Boolean, modifier: Modifier, onSelect: (Tab) -> Unit) {
-    TogetherTabs(Tab.entries, selectedTab, Tab::title, onSelect, modifier,
-        hasBadge = { it == Tab.Chat && chatUnread }) { tab, iconModifier ->
-        Symbol(tab.symbol, iconModifier)
-    }
+    TogetherTabs(
+        Tab.entries, selectedTab, Tab::title, Tab::symbol, onSelect, modifier,
+        hasBadge = { it == Tab.Chat && chatUnread },
+    )
 }
 
 @Composable
@@ -980,13 +912,13 @@ internal fun <T> TogetherTabs(
     tabs: List<T>,
     selectedTab: T,
     title: (T) -> String,
+    symbol: (T) -> TogetherSymbol,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     selectDuringDrag: Boolean = true,
     onSelectionSettled: ((T) -> Unit)? = null,
     hasBadge: (T) -> Boolean = { false },
-    icon: @Composable (T, Modifier) -> Unit,
 ) {
     val tabShape = SquircleShape(20.dp)
     val tabSpacing = 2.dp
@@ -1003,6 +935,8 @@ internal fun <T> TogetherTabs(
     )
     val indicatorIndex = draggedIndex ?: animatedIndex
     val highlightedIndex = draggedIndex?.roundToInt() ?: selectedIndex
+    val selectedInk = symbol(tabs[highlightedIndex]).labelColor(palette.appearance.dark)
+    val selectionFill = selectedInk.copy(alpha = if (palette.appearance.dark) .14f else .09f)
     if (onSelectionSettled != null) {
         val settled by rememberUpdatedState(onSelectionSettled)
         LaunchedEffect(selectedTab) {
@@ -1033,7 +967,7 @@ internal fun <T> TogetherTabs(
                         val pulse = 4f * arrival * (1f - arrival)
                         scaleY = 1f + .022f * pulse * pulse
                     }
-                    .background(palette.accentSurface, tabShape),
+                    .background(selectionFill, tabShape),
             )
             Row(
                 modifier = Modifier.fillMaxWidth().selectableGroup()
@@ -1089,21 +1023,21 @@ internal fun <T> TogetherTabs(
                                 if (unread) stateDescription = "Есть непрочитанные сообщения"
                             },
                     ) {
-                        icon(
-                            item, Modifier.align(Alignment.TopCenter).padding(top = 4.dp).size(34.dp)
+                        Symbol(
+                            symbol(item), Modifier.align(Alignment.TopCenter).padding(top = 4.dp).size(34.dp)
                                 .graphicsLayer {
                                     val progress = iconSelection.coerceIn(0f, 1f)
                                     scaleX = .87f + .13f * progress
                                     scaleY = scaleX
-                                    alpha = .78f + .22f * progress
                                 },
+                            if (highlighted) null else palette.inactiveIcon,
                         )
                         if (unread) {
                             Box(
                                 Modifier.align(Alignment.Center)
                                     .offset(x = 15.dp, y = (-21).dp)
-                                    .size(12.dp).background(palette.panel, CircleShape)
-                                    .padding(1.5.dp).background(Color(0xFFEF3154), CircleShape),
+                                    .size(12.dp).background(palette.panel, SquircleShape(6.dp))
+                                    .padding(1.5.dp).background(Color(0xFFEF3154), SquircleShape(4.5.dp)),
                             )
                         }
                         Text(
@@ -1111,7 +1045,7 @@ internal fun <T> TogetherTabs(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = 5.dp).clearAndSetSemantics {},
-                            color = lerp(palette.muted, palette.accentInk, iconSelection.coerceIn(0f, 1f)),
+                            color = if (highlighted) selectedInk else palette.inactiveLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (highlighted) FontWeight.ExtraBold else FontWeight.Medium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1144,71 +1078,5 @@ internal fun ProfileSection(
             }
             content()
         }
-    }
-}
-
-@Composable
-private fun Profile(
-    name: String,
-    avatar: ImageBitmap?,
-    topSpace: Dp,
-    bottomSpace: Dp,
-    save: (String) -> Unit,
-    extras: @Composable () -> Unit,
-) {
-    var editing by remember(name) { mutableStateOf(false) }
-    var draft by remember(name) { mutableStateOf(name) }
-    Column(
-        modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = topSpace, bottom = bottomSpace + 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ProfileSection(title = null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                ProvideTextStyle(MaterialTheme.typography.headlineSmall) {
-                    Avatar(name, avatar, Modifier.size(68.dp).clearAndSetSemantics {})
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        name, Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!editing) {
-                        FilledTonalButton(
-                            shape = ControlShape,
-                            onClick = {
-                                draft = name
-                                editing = true
-                            },
-                        ) { Text("Изменить имя") }
-                    }
-                }
-            }
-            if (editing) {
-                TextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Имя") },
-                    singleLine = true,
-                    shape = ControlShape,
-                    colors = filledInputColors(),
-                )
-                Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { editing = false }) { Text("Отмена") }
-                    Button(
-                        enabled = draft.isNotBlank() && draft.trim() != name,
-                        shape = ControlShape,
-                        onClick = { save(draft.trim()) },
-                    ) { Text("Сохранить") }
-                }
-            }
-        }
-        extras()
     }
 }

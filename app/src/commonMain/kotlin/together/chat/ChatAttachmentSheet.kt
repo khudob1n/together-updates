@@ -374,7 +374,7 @@ internal fun ChatAttachmentSheet(
                     }
                 }
                 TogetherTabs(
-                    AttachmentTab.entries, pendingTab ?: tab, AttachmentTab::title,
+                    AttachmentTab.entries, pendingTab ?: tab, AttachmentTab::title, AttachmentTab::symbol,
                     onSelect = { option ->
                         reviewing = false
                         error = null
@@ -387,9 +387,7 @@ internal fun ChatAttachmentSheet(
                     onSelectionSettled = { option ->
                         if (option == pendingTab) openTab(option)
                     },
-                ) { option, modifier ->
-                    Symbol(option.symbol, modifier)
-                }
+                )
             }
         }
     }

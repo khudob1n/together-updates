@@ -73,7 +73,7 @@ internal fun ChatPartner.statusLabel(): String {
     return when {
         elapsed < onlineForSeconds -> "Онлайн"
         age < 60 -> "В сети недавно"
-        age < 86_400 -> "Был в сети в ${formatChatTime(chatNowMillis() - age * 1_000)}"
+        age < 86_400 -> "В сети в ${formatChatTime(chatNowMillis() - age * 1_000)}"
         else -> "В сети ${age / 86_400} дн назад"
     }
 }

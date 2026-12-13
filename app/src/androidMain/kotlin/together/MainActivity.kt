@@ -18,20 +18,12 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -71,7 +63,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val store = remember { SessionStore(applicationContext) }
             val account = rememberAccount(store::read, store::write)
-            val accountScope = rememberCoroutineScope()
             LaunchedEffect(appearance.endsWith("-dark")) {
                 val transparent = android.graphics.Color.TRANSPARENT
                 val bars = if (appearance.endsWith("-dark")) SystemBarStyle.dark(transparent)
@@ -91,33 +82,13 @@ class MainActivity : ComponentActivity() {
                     appearance = chosen
                     preferences.edit().putString("style", chosen).apply()
                 },
-                profileName = account.name,
-                onProfileNameChanged = if (account.signedInEmail != null) {
-                    { name -> accountScope.launch { account.saveName(name) } }
-                } else null,
                 profileExtras = {
-                    ProfileSection("Обновления") {
-                        val versionName = remember { updates.versionName }
-                        versionName?.let {
-                            Text("Версия $it", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        FilledTonalButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { checkForUpdate() },
-                            enabled = updates.enabled && !checkingUpdate,
-                            shape = ControlShape,
-                        ) {
-                            Text(if (checkingUpdate) "Проверяем обновления…" else "Проверить обновления")
-                        }
-                        val status = if (updates.enabled) updateMessage else "Канал обновлений не настроен."
-                        status?.let {
-                            Text(
-                                it,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                    }
+                    together.account.ProfileUpdateRow(
+                        version = remember { updates.versionName },
+                        checking = checkingUpdate, enabled = updates.enabled,
+                        status = if (updates.enabled) updateMessage else "Канал обновлений не настроен.",
+                        onCheck = { checkForUpdate() },
+                    )
                 },
             ) {
                 readyUpdate?.let { apk ->

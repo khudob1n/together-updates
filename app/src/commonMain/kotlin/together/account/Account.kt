@@ -20,7 +20,12 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
-internal data class PairInvitation(val url: String, val code: String?, val codeExpiresAt: Instant?)
+internal data class PairInvitation(
+    val url: String,
+    val linkExpiresAt: Instant?,
+    val code: String?,
+    val codeExpiresAt: Instant?,
+)
 
 internal class TelegramRegistration(val suggestedName: String, val pollToken: String)
 
@@ -201,6 +206,7 @@ internal class Account(
         val reply = api.request("pair/invites", HttpMethod.Post, token)
         invitation = PairInvitation(
             url = requireNotNull(reply.text("url")),
+            linkExpiresAt = reply.text("expires_at")?.let { Instant.parse(it) },
             code = reply.text("code")?.takeIf(pairCodeFormat::matches),
             codeExpiresAt = reply.text("code_expires_at")?.let { Instant.parse(it) },
         )
@@ -284,8 +290,17 @@ internal class Account(
     }
 
     suspend fun reportPresence(): JsonObject {
+        val startedAtRevision = revision
         val pairId = pair?.text("id")
         val response = contentRequest { api.request("pair/presence", HttpMethod.Post, it) }
+        // A partner can accept an invitation or end the pair on another device.
+        // Reuse the presence heartbeat instead of polling pair/state from the profile.
+        if (!busy && startedAtRevision == revision && "partner" in response &&
+            (response["partner"] is JsonObject) != (pairId != null)
+        ) {
+            session?.let { loadPair(it, startedAtRevision) }
+            return response
+        }
         val current = pair?.takeIf { pairId != null && it.text("id") == pairId }
         val partner = current?.get("partner") as? JsonObject
         val photo = (response["partner"] as? JsonObject)?.get("avatar_url")

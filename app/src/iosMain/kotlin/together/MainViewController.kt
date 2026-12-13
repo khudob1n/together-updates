@@ -1,13 +1,11 @@
 package together
 
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitViewController
 import androidx.compose.ui.window.ComposeUIViewController
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.coroutines.launch
 import platform.UIKit.UIViewController
 import together.account.rememberAccount
 import together.account.MapTracking
@@ -27,7 +25,6 @@ fun MainViewController(
     createPickupNavigation: () -> PickupNavigation,
 ): UIViewController = ComposeUIViewController {
     val account = rememberAccount(readSession, writeSession)
-    val accountScope = rememberCoroutineScope()
     TogetherApp(
         account = account,
         chatMedia = remember(chatMedia) { IosChatMedia(chatMedia) },
@@ -52,9 +49,5 @@ fun MainViewController(
         createPickupNavigation = createPickupNavigation,
         initialAppearance = initialAppearance,
         onAppearanceChanged = onAppearanceChanged,
-        profileName = account.name,
-        onProfileNameChanged = if (account.signedInEmail != null) {
-            { name -> accountScope.launch { account.saveName(name) } }
-        } else null,
     )
 }

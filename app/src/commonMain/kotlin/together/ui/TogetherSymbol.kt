@@ -15,6 +15,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
@@ -25,12 +29,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 // Category art uses a 48-unit square. The parent control supplies its accessible name.
-internal enum class TogetherSymbol { Profile, Bulb, Pin, Document, Chat, Folder, Wallet, Gallery, Camera }
+internal enum class TogetherSymbol { Profile, Bulb, Pin, Tasks, Document, Chat, Folder, Wallet, Gallery, Camera }
+
+// Small labels need deeper shades than illuminated artwork on light panels.
+internal fun TogetherSymbol.labelColor(dark: Boolean): Color = when (this) {
+    TogetherSymbol.Profile -> if (dark) Color(0xFFD4B9FF) else Color(0xFF6436C9)
+    TogetherSymbol.Bulb, TogetherSymbol.Folder -> if (dark) Color(0xFFFFDA75) else Color(0xFF895000)
+    TogetherSymbol.Pin, TogetherSymbol.Camera -> if (dark) Color(0xFFFFACC0) else Color(0xFFBB1648)
+    TogetherSymbol.Tasks, TogetherSymbol.Document -> if (dark) Color(0xFF9CCCFF) else Color(0xFF1E50C5)
+    TogetherSymbol.Chat, TogetherSymbol.Wallet, TogetherSymbol.Gallery ->
+        if (dark) Color(0xFF73EAD7) else Color(0xFF006B60)
+}
 
 @Composable
-internal fun Symbol(symbol: TogetherSymbol, modifier: Modifier) {
+internal fun Symbol(symbol: TogetherSymbol, modifier: Modifier, monochrome: Color? = null) {
+    val detail = if (monochrome == null) Color.White else MaterialTheme.colorScheme.surface
     Spacer(modifier.drawWithCache {
-        val paint = symbol.painter()
+        val paint = symbol.painter(monochrome, detail)
         onDrawBehind {
             scale(size.width / 48f, size.height / 48f, Offset.Zero) { paint() }
         }
@@ -40,6 +55,9 @@ internal fun Symbol(symbol: TogetherSymbol, modifier: Modifier) {
 private fun rounded(left: Float, top: Float, right: Float, bottom: Float, radius: Float) =
     Path().apply { addRoundRect(RoundRect(Rect(left, top, right, bottom), CornerRadius(radius))) }
 
+private fun squircle(left: Float, top: Float, right: Float, bottom: Float, radius: Float) =
+    SquircleShape.path(right - left, bottom - top, radius).apply { translate(Offset(left, top)) }
+
 private fun tint(top: Long, bottom: Long) =
     Brush.verticalGradient(listOf(Color(top), Color(bottom)), startY = 3f, endY = 45f)
 
@@ -48,16 +66,21 @@ private fun glow(rgb: Long, x: Float, y: Float, radius: Float) = Brush.radialGra
     center = Offset(x, y), radius = radius,
 )
 
-private fun DrawScope.body(path: Path, fill: Brush, highlight: Brush) {
-    drawPath(path, fill)
-    clipPath(path) { drawRect(highlight, size = Size(48f, 48f)) }
-}
+private fun TogetherSymbol.painter(ink: Color?, detail: Color): DrawScope.() -> Unit {
+    val secondary = ink?.let { lerp(it, detail, .34f) }
+    fun DrawScope.body(path: Path, fill: Brush, highlight: Brush) {
+        if (ink != null) {
+            drawPath(path, ink)
+        } else {
+            drawPath(path, fill)
+            clipPath(path) { drawRect(highlight, size = Size(48f, 48f)) }
+        }
+    }
 
-private fun DrawScope.dash(x: Float, y: Float, width: Float, height: Float) {
-    drawRoundRect(Color.White, Offset(x, y), Size(width, height), CornerRadius(height / 2f))
-}
+    fun DrawScope.dash(x: Float, y: Float, width: Float, height: Float) {
+        drawRoundRect(detail, Offset(x, y), Size(width, height), CornerRadius(height / 2f))
+    }
 
-private fun TogetherSymbol.painter(): DrawScope.() -> Unit {
     when (this) {
         TogetherSymbol.Bulb -> {
             val glass = Path().apply { addOval(Rect(7f, 2.5f, 41f, 36.5f)) }
@@ -65,12 +88,32 @@ private fun TogetherSymbol.painter(): DrawScope.() -> Unit {
             val blush = glow(0xFFFFBCE2, 24f, 31.5f, 11f)
             val base = rounded(16.2f, 26f, 31.8f, 45.5f, 7.8f)
             return {
-                drawPath(base, Color(0xFFF5A400))
+                drawPath(base, secondary ?: Color(0xFFF5A400))
                 clipPath(glass) {
-                    drawRect(gold, size = Size(48f, 34.6f))
-                    drawRect(blush, size = Size(48f, 34.6f))
+                    if (ink != null) drawRect(ink, size = Size(48f, 34.6f))
+                    else {
+                        drawRect(gold, size = Size(48f, 34.6f))
+                        drawRect(blush, size = Size(48f, 34.6f))
+                    }
                 }
                 dash(19.7f, 28.5f, 8.6f, 6.1f)
+            }
+        }
+        TogetherSymbol.Tasks -> {
+            val board = squircle(6f, 6f, 42f, 45f, 15f)
+            val clip = squircle(15f, 2f, 33f, 12f, 5f)
+            val check = Path().apply {
+                moveTo(15f, 26f)
+                lineTo(21.3f, 32.5f)
+                lineTo(33.5f, 19.8f)
+            }
+            val azure = tint(0xFF168DFF, 0xFF3956F9)
+            val bloom = glow(0xFFACB0FF, 13f, 44f, 21f)
+            val stroke = Stroke(width = 4.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            return {
+                body(board, azure, bloom)
+                drawPath(clip, secondary ?: Color(0xFF91D8FF))
+                drawPath(check, detail, style = stroke)
             }
         }
         TogetherSymbol.Document -> {
@@ -99,7 +142,7 @@ private fun TogetherSymbol.painter(): DrawScope.() -> Unit {
             val lilac = glow(0xFFB7AFFF, 18f, 45f, 21f)
             return {
                 body(page, blue, lilac)
-                drawPath(fold, Color(0xFF7DC5FF))
+                drawPath(fold, secondary ?: Color(0xFF7DC5FF))
                 dash(16.5f, 28f, 15f, 3.2f)
                 dash(16.5f, 35f, 11.5f, 3.2f)
             }
@@ -118,7 +161,7 @@ private fun TogetherSymbol.painter(): DrawScope.() -> Unit {
             val peach = glow(0xFFFFC269, 16f, 36f, 18f)
             return {
                 body(drop, coral, peach)
-                drawCircle(Color.White, 7.4f, Offset(24f, 20f))
+                drawCircle(detail, 7.4f, Offset(24f, 20f))
             }
         }
         TogetherSymbol.Chat -> {
@@ -139,11 +182,11 @@ private fun TogetherSymbol.painter(): DrawScope.() -> Unit {
             val aqua = glow(0xFF80F5FF, 34f, 39f, 20f)
             return {
                 body(bubble, teal, aqua)
-                repeat(3) { drawCircle(Color.White, 2.7f, Offset(14.8f + 9.2f * it, 23f)) }
+                repeat(3) { drawCircle(detail, 2.7f, Offset(14.8f + 9.2f * it, 23f)) }
             }
         }
         TogetherSymbol.Profile -> {
-            val head = Path().apply { addOval(Rect(13f, 2.5f, 35f, 24.5f)) }
+            val head = squircle(13f, 2.5f, 35f, 24.5f, 11f)
             val shoulders = Path().apply {
                 moveTo(10f, 45f)
                 quadraticTo(3f, 45f, 5.5f, 37f)
@@ -175,7 +218,7 @@ private fun TogetherSymbol.painter(): DrawScope.() -> Unit {
             val yellow = tint(0xFFFFE34E, 0xFFFFAC00)
             val apricot = glow(0xFFFFE3B1, 13f, 41f, 20f)
             return {
-                drawPath(tab, Color(0xFFF99A03))
+                drawPath(tab, secondary ?: Color(0xFFF99A03))
                 dash(8f, 14f, 32f, 10f)
                 body(front, yellow, apricot)
             }
@@ -186,11 +229,11 @@ private fun TogetherSymbol.painter(): DrawScope.() -> Unit {
             val green = tint(0xFF4DD778, 0xFF15B58D)
             val lime = glow(0xFFCCFF87, 11f, 40f, 20f)
             return {
-                drawPath(back, Color(0xFF10946F))
+                drawPath(back, secondary ?: Color(0xFF10946F))
                 dash(9f, 9f, 27f, 6f)
                 body(front, green, lime)
                 dash(28f, 21f, 17f, 12f)
-                drawCircle(Color(0xFF11B282), 2.5f, Offset(34.5f, 27f))
+                drawCircle(ink ?: Color(0xFF11B282), 2.5f, Offset(34.5f, 27f))
             }
         }
         TogetherSymbol.Gallery -> {
@@ -211,8 +254,8 @@ private fun TogetherSymbol.painter(): DrawScope.() -> Unit {
             val meadows = tint(0xFF0ACC91, 0xFF2CD797)
             val sun = glow(0xFFF3FF81, 14f, 45f, 19f)
             return {
-                drawPath(frame, sky)
-                drawCircle(Color.White, 4.5f, Offset(15f, 15f))
+                if (secondary != null) drawPath(frame, secondary) else drawPath(frame, sky)
+                drawCircle(detail, 4.5f, Offset(15f, 15f))
                 clipPath(frame) { body(mountains, meadows, sun) }
             }
         }
@@ -222,11 +265,11 @@ private fun TogetherSymbol.painter(): DrawScope.() -> Unit {
             val pink = tint(0xFFFF5787, 0xFFFF6B40)
             val apricot = glow(0xFFFFC657, 14f, 41f, 23f)
             return {
-                drawPath(lens, pink)
+                if (ink != null) drawPath(lens, ink) else drawPath(lens, pink)
                 body(housing, pink, apricot)
-                drawCircle(Color.White, 10f, Offset(24f, 25.5f))
-                drawCircle(Color(0xFFFF7777), 5.6f, Offset(24f, 25.5f))
-                drawCircle(Color.White, 1.8f, Offset(37f, 17f))
+                drawCircle(detail, 10f, Offset(24f, 25.5f))
+                drawCircle(ink ?: Color(0xFFFF7777), 5.6f, Offset(24f, 25.5f))
+                drawCircle(detail, 1.8f, Offset(37f, 17f))
             }
         }
     }

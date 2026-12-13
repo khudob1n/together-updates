@@ -222,7 +222,7 @@ internal fun TasksScreen(
         }
         if (sections.isEmpty()) item {
             EmptyState(
-                TogetherSymbol.Document,
+                TogetherSymbol.Tasks,
                 if (tasks.isEmpty()) "Пока нет задач" else "Задач не найдено",
                 if (tasks.isEmpty()) "Нажмите «+», чтобы добавить первую" else "Попробуйте другой фильтр",
             )
@@ -771,7 +771,7 @@ internal fun TaskEditor(
         val selected = editor.day ?: Clock.System.now().toLocalDateTime(editor.zone).date
         val state = rememberDatePickerState(initialSelectedDateMillis = selected.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
             yearRange = 1900..2200)
-        TogetherDateModal("Дата задачи", TogetherSymbol.Document, state, { pickingDay = false }) {
+        TogetherDateModal("Дата задачи", TogetherSymbol.Tasks, state, { pickingDay = false }) {
             editor.day = it.localDateTime(TimeZone.UTC).date
             pickingDay = false
         }
@@ -781,7 +781,7 @@ internal fun TaskEditor(
             is24Hour = true)
         val dismiss = { pickingTime = false }
         TogetherModal(
-            "Время задачи", TogetherSymbol.Document, dismiss, bodyPadding = 0.dp,
+            "Время задачи", TogetherSymbol.Tasks, dismiss, bodyPadding = 0.dp,
             actions = {
                 ModalButton("Отмена", dismiss, Modifier.weight(1f), secondary = true)
                 ModalButton("Выбрать", {
@@ -797,7 +797,7 @@ internal fun TaskEditor(
     if (confirmingDelete) {
         val dismiss = { confirmingDelete = false }
         TogetherModal(
-            "Удалить задачу?", TogetherSymbol.Document, dismiss, destructive = true, dismissEnabled = !saving,
+            "Удалить задачу?", TogetherSymbol.Tasks, dismiss, destructive = true, dismissEnabled = !saving,
             actions = {
                 ModalButton("Отмена", dismiss, Modifier.weight(1f), enabled = !saving, secondary = true)
                 ModalButton("Удалить", {
@@ -824,7 +824,7 @@ private fun <T> TaskSettingMenu(
     var open by remember { mutableStateOf(false) }
     TaskSetting(glyph, title, value, enabled, onClick = { open = true })
     if (open) {
-        TogetherModal(title, TogetherSymbol.Document, onDismiss = { open = false }) {
+        TogetherModal(title, TogetherSymbol.Tasks, onDismiss = { open = false }) {
             for ((option, label) in options) {
                 ModalButton(label, {
                     open = false
