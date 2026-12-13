@@ -76,6 +76,7 @@ import together.account.text
 import together.account.MapTracking
 import together.account.MapStatus
 import together.account.MapPanel
+import together.account.MapHomeSettings
 import together.chat.PickupPoint
 import together.chat.formatChatTime
 import together.account.SharedTask
@@ -391,8 +392,9 @@ internal fun TogetherApp(
                     val partner = mapStore.data
                     val viewport = mapStore.viewport
                     var mapInset by remember { mutableStateOf(232.dp) }
-                    LaunchedEffect(mapVisible, viewport, partner.point != null) {
-                        if (mapVisible) viewport.initial(partner.point)
+                    var homeSettings by remember(mapStore) { mutableStateOf(false) }
+                    LaunchedEffect(mapVisible, viewport, partner.point?.coordinate(), partner.point?.details?.stale) {
+                        viewport.updatePartner(partner.point.takeIf { mapVisible })
                     }
                     var focusPartner by remember(chatPair) { mutableStateOf(false) }
                     val showPartner = {
@@ -723,6 +725,23 @@ internal fun TogetherApp(
                             },
                         )
                     }
+                    if (homeSettings && mapVisible && partner.pairId != null) {
+                        val pairId = partner.pairId
+                        MapHomeSettings(mapStore, pairId, close = { homeSettings = false }) {
+                            homeSettings = false
+                            val initial = partner.home?.let { PickupPoint(it.latitude, it.longitude) }
+                                ?: viewport.fix?.let { PickupPoint(it.latitude, it.longitude) }
+                            pickupPointPicker = PickupPointPicker(initial, home = true) { selected ->
+                                pickupPointPicker = null
+                                if (selected == null) homeSettings = true
+                                else scope.launch {
+                                    val position = together.account.RouteCoordinate(selected.latitude, selected.longitude)
+                                    val saved = mapStore.saveHome(pairId, position)
+                                    snackbar.showSnackbar(if (saved) "Дом сохранён" else "Не удалось сохранить дом. Проверь подключение.")
+                                }
+                            }
+                        }
+                    }
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(bottom = if (mapVisible) mapInset + 66.dp else 94.dp))
                     if (!mapOverlay) Box(
@@ -779,7 +798,7 @@ internal fun TogetherApp(
                                         },
                                         maxLines = 2, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.fillMaxWidth()
-                                            .padding(horizontal = if (screen in listOf(Tab.Ideas, Tab.Tasks)) 76.dp else 0.dp)
+                                            .padding(horizontal = if (screen in listOf(Tab.Ideas, Tab.Tasks, Tab.Map)) 76.dp else 0.dp)
                                             .semantics { heading() },
                                         color = palette.ink,
                                         style = if (folderOpen || screen == Tab.Tasks && editingTask) MaterialTheme.typography.headlineSmall
@@ -787,6 +806,14 @@ internal fun TogetherApp(
                                         fontWeight = FontWeight.ExtraBold,
                                         textAlign = TextAlign.Center,
                                     )
+                                }
+                                if (screen == Tab.Map && mapVisible && partner.pairId != null) {
+                                    HeaderActionButton(
+                                        Modifier.align(Alignment.CenterEnd).windowInsetsPadding(
+                                            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+                                        ).padding(end = 16.dp),
+                                        HeaderGlyph.Home, "Мой дом", appearance.dark, enabled = !mapStore.savingSettings,
+                                    ) { homeSettings = true }
                                 }
                                 if (screen == Tab.Ideas && tab == Tab.Ideas) {
                                     val insideFolder = openIdeaFolder != null
@@ -878,7 +905,7 @@ internal fun TogetherApp(
                         PickupPointPickerScreen(picker, appearance.dark) { modifier, selection ->
                             mapContent(
                                 modifier, appearance.dark, true, accentHex, false, displayName, avatar,
-                                MapTracking(routePreview = true, pointSelection = selection),
+                                MapTracking(routePreview = true, pointSelection = selection, bottomInsetDp = selection.bottomInset),
                             )
                         }
                     }

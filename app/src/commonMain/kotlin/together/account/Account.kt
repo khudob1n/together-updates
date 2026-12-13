@@ -338,10 +338,22 @@ internal class Account(
         return snapshot.mapPartner()
     }
 
-    suspend fun setMapSharing(pairId: String, enabled: Boolean) {
+    suspend fun saveMapSettings(pairId: String, home: RouteCoordinate? = null, battery: Boolean? = null) {
+        contentRequest { token -> api.request("me/map-settings", HttpMethod.Patch, token, buildJsonObject {
+            put("pair_id", pairId)
+            if (battery != null) put("share_battery", battery)
+            else put("home", home?.let { buildJsonObject {
+                put("lat", it.latitude)
+                put("lon", it.longitude)
+            } } ?: kotlinx.serialization.json.JsonNull)
+        }) }
+    }
+
+    suspend fun setMapSharing(pairId: String, enabled: Boolean, battery: Boolean) {
         contentRequest { token -> api.request("me/location-sharing", HttpMethod.Patch, token, buildJsonObject {
             put("pair_id", pairId)
             put("enabled", enabled)
+            if (enabled) put("share_battery", battery)
         }) }
     }
 

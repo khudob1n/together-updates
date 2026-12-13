@@ -535,6 +535,56 @@ test('location activity uses an area across expired fixes and clears when sharin
   assert.equal((await location()).area_since, utc())
 })
 
+test('home stays depend on fresh fixes, home is private and battery sharing is revocable', { timeout: 5000 }, async t => {
+  const { api, login, advance, utc } = await fixture(t)
+  const owner = await login('home-owner@example.test')
+  const partner = await login('home-partner@example.test')
+  const { token } = await api('POST', '/pair/invites', undefined, owner)
+  const { pair_id } = await api('POST', '/pair/invites/accept', { token }, partner)
+  const settings = (data, status = 200) => api('PATCH', '/me/map-settings', { pair_id, ...data }, owner, status)
+  const state = user => api('GET', '/pair/state', undefined, user)
+  const location = async () => (await state(partner)).partner_location.location
+  const publish = (data = {}) => api('PUT', '/me/location', {
+    pair_id, lat: 45, lon: 39, accuracy_m: 5, captured_at: utc(), speed_mps: 0, battery_percent: 74, ...data
+  }, owner)
+  const home = { lat: 45.0002, lon: 39 }
+  await settings({ home: { lat: 95, lon: 39 } }, 400)
+  await settings({ pair_id: 'other', home }, 409)
+  await settings({ share_battery: true }, 403)
+  await settings({ home })
+  assert.deepEqual((await state(owner)).my_home, home)
+  assert.equal((await state(owner)).location_sharing, false)
+  assert.equal((await state(partner)).my_home, null)
+  await api('PATCH', '/me/location-sharing', { pair_id, enabled: true, share_battery: true }, owner)
+  const arrival = utc()
+  await publish()
+  assert.equal((await location()).home_since, arrival)
+  assert.equal((await location()).home_lat, undefined)
+  assert.equal((await location()).battery_percent, 74)
+  await settings({ share_battery: false })
+  assert.equal((await location()).battery_percent, undefined)
+  advance(5_000)
+  await publish({ battery_percent: 13 })
+  assert.equal((await location()).battery_percent, undefined)
+  assert.equal((await location()).home_since, arrival)
+  for (const point of [{ speed_mps: 14 }, { accuracy_m: 101 }, { lat: 45.004 }]) {
+    advance(2_000)
+    await publish(point)
+    assert.equal((await location()).home_since, undefined)
+    advance(2_000)
+    await publish()
+    assert.equal((await location()).home_since, utc())
+  }
+  advance(10_001)
+  await publish()
+  assert.equal((await location()).home_since, utc())
+  await settings({ home: null })
+  assert.equal((await location()).home_since, undefined)
+  await api('PATCH', '/me/location-sharing', { pair_id, enabled: false }, owner)
+  assert.equal((await state(owner)).share_battery, false)
+  assert.equal(await location(), undefined)
+})
+
 test('invite cancellation and expiry, competing acceptance, device session revocation', { timeout: 5000 }, async t => {
   const { address, api, login, connect, advance } = await fixture(t)
   const a = await login('a@example.test')

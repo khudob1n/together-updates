@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,16 +34,14 @@ import together.ui.*
 import kotlin.math.*
 import kotlin.time.Clock
 
-private fun PartnerMapPoint.summary(fix: MapLocationSample?): String {
-    val distance = fix?.takeIf { it.accuracyMeters in 0.0..100.0 && accuracy != null && accuracy <= 100 }?.let {
+private fun PartnerMapPoint.distanceTo(fix: MapLocationSample?): String? =
+    fix?.takeIf { it.accuracyMeters in 0.0..100.0 && accuracy != null && accuracy <= 100 }?.let {
         val lat = latitude * PI / 180
         val from = it.latitude * PI / 180
         val h = sin((lat - from) / 2).pow(2) + cos(from) * cos(lat) * sin((longitude - it.longitude) * PI / 360).pow(2)
         val meters = 12_742_000 * asin(sqrt(h.coerceIn(0.0, 1.0)))
         if (meters < 50) "Рядом" else distanceLabel(meters)
     }
-    return listOfNotNull(distance, details.activity, details.lowBattery).joinToString(" · ").ifEmpty { "На карте" }
-}
 
 @Composable
 internal fun BoxScope.MapPanel(
@@ -57,6 +56,7 @@ internal fun BoxScope.MapPanel(
     val density = LocalDensity.current
     val point = partner.point
     val fix = viewport.fix
+    val distance = point?.distanceTo(fix)
     var accessSheet by remember(partner.pairId) { mutableStateOf(false) }
     var pairing by remember { mutableStateOf(false) }
 
@@ -71,6 +71,18 @@ internal fun BoxScope.MapPanel(
         if (error != null && !accessSheet) {
             delay(7_000)
             viewport.dismissError()
+        }
+    }
+    if (viewport.followingPartner) {
+        Surface(onClick = viewport::explored, shape = ControlShape, shadowElevation = 2.dp,
+            color = colors.primary, contentColor = colors.onPrimary,
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 86.dp)
+                .heightIn(min = 44.dp).semantics { role = Role.Button }) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MapIcon(MapGlyph.Fit, colors.onPrimary, Modifier.size(18.dp))
+                Text("Метка в центре · Остановить", style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
     Column(
@@ -103,7 +115,7 @@ internal fun BoxScope.MapPanel(
         ) {
             Column {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val compact = maxWidth < 340.dp || density.fontScale > 1.15f
+                    val compact = maxWidth < 345.dp || density.fontScale > 1.1f
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val unpaired = partner.status == MapStatus.Unpaired
@@ -120,11 +132,17 @@ internal fun BoxScope.MapPanel(
                             MapStatus.Hidden -> "Не делится геопозицией"
                             MapStatus.Waiting -> "Ждём геопозицию"
                             MapStatus.Offline -> "Не удалось обновить карту"
-                            MapStatus.Ready -> point?.summary(fix).orEmpty()
+                            MapStatus.Ready -> listOfNotNull(distance, point?.details?.activity)
+                                .joinToString(" · ").ifEmpty { "На карте" }
                         }
                         val action = when {
-                            point != null -> Modifier.clickable(onClickLabel = "Показать партнёра на карте", role = Role.Button) {
-                                if (point.valid()) viewport.center(point.coordinate())
+                            point != null -> Modifier.semantics {
+                                contentDescription = "$title, $detail"
+                            }.clickable(onClickLabel = "Подробнее о геопозиции", role = Role.Button) {
+                                if (point.valid()) {
+                                    if (!viewport.followingPartner) viewport.center(point.coordinate())
+                                    viewport.showPartnerInfo()
+                                }
                             }
                             unpaired -> Modifier.clickable(role = Role.Button) { pairing = true }
                             else -> Modifier
@@ -139,8 +157,12 @@ internal fun BoxScope.MapPanel(
                                 else -> ProfilePortrait(partner.name, photo, !appearance.pink)
                             }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(title, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Text(title, Modifier.weight(1f, fill = false), fontWeight = FontWeight.ExtraBold,
+                                        style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    point?.details?.batteryPercent?.let { ChargeBadge(it, point.details.stale) }
+                                }
                                 Text(detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                                     maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
@@ -181,6 +203,7 @@ internal fun BoxScope.MapPanel(
                         !partner.sharing -> "Скрыта"
                         tripActive && !sharingTrip -> "На паузе"
                         !sharingTrip && fix == null -> "Нет сигнала"
+                        partner.ownDetails == null -> "Обновляем…"
                         else -> "Включена"
                     }
                     Row(
@@ -201,6 +224,7 @@ internal fun BoxScope.MapPanel(
             }
         }
     }
+    if (viewport.partnerInfo && point != null) PartnerInfoSheet(point, viewport, distance, photo, appearance, openChat)
     if (accessSheet && partner.pairId != null) {
         SharingSettings(store, partner.pairId, tripActive) { accessSheet = false }
     }
@@ -212,13 +236,33 @@ internal fun BoxScope.MapPanel(
 private fun SharingSettings(store: MapPartnerStore, pairId: String, tripActive: Boolean, close: () -> Unit) {
     val viewport = store.viewport
     val enabled = store.data.sharing
+    var includeBattery by remember(pairId) { mutableStateOf(store.data.shareBattery != false) }
+    val battery = if (enabled) store.data.shareBattery == true else includeBattery
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val busy = checking || store.changingSharing || (!enabled && viewport.locating)
-    TogetherSheet("Моя геопозиция", onDismiss = close, dismissEnabled = !store.changingSharing) {
+    val busy = checking || store.savingSettings || (!enabled && viewport.locating)
+    TogetherSheet("Моя геопозиция", onDismiss = close, dismissEnabled = !store.savingSettings) {
         ModalDescription(if (enabled) "Партнёр видит последнюю переданную точку до 15 минут. Если скрыть геопозицию, точка сразу исчезнет с общей карты."
-            else "Только партнёр увидит твою точку, скорость или время на месте и низкий заряд батареи. Точка обновляется, пока открыта карта, и видна до 15 минут.")
+            else "Партнёр увидит твою точку, скорость или время на месте. Если указан дом, будет виден статус «Дома». Точка обновляется, пока карта открыта, и видна до 15 минут.")
+        Row(Modifier.fillMaxWidth().clip(ControlShape).toggleable(battery, enabled = !busy, role = Role.Switch) { next ->
+            if (!enabled) includeBattery = next
+            else scope.launch {
+                error = null
+                if (!store.setBattery(pairId, next)) error = "Не удалось изменить показ заряда."
+            }
+        }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Показывать заряд", style = MaterialTheme.typography.titleSmall)
+                Text(when {
+                    enabled && store.data.shareBattery == null -> "Сейчас виден только при 20% и ниже"
+                    battery -> "Партнёр увидит процент заряда"
+                    else -> "Заряд скрыт"
+                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = battery, enabled = !busy, onCheckedChange = null)
+        }
         if (tripActive || !enabled) Text("Показ машины в поездке включается отдельно.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         (error ?: viewport.error)?.let {
@@ -242,7 +286,7 @@ private fun SharingSettings(store: MapPartnerStore, pairId: String, tripActive: 
                         return@launch
                     }
                 }
-                if (store.changeSharing(pairId, !enabled)) close()
+                if (store.changeSharing(pairId, !enabled, includeBattery)) close()
                 else error = "Не удалось изменить доступ. Проверь подключение и повтори."
             }
         }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
@@ -250,7 +294,7 @@ private fun SharingSettings(store: MapPartnerStore, pairId: String, tripActive: 
 }
 
 @Composable
-private fun MapButton(label: String, busy: Boolean = false, onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun MapButton(label: String, busy: Boolean = false, onClick: () -> Unit, content: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.size(50.dp).semantics {
@@ -312,7 +356,7 @@ private fun MapIcon(glyph: MapGlyph, tint: Color, modifier: Modifier) {
 }
 
 @Composable
-private fun LocateGlyph(accent: Color, dark: Boolean) {
+internal fun LocateGlyph(accent: Color, dark: Boolean) {
     Canvas(Modifier.size(26.dp)) {
         fun x(value: Float) = size.width * value / 24f
         fun y(value: Float) = size.height * value / 24f

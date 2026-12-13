@@ -16,6 +16,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
@@ -111,6 +115,8 @@ private fun MapView.focusPeople(focus: together.account.MapFocus, bottomMargin: 
         .padding(padding).bearing(0.0).pitch(0.0).build()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()) {
         mapboxMap.setCamera(target)
+    } else if (focus.trackingMove) {
+        mapboxMap.easeTo(target, mapAnimationOptions { duration(900L) })
     } else {
         mapboxMap.flyTo(target, mapAnimationOptions { duration(950L) })
     }
@@ -149,13 +155,13 @@ internal fun AndroidMap(
     val insets = WindowInsets.safeDrawing
     val guiding = tracking.route?.guiding == true
     val panelMargin = (tracking.route?.panelHeightDp ?: 0.0).dp + 24.dp
-    val attributionLeftMargin = with(density) { if (tracking.routePreview) 75.dp.toPx() else 104.dp.toPx() }
+    val attributionLeftMargin = with(density) { if (tracking.routePreview && tracking.pointSelection == null) 75.dp.toPx() else 104.dp.toPx() }
     val bottomMargin = (insets.getBottom(density) + with(density) {
         when {
             guiding -> maxOf(170.dp, panelMargin)
             tracking.routePreview && tracking.pointSelection == null -> maxOf(210.dp, panelMargin)
             !tracking.routePreview -> tracking.bottomInsetDp.dp + 10.dp
-            else -> 90.dp
+            else -> tracking.bottomInsetDp.dp
         }.roundToPx()
     }).toFloat()
 
@@ -202,7 +208,7 @@ internal fun AndroidMap(
     }
 
     val track = active && foreground && permitted && !demo && !tracking.routePreview && (localTracking || tracking.sharing)
-    DisposableEffect(context, track, viewport) {
+    DisposableEffect(context, track, viewport, tracking.sharing) {
         if (!track) return@DisposableEffect onDispose {}
         val manager = context.getSystemService(LocationManager::class.java)
         val battery = context.getSystemService(BatteryManager::class.java)
@@ -286,7 +292,7 @@ internal fun AndroidMap(
             update = {
                 it.logo.marginBottom = bottomMargin
                 it.attribution.marginBottom = bottomMargin
-                val leading = guiding || !tracking.routePreview
+                val leading = guiding || !tracking.routePreview || tracking.pointSelection != null
                 it.attribution.position = Gravity.BOTTOM or (if (leading) Gravity.START else Gravity.END)
                 it.attribution.marginLeft = if (leading) attributionLeftMargin else 0f
                 it.visibility = if (active) View.VISIBLE else View.INVISIBLE
@@ -303,12 +309,13 @@ internal fun AndroidMap(
         val selection = tracking.pointSelection
         DisposableEffect(map, selection) {
             if (map == null || selection == null) return@DisposableEffect onDispose {}
+            map.gestures.pitchEnabled = false
             map.mapboxMap.setCamera(
-                CameraOptions.Builder().center(selection.initial.mapPoint()).zoom(15.0).build()
+                CameraOptions.Builder().center(selection.initial.mapPoint()).zoom(selection.initialZoom).pitch(0.0).build()
             )
             val cameraChanges = map.mapboxMap.subscribeCameraChanged { event ->
                 val center = event.cameraState.center
-                selection.updateCenter(center.latitude(), center.longitude())
+                selection.updateCenter(center.latitude(), center.longitude(), event.cameraState.zoom)
             }
             val mapTap = OnMapClickListener { point ->
                 map.mapboxMap.setCamera(CameraOptions.Builder().center(point).build())
@@ -328,7 +335,8 @@ internal fun AndroidMap(
         }
         if (active && foreground && !demo && map != null && partner != null) {
             val coordinate = Point.fromLngLat(partner.longitude, partner.latitude)
-            MapLocationMarker(map, coordinate, partner.name, rememberAvatar(partner.avatarUrl), own = false, details = partner.details)
+            MapLocationMarker(map, coordinate, partner.name, rememberAvatar(partner.avatarUrl), own = false,
+                details = partner.details, onClick = viewport?.let { it::showPartnerInfo })
         }
         LaunchedEffect(map, tracking.focus) {
             val command = tracking.focus ?: return@LaunchedEffect
@@ -336,16 +344,7 @@ internal fun AndroidMap(
                 if (isActive && viewport?.focus === command) map.focusPeople(command, bottomMargin)
             }
         }
-        DisposableEffect(map, viewport) {
-            if (map == null || viewport == null) return@DisposableEffect onDispose {}
-            val listener = object : OnMoveListener {
-                override fun onMoveBegin(detector: MoveGestureDetector) = viewport.explored()
-                override fun onMove(detector: MoveGestureDetector) = false
-                override fun onMoveEnd(detector: MoveGestureDetector) = Unit
-            }
-            map.gestures.addOnMoveListener(listener)
-            onDispose { map.gestures.removeOnMoveListener(listener) }
-        }
+        if (map != null && viewport != null) ExploreGestures(map, viewport::explored)
     }
 }
 
@@ -433,33 +432,7 @@ private fun DrawPickupRoute(map: MapView, route: MapRoute, dark: Boolean) {
                 .withCircleColor(accent).withCircleStrokeColor(outline).withCircleStrokeWidth(2.5))
         }
     }
-    val explore by rememberUpdatedState(route.onExplore)
-    DisposableEffect(map, route.following) {
-        if (!route.following) return@DisposableEffect onDispose {}
-        val move = object : OnMoveListener {
-            override fun onMoveBegin(detector: MoveGestureDetector) { explore?.invoke() }
-            override fun onMove(detector: MoveGestureDetector) = false
-            override fun onMoveEnd(detector: MoveGestureDetector) = Unit
-        }
-        val scale = object : OnScaleListener {
-            override fun onScaleBegin(detector: StandardScaleGestureDetector) { explore?.invoke() }
-            override fun onScale(detector: StandardScaleGestureDetector) = Unit
-            override fun onScaleEnd(detector: StandardScaleGestureDetector) = Unit
-        }
-        val rotate = object : OnRotateListener {
-            override fun onRotateBegin(detector: RotateGestureDetector) { explore?.invoke() }
-            override fun onRotate(detector: RotateGestureDetector) = Unit
-            override fun onRotateEnd(detector: RotateGestureDetector) = Unit
-        }
-        map.gestures.addOnMoveListener(move)
-        map.gestures.addOnScaleListener(scale)
-        map.gestures.addOnRotateListener(rotate)
-        onDispose {
-            map.gestures.removeOnMoveListener(move)
-            map.gestures.removeOnScaleListener(scale)
-            map.gestures.removeOnRotateListener(rotate)
-        }
-    }
+    if (route.following) ExploreGestures(map, route.onExplore)
 
     val followedPoint = route.origin.takeIf { route.following }
     LaunchedEffect(map, route.destination, route.path, route.guiding, followedPoint, route.bearing, route.panelHeightDp) {
@@ -492,24 +465,56 @@ private fun DrawPickupRoute(map: MapView, route: MapRoute, dark: Boolean) {
     }
 }
 
+@Composable
+private fun ExploreGestures(map: MapView, onExplore: (() -> Unit)?) {
+    val explore by rememberUpdatedState(onExplore)
+    DisposableEffect(map) {
+        val move = object : OnMoveListener {
+            override fun onMoveBegin(detector: MoveGestureDetector) { explore?.invoke() }
+            override fun onMove(detector: MoveGestureDetector) = false
+            override fun onMoveEnd(detector: MoveGestureDetector) = Unit
+        }
+        val scale = object : OnScaleListener {
+            override fun onScaleBegin(detector: StandardScaleGestureDetector) { explore?.invoke() }
+            override fun onScale(detector: StandardScaleGestureDetector) = Unit
+            override fun onScaleEnd(detector: StandardScaleGestureDetector) = Unit
+        }
+        val rotate = object : OnRotateListener {
+            override fun onRotateBegin(detector: RotateGestureDetector) { explore?.invoke() }
+            override fun onRotate(detector: RotateGestureDetector) = Unit
+            override fun onRotateEnd(detector: RotateGestureDetector) = Unit
+        }
+        map.gestures.addOnMoveListener(move)
+        map.gestures.addOnScaleListener(scale)
+        map.gestures.addOnRotateListener(rotate)
+        onDispose {
+            map.gestures.removeOnMoveListener(move)
+            map.gestures.removeOnScaleListener(scale)
+            map.gestures.removeOnRotateListener(rotate)
+        }
+    }
+}
+
 private fun RouteCoordinate.mapPoint() = Point.fromLngLat(longitude, latitude)
 
 @Composable
 private fun MapLocationMarker(
     map: MapView, point: Point, name: String, avatar: ImageBitmap?, own: Boolean, details: MapPointDetails?,
+    onClick: (() -> Unit)? = null,
 ) {
     val parent = rememberCompositionContext()
     val currentName by rememberUpdatedState(name)
     val currentAvatar by rememberUpdatedState(avatar)
     val currentDetails by rememberUpdatedState(details)
     val anchorOffset = with(LocalDensity.current) { 6.dp.toPx().toDouble() }
+    val tap by rememberUpdatedState(onClick)
     val marker = remember(map, parent) {
         ComposeView(map.context).apply {
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
             // Ask Mapbox to attach the ComposeView before measuring it.
             setTag(com.mapbox.maps.R.id.composeView, true)
             setParentCompositionContext(parent)
-            setContent { LocationMarkerContent(currentName, currentAvatar, own, currentDetails) }
+            setContent { LocationMarkerContent(currentName, currentAvatar, own, currentDetails, tap) }
         }
     }
 
@@ -535,18 +540,21 @@ private fun MapLocationMarker(
 }
 
 @Composable
-private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, own: Boolean, details: MapPointDetails?) {
+private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, own: Boolean, details: MapPointDetails?, onClick: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     val pink = (colors.primary == Appearance.PinkLight.accent) == own
     val pointColor = if (pink) Color(0xFFE52364) else Color(0xFF255EED)
     val caption = if (own) "Я" else name
     Box(
-        Modifier.size(116.dp, 85.dp).clearAndSetSemantics {
-            contentDescription = listOfNotNull(caption, details?.activity, details?.lowBattery).joinToString(", ")
-        },
+        Modifier.size(136.dp, 104.dp)
+            .then(if (onClick == null) Modifier else Modifier.clickable(
+                onClickLabel = "Показать подробности", role = Role.Button, onClick = onClick,
+            )).clearAndSetSemantics {
+                contentDescription = listOfNotNull(caption, details?.activity, details?.accessibleBattery).joinToString(", ")
+            },
         contentAlignment = Alignment.TopCenter,
     ) {
-        Surface(Modifier.offset(y = if (own) 9.dp else 24.dp).size(52.dp),
+        Surface(Modifier.offset(y = if (own) 9.dp else 43.dp).size(52.dp),
             shape = SquircleShape(23.dp), shadowElevation = 4.dp) {
             Box(Modifier.padding(3.dp).clip(SquircleShape(20.dp)).background(accentGradient(pink)), Alignment.Center) {
                 if (avatar != null) Image(avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -554,12 +562,32 @@ private fun LocationMarkerContent(name: String, avatar: ImageBitmap?, own: Boole
                     style = MaterialTheme.typography.titleLarge)
             }
         }
-        Surface(Modifier.offset(y = if (own) 64.dp else 0.dp), shape = SquircleShape(9.dp), shadowElevation = 2.dp) {
-            Text(caption, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium)
+        Surface(Modifier.offset(y = if (own) 64.dp else if (details?.activity == null) 19.dp else 0.dp),
+            shape = SquircleShape(10.dp), shadowElevation = 2.dp) {
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 3.dp).heightIn(max = 34.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(caption, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                details?.activity?.let {
+                    Text(it, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        color = if (details.stale) colors.onSurfaceVariant else colors.onPrimaryContainer,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
         }
-        Box(Modifier.offset(y = if (own) 0.dp else 73.dp).size(12.dp)
+        details?.batteryPercent?.let { level ->
+            val fill = when {
+                details.stale -> Color(0xFF52596C)
+                level <= 20 -> Color(0xFFC42247)
+                else -> Color(0xFF087654)
+            }
+            Box(Modifier.offset(x = 28.dp, y = if (own) 8.dp else 76.dp).size(39.dp, 18.dp)
+                .background(fill, SquircleShape(7.dp)), contentAlignment = Alignment.Center) {
+                Text("$level%", style = MaterialTheme.typography.labelSmall, color = Color.White,
+                    maxLines = 1, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+            }
+        }
+        Box(Modifier.offset(y = if (own) 0.dp else 92.dp).size(12.dp)
             .background(colors.surface, CircleShape).padding(2.dp).background(pointColor, CircleShape))
     }
 }

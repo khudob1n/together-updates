@@ -120,6 +120,13 @@ export const schema = `
       PRIMARY KEY (entry_id, position, part),
       FOREIGN KEY (entry_id, position) REFERENCES chat_album_photos(entry_id, position) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS map_preferences (
+      pair_id TEXT NOT NULL, user_id TEXT NOT NULL,
+      home_lat REAL, home_lon REAL, home_since INTEGER,
+      share_battery INTEGER CHECK (share_battery IN (0, 1)),
+      PRIMARY KEY (pair_id, user_id),
+      FOREIGN KEY (pair_id, user_id) REFERENCES pair_members(pair_id, user_id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS location_settings (
       pair_id TEXT NOT NULL, user_id TEXT NOT NULL, enabled_at INTEGER NOT NULL,
       last_captured_at INTEGER,

@@ -4,6 +4,7 @@ import Foundation
 import MapboxDirections
 import MapboxNavigationCore
 import TogetherKit
+import UIKit
 
 final class TogetherPickupNavigation: NSObject, PickupNavigation {
     private static let locale = Locale(identifier: "ru_RU")
@@ -69,6 +70,7 @@ final class TogetherPickupNavigation: NSObject, PickupNavigation {
             }
             guard self.listener == nil else { return }
             self.listener = listener
+            MapBattery.begin()
             activeRouteId = previewRoutes.mainRoute.routeId
             let sdk = Self.provider.mapboxNavigation
             let session = sdk.tripSession()
@@ -121,6 +123,7 @@ final class TogetherPickupNavigation: NSObject, PickupNavigation {
 
     func stop() {
         MainActor.assumeIsolated {
+            if listener != nil { MapBattery.end() }
             listener = nil
             subscriptions.removeAll()
             stopVoice()
@@ -170,6 +173,7 @@ final class TogetherPickupNavigation: NSObject, PickupNavigation {
         voiceController = nil
     }
 
+    @MainActor
     private func updateLocation(_ matching: MapMatchingState) {
         let raw = matching.location
         guard raw.timestamp != lastRawTimestamp,
@@ -182,7 +186,7 @@ final class TogetherPickupNavigation: NSObject, PickupNavigation {
             latitude: raw.coordinate.latitude, longitude: raw.coordinate.longitude,
             accuracyMeters: raw.horizontalAccuracy,
             capturedAtMillis: Int64(raw.timestamp.timeIntervalSince1970 * 1000),
-            speedMetersPerSecond: raw.speed, batteryPercent: -1
+            speedMetersPerSecond: raw.speed, batteryPercent: MapBattery.percent
         )
         listener?.onLocation(position: position, bearing: location.course, fix: fix)
     }

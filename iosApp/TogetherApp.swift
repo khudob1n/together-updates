@@ -8,11 +8,38 @@ import TogetherKit
 import UIKit
 import UserNotifications
 
+// The map and a minimized trip can be visible together. Keep monitoring until both are done.
+@MainActor
+enum MapBattery {
+    private static var users = 0
+    private static var alreadyEnabled = false
+
+    static func begin() {
+        if users == 0 {
+            alreadyEnabled = UIDevice.current.isBatteryMonitoringEnabled
+            UIDevice.current.isBatteryMonitoringEnabled = true
+        }
+        users += 1
+    }
+
+    static func end() {
+        users -= 1
+        if users == 0 { UIDevice.current.isBatteryMonitoringEnabled = alreadyEnabled }
+    }
+
+    static var percent: Int32 {
+        let level = UIDevice.current.batteryLevel
+        return level >= 0 ? Int32((level * 100).rounded()) : -1
+    }
+}
+
 private final class PersonMarker: UIView {
     private let portrait = UIImageView()
     private let frameView = UIView()
     private let initial = UILabel()
     private let caption = UILabel()
+    private let charge = UILabel()
+    var onTap: (() -> Void)?
     private let dot = UIView()
     private let gradient = CAGradientLayer()
     private var photoURL: String?
@@ -21,13 +48,18 @@ private final class PersonMarker: UIView {
 
     init(own: Bool) {
         self.own = own
-        super.init(frame: CGRect(x: 0, y: 0, width: 116, height: 85))
-        isUserInteractionEnabled = false
+        super.init(frame: CGRect(x: 0, y: 0, width: 136, height: 104))
+        isUserInteractionEnabled = !own
         isAccessibilityElement = true
+        if !own {
+            accessibilityTraits = .button
+            accessibilityHint = "Показать подробности"
+            addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        }
         layer.shadowOffset = CGSize(width: 0, height: 2)
         layer.shadowRadius = 4
         layer.shadowOpacity = 0.2
-        frameView.frame = CGRect(x: 32, y: own ? 9 : 24, width: 52, height: 52)
+        frameView.frame = CGRect(x: 42, y: own ? 9 : 43, width: 52, height: 52)
         frameView.layer.cornerRadius = 19
         frameView.layer.cornerCurve = .continuous
         addSubview(frameView)
@@ -48,17 +80,33 @@ private final class PersonMarker: UIView {
         portrait.addSubview(initial)
         caption.font = .systemFont(ofSize: 12, weight: .bold)
         caption.textAlignment = .center
+        caption.numberOfLines = 2
         caption.layer.cornerRadius = 8
         caption.layer.cornerCurve = .continuous
         caption.clipsToBounds = true
         addSubview(caption)
-        dot.frame = CGRect(x: 52, y: own ? 0 : 73, width: 12, height: 12)
+        charge.font = .systemFont(ofSize: 10, weight: .heavy)
+        charge.textAlignment = .center
+        charge.layer.cornerRadius = 7
+        charge.layer.cornerCurve = .continuous
+        charge.clipsToBounds = true
+        charge.frame = CGRect(x: 77, y: own ? 8 : 76, width: 39, height: 18)
+        addSubview(charge)
+        dot.frame = CGRect(x: 62, y: own ? 0 : 92, width: 12, height: 12)
         dot.layer.cornerRadius = 6
         dot.layer.borderWidth = 2
         addSubview(dot)
     }
 
-    override var intrinsicContentSize: CGSize { CGSize(width: 116, height: 85) }
+    @objc private func tapped() { onTap?() }
+
+    override func accessibilityActivate() -> Bool {
+        guard let onTap else { return false }
+        onTap()
+        return true
+    }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: 136, height: 104) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -75,12 +123,30 @@ private final class PersonMarker: UIView {
         dot.backgroundColor = color(hues[1])
         dot.layer.borderColor = surface.cgColor
         initial.text = name.first.map { String($0).uppercased() } ?? "Я"
-        caption.text = own ? "Я" : name
+        let title = own ? "Я" : name
+        let single = details?.activity == nil
+        let label = NSMutableAttributedString(string: title, attributes: [
+            .font: UIFont.systemFont(ofSize: 12, weight: .bold),
+            .foregroundColor: dark ? UIColor.white : color(0x171b31)
+        ])
+        if let status = details?.activity {
+            let ink = dark ? color(pink ? 0xffb5c7 : 0xa2c5ff) : color(pink ? 0xb61950 : 0x214dc8)
+            label.append(NSAttributedString(string: "\n" + status, attributes: [
+                .font: UIFont.systemFont(ofSize: 11, weight: .semibold),
+                .foregroundColor: details?.stale == true ? (dark ? color(0xc9c9d6) : color(0x595c72)) : ink
+            ]))
+        }
+        caption.attributedText = label
         caption.backgroundColor = surface
-        caption.textColor = dark ? .white : color(0x171b31)
-        let width = min(116, max(32, ceil(caption.intrinsicContentSize.width) + 16))
-        caption.frame = CGRect(x: (116 - width) / 2, y: own ? 64 : 0, width: width, height: 21)
-        accessibilityLabel = [own ? "Моя метка" : name, details?.activity, details?.lowBattery]
+        let width = min(136, max(32, ceil(caption.intrinsicContentSize.width) + 16))
+        caption.frame = CGRect(x: (136 - width) / 2, y: own ? 64 : (single ? 19 : 0),
+                               width: width, height: single ? 21 : 40)
+        charge.text = details?.batteryLabel
+        charge.isHidden = charge.text == nil
+        let low = (details?.batteryPercent?.intValue ?? 100) <= 20
+        charge.backgroundColor = details?.stale == true ? color(0x52596c) : color(low ? 0xc42247 : 0x087654)
+        charge.textColor = .white
+        accessibilityLabel = [own ? "Моя метка" : name, details?.activity, details?.accessibleBattery]
             .compactMap { $0 }.joined(separator: ", ")
         guard photoURL != avatarURL else { return }
         photoURL = avatarURL
@@ -153,10 +219,10 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         if tracking.routePreview, let map = viewIfLoaded as? MapView {
             let guiding = tracking.route?.guiding == true
             let panelHeight = CGFloat(tracking.route?.panelHeightDp ?? 0)
-            let bottomMargin: CGFloat = tracking.pointSelection != nil ? 90 : max(guiding ? 170 : 210, panelHeight + 24)
+            let bottomMargin: CGFloat = tracking.pointSelection != nil ? CGFloat(tracking.bottomInsetDp) : max(guiding ? 170 : 210, panelHeight + 24)
             map.ornaments.options.logo.margins = CGPoint(x: 8, y: bottomMargin)
-            map.ornaments.options.attributionButton.position = guiding ? .bottomLeading : .bottomTrailing
-            map.ornaments.options.attributionButton.margins = CGPoint(x: guiding ? 75 : 8, y: bottomMargin)
+            map.ornaments.options.attributionButton.position = guiding || tracking.pointSelection != nil ? .bottomLeading : .bottomTrailing
+            map.ornaments.options.attributionButton.margins = CGPoint(x: tracking.pointSelection != nil ? 104 : (guiding ? 75 : 8), y: bottomMargin)
             drawPickupRoute(tracking.route, on: map)
             if pointSelection !== tracking.pointSelection {
                 pointSelectionCamera?.cancel()
@@ -165,10 +231,11 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
                 pointSelectionTap = nil
                 pointSelection = tracking.pointSelection
                 if let selection = pointSelection {
-                    map.mapboxMap.setCamera(to: CameraOptions(center: coordinate(selection.initial), zoom: 15))
+                    map.mapboxMap.setCamera(to: CameraOptions(center: coordinate(selection.initial), zoom: selection.initialZoom, pitch: 0))
+                    map.gestures.options.pitchEnabled = false
                     pointSelectionCamera = map.mapboxMap.onCameraChanged.observe { event in
                         let center = event.cameraState.center
-                        selection.updateCenter(latitude: center.latitude, longitude: center.longitude)
+                        selection.updateCenter(latitude: center.latitude, longitude: center.longitude, zoom: event.cameraState.zoom)
                     }
                     pointSelectionTap = map.gestures.onMapTap.observe { [weak map] event in
                         map?.mapboxMap.setCamera(to: CameraOptions(center: event.coordinate))
@@ -190,6 +257,11 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             marker = nil
         }
         if sharing && !tracking.sharing && !localTracking { finishLocationRequest() }
+        // A pre-consent fix must not be sent. Ask Core Location for a new observation.
+        if !sharing && tracking.sharing && locationRequest == .tracking {
+            locationManager.stopUpdatingLocation()
+            locationRequest = .idle
+        }
         sharing = tracking.sharing
         if !sharing { stopBatteryMonitoring() }
         if isActive && !isDemo && locateRequest != Int(tracking.locateRequest) {
@@ -359,8 +431,8 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         guard sharing, isActive, !isDemo, UIApplication.shared.applicationState == .active else { return }
         let manager = locationManager
         guard manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways else { return }
-        if !UIDevice.current.isBatteryMonitoringEnabled {
-            UIDevice.current.isBatteryMonitoringEnabled = true
+        if !startedBatteryMonitoring {
+            MapBattery.begin()
             startedBatteryMonitoring = true
         }
         if locationRequest == .idle {
@@ -371,7 +443,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
 
     private func stopBatteryMonitoring() {
         if startedBatteryMonitoring {
-            UIDevice.current.isBatteryMonitoringEnabled = false
+            MapBattery.end()
             startedBatteryMonitoring = false
         }
     }
@@ -395,6 +467,8 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         }
         if UIAccessibility.isReduceMotionEnabled || !map.mapboxMap.isStyleLoaded {
             map.mapboxMap.setCamera(to: target)
+        } else if focus.trackingMove {
+            map.camera.ease(to: target, duration: 0.9, curve: .easeInOut)
         } else {
             map.camera.fly(to: target, duration: 0.75)
         }
@@ -406,6 +480,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             partnerMarker = nil
             return
         }
+        partnerPin.onTap = { [weak self] in self?.tracking?.viewport?.showPartnerInfo() }
         partnerPin.apply(name: point.name, avatarURL: point.avatarUrl, pink: accentHex == "E52352",
                          dark: isDark, details: point.details)
         let coordinate = CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
@@ -627,11 +702,10 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             map.viewAnnotations.add(annotation)
             marker = annotation
         }
-        let level = sharing ? UIDevice.current.batteryLevel : -1
         tracking?.publish(sample: MapLocationSample(
             latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude,
             accuracyMeters: fix.horizontalAccuracy, capturedAtMillis: Int64(fix.timestamp.timeIntervalSince1970 * 1000),
-            speedMetersPerSecond: fix.speed, batteryPercent: level >= 0 ? Int32((level * 100).rounded()) : -1
+            speedMetersPerSecond: fix.speed, batteryPercent: sharing ? MapBattery.percent : -1
         ))
     }
 

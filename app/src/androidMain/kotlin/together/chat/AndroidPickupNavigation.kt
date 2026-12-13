@@ -3,6 +3,7 @@ package together.chat
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.BatteryManager
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
@@ -235,7 +236,8 @@ internal class AndroidPickupNavigation(private val context: Context) : PickupNav
             val location = locationMatcherResult.enhancedLocation
             val fix = MapLocationSample(
                 raw.latitude, raw.longitude, accuracy, System.currentTimeMillis() - ageNanos / 1_000_000,
-                raw.speed ?: -1.0, -1,
+                raw.speed ?: -1.0, context.getSystemService(BatteryManager::class.java)
+                    ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1,
             )
             listener?.onLocation(RouteCoordinate(location.latitude, location.longitude), location.bearing ?: -1.0, fix)
         }

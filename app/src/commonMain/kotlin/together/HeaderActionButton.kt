@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import together.ui.SquircleShape
 
-internal enum class HeaderGlyph { Back, Add, AddFolder, Confirm, Locate, SoundOn, SoundOff, Collapse }
+internal enum class HeaderGlyph { Back, Add, AddFolder, Home, Confirm, Locate, SoundOn, SoundOff, Collapse }
 
 @Composable
 internal fun HeaderActionButton(
@@ -125,6 +125,20 @@ internal fun HeaderActionButton(
                                     lineTo(5f, 12f)
                                     moveTo(19f, 12f)
                                     lineTo(22f, 12f)
+                                }
+                                HeaderGlyph.Home -> {
+                                    moveTo(2.5f, 10.5f)
+                                    lineTo(10f, 4f)
+                                    quadraticTo(12f, 2.2f, 14f, 4f)
+                                    lineTo(21.5f, 10.5f)
+                                    moveTo(5f, 8.5f)
+                                    lineTo(5f, 18f)
+                                    quadraticTo(5f, 21f, 8f, 21f)
+                                    lineTo(16f, 21f)
+                                    quadraticTo(19f, 21f, 19f, 18f)
+                                    lineTo(19f, 8.5f)
+                                    moveTo(12f, 20f)
+                                    lineTo(12f, 15f)
                                 }
                                 HeaderGlyph.Confirm -> {
                                     moveTo(5f, 12f)
