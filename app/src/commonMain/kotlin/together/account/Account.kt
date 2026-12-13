@@ -279,6 +279,10 @@ internal class Account(
         api.request("pair/content", if (command == null) HttpMethod.Get else HttpMethod.Post, token, command, chatVersion)
     }
 
+    suspend fun publishPickup(update: JsonObject): JsonObject = contentRequest { token ->
+        api.request("pair/pickup", HttpMethod.Put, token, update)
+    }
+
     suspend fun reportPresence(): JsonObject {
         val pairId = pair?.text("id")
         val response = contentRequest { api.request("pair/presence", HttpMethod.Post, it) }

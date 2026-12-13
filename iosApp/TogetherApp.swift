@@ -50,7 +50,8 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         locateButton?.isHidden = isDemo || tracking.routePreview
         if tracking.routePreview, let map = viewIfLoaded as? MapView {
             let guiding = tracking.route?.guiding == true
-            let bottomMargin: CGFloat = tracking.pointSelection != nil ? 90 : (guiding ? 170 : 210)
+            let panelHeight = CGFloat(tracking.route?.panelHeightDp ?? 0)
+            let bottomMargin: CGFloat = tracking.pointSelection != nil ? 90 : max(guiding ? 170 : 210, panelHeight + 24)
             map.ornaments.options.logo.margins = CGPoint(x: 8, y: bottomMargin)
             map.ornaments.options.attributionButton.position = guiding ? .bottomLeading : .bottomTrailing
             map.ornaments.options.attributionButton.margins = CGPoint(x: guiding ? 75 : 8, y: bottomMargin)
@@ -141,7 +142,8 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
             markers.append(origin)
         }
         dots.annotations = markers
-        let needsPreviewFit = !route.guiding && (previous?.path != route.path || previous?.destination != route.destination)
+        let needsPreviewFit = !route.guiding && (previous?.path != route.path ||
+            previous?.destination != route.destination || previous?.panelHeightDp != route.panelHeightDp)
         let needsFollow = route.following &&
             (previous?.following != true || previous?.origin != route.origin || previous?.bearing != route.bearing)
         if needsPreviewFit || needsFollow {
@@ -162,7 +164,8 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         }
         needsRouteCamera = false
         let padding = UIEdgeInsets(top: min(map.bounds.height * 0.18, 110), left: map.bounds.width * 0.09,
-                                   bottom: min(map.bounds.height * 0.42, 225), right: map.bounds.width * 0.09)
+                                   bottom: min(map.bounds.height * 0.6, max(225, CGFloat(route.panelHeightDp) + 60)),
+                                   right: map.bounds.width * 0.09)
         let camera: CameraOptions
         if route.following, let origin = route.origin {
             let followPadding = UIEdgeInsets(top: min(map.bounds.height * 0.21, 135),

@@ -141,11 +141,12 @@ internal fun AndroidMap(
     val density = LocalDensity.current
     val insets = WindowInsets.safeDrawing
     val guiding = tracking.route?.guiding == true
+    val panelMargin = (tracking.route?.panelHeightDp ?: 0.0).dp + 24.dp
     val attributionLeftMargin = with(density) { 75.dp.toPx() }
     val bottomMargin = (insets.getBottom(density) + with(density) {
         when {
-            guiding -> 170.dp
-            tracking.routePreview && tracking.pointSelection == null -> 210.dp
+            guiding -> maxOf(170.dp, panelMargin)
+            tracking.routePreview && tracking.pointSelection == null -> maxOf(210.dp, panelMargin)
             else -> 90.dp
         }.roundToPx()
     }).toFloat()
@@ -431,13 +432,13 @@ private fun DrawPickupRoute(map: MapView, route: MapRoute, dark: Boolean) {
     }
 
     val followedPoint = route.origin.takeIf { route.following }
-    LaunchedEffect(map, route.destination, route.path, route.guiding, followedPoint, route.bearing) {
+    LaunchedEffect(map, route.destination, route.path, route.guiding, followedPoint, route.bearing, route.panelHeightDp) {
         if (route.guiding && followedPoint == null) return@LaunchedEffect
         map.doOnLayout { view ->
             val padding = EdgeInsets(
                 minOf(view.height * .18, 110.0 * view.resources.displayMetrics.density),
                 view.width * .09,
-                minOf(view.height * .42, 225.0 * view.resources.displayMetrics.density),
+                minOf(view.height * .6, maxOf(225.0, route.panelHeightDp + 60) * view.resources.displayMetrics.density),
                 view.width * .09,
             )
             val camera = when {

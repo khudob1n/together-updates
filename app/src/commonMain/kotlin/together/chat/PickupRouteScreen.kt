@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -51,17 +53,22 @@ import kotlin.time.TimeSource
 internal fun PickupRouteScreen(
     pickup: ChatRequest.Pickup,
     navigation: PickupNavigation,
+    shareTrip: (() -> PickupTripReporter)?,
     dark: Boolean,
     close: () -> Unit,
     map: @Composable (Modifier, MapRoute?) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    var panelHeight by remember { mutableIntStateOf(0) }
+    var reporter by remember(navigation) { mutableStateOf<PickupTripReporter?>(null) }
     val locate = rememberPickupLocation()
     val token = pickupMapToken()
     val http = remember { HttpClient { install(HttpTimeout) { requestTimeoutMillis = 10_000 } } }
     DisposableEffect(http) { onDispose { http.close() } }
     DisposableEffect(navigation) {
         onDispose {
+            reporter?.finish(arrived = false)
             navigation.cancelRouteRequest()
             navigation.stop()
         }
@@ -88,6 +95,7 @@ internal fun PickupRouteScreen(
     var attempt by remember(pickup) { mutableIntStateOf(0) }
     val destination = meeting
     val exit = {
+        reporter?.finish(arrived = false)
         navigation.stop()
         close()
     }
@@ -126,7 +134,10 @@ internal fun PickupRouteScreen(
         val fix = lastFix ?: return@LaunchedEffect
         if (guiding) {
             delay((8.seconds - fix.elapsedNow()).coerceAtLeast(0.seconds))
-            if (lastFix == fix) locationConfirmed = false
+            if (lastFix == fix) {
+                locationConfirmed = false
+                reporter?.progress(null)
+            }
         }
     }
 
@@ -140,14 +151,19 @@ internal fun PickupRouteScreen(
     fun updateProgress(updated: PickupNavigationProgress) {
         progress = updated
         eta = arrivalTime(updated.durationSeconds)
+        if (reroute != PickupRerouteStatus.Fetching) reporter?.progress(eta?.toEpochMilliseconds())
     }
 
     fun start() {
         val preview = route ?: return
         if (guiding) return
         eta = arrivalTime(preview.durationSeconds)
+        reporter = shareTrip?.invoke()
         guiding = true
         following = true
+        lastFix = null
+        progress = null
+        reroute = PickupRerouteStatus.Finished
         locationConfirmed = false
         navigation.start(object : PickupNavigationListener {
             override fun onRouteChanged(route: PickupNavigationRoute) {
@@ -161,6 +177,7 @@ internal fun PickupRouteScreen(
 
             override fun onLocation(position: RouteCoordinate, bearing: Double) {
                 if (!guiding) return
+                if (lastFix == null) reporter?.progress(eta?.toEpochMilliseconds())
                 origin = position
                 if (bearing in 0.0..360.0) course = bearing
                 lastFix = TimeSource.Monotonic.markNow()
@@ -168,7 +185,9 @@ internal fun PickupRouteScreen(
             }
 
             override fun onReroute(status: PickupRerouteStatus) {
-                if (guiding) reroute = status
+                if (!guiding) return
+                reroute = status
+                if (status == PickupRerouteStatus.Fetching) reporter?.progress(null)
             }
 
             override fun onArrival() {
@@ -176,6 +195,7 @@ internal fun PickupRouteScreen(
                 guiding = false
                 following = false
                 arrived = true
+                reporter?.finish(arrived = true)
                 navigation.stop()
             }
 
@@ -185,6 +205,7 @@ internal fun PickupRouteScreen(
 
             override fun onFailure() {
                 if (!guiding) return
+                reporter?.finish(arrived = false)
                 guiding = false
                 following = false
                 navigation.stop()
@@ -199,7 +220,8 @@ internal fun PickupRouteScreen(
     val currentProgress = progress
     val explore = remember { { following = false } }
     val routeMap = destination?.let {
-        MapRoute(it.position, origin, currentRoute?.path.orEmpty(), following, guiding || arrived, course, explore)
+        MapRoute(it.position, origin, currentRoute?.path.orEmpty(), following, guiding || arrived, course, explore,
+            panelHeightDp = panelHeight.toDouble() / density.density)
     }
     Box(Modifier.fillMaxSize().background(colors.background).semantics { paneTitle = "Маршрут" }) {
         map(Modifier.matchParentSize(), routeMap)
@@ -208,7 +230,7 @@ internal fun PickupRouteScreen(
                 !locationConfirmed -> "Местоположение уточняется"
                 reroute == PickupRerouteStatus.Fetching -> "Перестраиваем маршрут"
                 reroute == PickupRerouteStatus.Failed -> "Не удалось перестроить маршрут"
-                currentProgress?.instruction == null -> "Определяем следующий манёвр"
+                currentProgress?.instruction == null && currentProgress?.maneuverType != "arrive" -> "Определяем следующий манёвр"
                 else -> null
             }
             Row(
@@ -249,9 +271,12 @@ internal fun PickupRouteScreen(
                     following = true
                 }
             }
-            Surface(shape = CardShape, color = colors.surface) {
+            Surface(Modifier.onSizeChanged { panelHeight = it.height }, shape = CardShape, color = colors.surface) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val meetingLabel = destination?.label ?: pickup.address.ifBlank { "Точка встречи" }
+                    if ((guiding || arrived) && reporter?.delayed == true) {
+                        Text("Не удалось обновить статус в чате", style = MaterialTheme.typography.bodySmall)
+                    }
                     when {
                         arrived -> {
                             Text(
@@ -263,17 +288,24 @@ internal fun PickupRouteScreen(
                                 style = MaterialTheme.typography.headlineSmall,
                             )
                             Text(meetingLabel, style = MaterialTheme.typography.bodyMedium)
+                            MeetingNote(pickup.note)
                             ModalButton("Вернуться в чат", exit, Modifier.fillMaxWidth())
                         }
                         guiding && currentRoute != null -> {
                             TripMetrics(eta, currentProgress?.distanceMeters ?: currentRoute.distanceMeters, null)
+                            MeetingNote(pickup.note, maxLines = 2)
                             ModalButton("Завершить поездку", exit, Modifier.fillMaxWidth(), secondary = true)
                         }
                         else -> {
                             Text(meetingLabel, style = MaterialTheme.typography.titleMedium)
+                            MeetingNote(pickup.note)
                             when {
                                 currentRoute != null -> {
                                     TripMetrics(eta, currentRoute.distanceMeters, currentRoute.durationSeconds)
+                                    if (shareTrip != null) Text(
+                                        "Партнёр увидит статус поездки и время прибытия",
+                                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                                    )
                                     ModalButton("Поехали", startTrip, Modifier.fillMaxWidth())
                                 }
                                 error != null -> {
@@ -295,6 +327,14 @@ internal fun PickupRouteScreen(
             }
         }
     }
+}
+
+@Composable
+private fun MeetingNote(note: String, maxLines: Int = 4) {
+    if (note.isNotBlank()) Text(
+        note, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 private suspend fun PickupNavigation.preview(origin: RouteCoordinate, destination: RouteCoordinate): PickupNavigationRoute =
@@ -346,7 +386,7 @@ private fun ManeuverCard(progress: PickupNavigationProgress?, status: String?, m
                     Text(distanceLabel(progress.maneuverDistanceMeters), style = MaterialTheme.typography.headlineSmall)
                     val street = progress.street?.takeIf { it.isNotBlank() }
                     Text(
-                        street ?: progress.instruction.orEmpty(),
+                        if (progress.maneuverType == "arrive") "До точки встречи" else street ?: progress.instruction.orEmpty(),
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
@@ -360,7 +400,7 @@ private fun ManeuverCard(progress: PickupNavigationProgress?, status: String?, m
 private fun ManeuverArrow(progress: PickupNavigationProgress) {
     val color = MaterialTheme.colorScheme.onSurface
     Canvas(Modifier.size(44.dp).semantics {
-        progress.instruction?.let { contentDescription = it }
+        if (progress.maneuverType != "arrive") progress.instruction?.let { contentDescription = it }
     }) {
         scale(size.width / 44, size.height / 44, pivot = Offset.Zero) {
             val right = progress.maneuverDirection?.contains("right") == true
@@ -439,7 +479,7 @@ private fun distanceLabel(meters: Double): String {
     return if (tenths % 10 == 0) "${tenths / 10} км" else "${tenths / 10},${tenths % 10} км"
 }
 
-private fun durationLabel(seconds: Double): String {
+internal fun durationLabel(seconds: Double): String {
     val minutes = ceil(seconds / 60).toInt().coerceAtLeast(1)
     if (minutes < 60) return "$minutes мин"
     return "${minutes / 60} ч ${minutes % 60} мин"

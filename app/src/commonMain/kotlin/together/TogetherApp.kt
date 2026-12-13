@@ -123,6 +123,7 @@ import together.chat.ChatRequest
 import together.chat.ChatScreen
 import together.chat.PickupNavigation
 import together.chat.PickupRouteScreen
+import together.chat.PickupTripReporter
 import together.chat.PickupPointPicker
 import together.chat.PickupPointPickerScreen
 import together.chat.chatNowMillis
@@ -354,7 +355,7 @@ internal fun TogetherApp(
                     (account.pair?.get("partner") as? JsonObject)?.text("name")?.takeIf(String::isNotBlank) ?: "Партнёр"
                 ScreenBackHandler(enabled = editingTask && !taskSaving) { taskEditor = null }
                 val chatComposer = remember(ideasAccountKey, chatPair) { ChatComposer() }
-                var pickupRoute by remember(chatComposer) { mutableStateOf<ChatRequest.Pickup?>(null) }
+                var pickupRoute by remember(chatComposer) { mutableStateOf<ChatMessage?>(null) }
                 var pickupPointPicker by remember(chatComposer) { mutableStateOf<PickupPointPicker?>(null) }
                 val scope = rememberCoroutineScope()
                 val snackbar = remember { SnackbarHostState() }
@@ -610,6 +611,7 @@ internal fun TogetherApp(
                             } else key(chatComposer) {
                                 ChatScreen(
                                     messages = sharedChat?.messages ?: messages,
+                                    pickupTrips = sharedChat?.pickupTrips.orEmpty(),
                                     openPickupRoute = { pickupRoute = it },
                                     pickPickupPoint = { initial, complete ->
                                         pickupPointPicker = PickupPointPicker(initial) { selection ->
@@ -862,9 +864,15 @@ internal fun TogetherApp(
                             }
                         }
                     }
-                    pickupRoute?.let { pickup ->
-                        val navigation = remember(pickup) { createPickupNavigation() }
-                        PickupRouteScreen(pickup, navigation, appearance.dark, close = { pickupRoute = null }) { modifier, route ->
+                    pickupRoute?.let { message ->
+                        val pickup = message.request as ChatRequest.Pickup
+                        val navigation = remember(message.id) { createPickupNavigation() }
+                        val shareTrip: (() -> PickupTripReporter)? = if (message.mine || chatPair == null) null else ({
+                            PickupTripReporter(
+                                scope, chatPair, message.id, content.chat?.pickupTrips?.get(message.id)?.id, content::publishPickup,
+                            )
+                        })
+                        PickupRouteScreen(pickup, navigation, shareTrip, appearance.dark, close = { pickupRoute = null }) { modifier, route ->
                             mapContent(
                                 modifier, appearance.dark, true, accentHex, false, displayName, avatar,
                                 MapTracking(null, null, false, 0, 0, {}, routePreview = true, route = route),

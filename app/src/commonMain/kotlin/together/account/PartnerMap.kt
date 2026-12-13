@@ -63,6 +63,7 @@ data class MapRoute(
     val guiding: Boolean = false,
     val bearing: Double? = null,
     val onExplore: (() -> Unit)? = null,
+    val panelHeightDp: Double = 0.0,
 )
 
 data class MapTracking(

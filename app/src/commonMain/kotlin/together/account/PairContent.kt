@@ -27,6 +27,7 @@ import together.chat.ChatRequest
 import together.chat.ChatSendResult
 import together.chat.ChatTimeline
 import together.chat.ChatTimelineStorage
+import together.chat.PickupTrip
 import together.chat.chatNowMillis
 import together.chat.rememberChatTimelineStorage
 import together.chat.toChatRequest
@@ -72,6 +73,7 @@ internal data class PairChat(
     val chatRequests: Boolean,
     val readThrough: Long?,
     val partnerReadThrough: Long?,
+    val pickupTrips: Map<Long, PickupTrip>,
 )
 
 private fun JsonObject.content(): PairContent {
@@ -237,6 +239,7 @@ internal class PairContentStore(
                 put("chat_version", chatVersion)
                 put("message_actions", chat?.messageActions ?: false)
                 put("chat_requests", chat?.chatRequests ?: false)
+                response["pickup_trips"]?.let { put("pickup_trips", it) }
                 put("read_through", chat?.readThrough)
                 put("partner_read_through", chat?.partnerReadThrough)
             }
@@ -286,6 +289,11 @@ internal class PairContentStore(
             (response["message_actions"] as? JsonPrimitive)?.booleanOrNull == true,
             (response["chat_requests"] as? JsonPrimitive)?.booleanOrNull == true,
             readThrough, (response["partner_read_through"] as? JsonPrimitive)?.longOrNull,
+            (response["pickup_trips"] as? JsonObject).orEmpty().mapNotNull { (key, value) ->
+                val id = key.toLongOrNull() ?: return@mapNotNull null
+                val trip = (value as? JsonObject)?.let(PickupTrip::parse) ?: return@mapNotNull null
+                id to trip
+            }.toMap(),
         )
         readThrough?.let(tracker::markRead)
         timeline = tracker
@@ -357,6 +365,19 @@ internal class PairContentStore(
             put("revision", task.revision)
         })
         return (response?.get("undo_task_revision") as? JsonPrimitive)?.intOrNull
+    }
+
+    suspend fun publishPickup(update: JsonObject) {
+        val pairId = update.text("pair_id") ?: return
+        if (chat?.pairId != pairId) return
+        val id = update.getValue("id").jsonPrimitive.long
+        val trip = PickupTrip.parse(account.publishPickup(update)) ?: return
+        lock.withLock {
+            val current = chat?.takeIf { it.pairId == pairId } ?: return@withLock
+            if ((current.pickupTrips[id]?.updatedAt ?: 0L) <= trip.updatedAt) {
+                chat = current.copy(pickupTrips = current.pickupTrips + (id to trip))
+            }
+        }
     }
 
     suspend fun sendRequest(pairId: String, request: ChatRequest): Boolean = mutateContent(pairId, buildJsonObject {

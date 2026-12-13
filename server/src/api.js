@@ -486,7 +486,7 @@ export function createApi({
 
   function contentState(pairId, userId, chatCursor) {
     const content = {
-      pair_id: pairId, messages: [], tasks: [], folders: [], message_actions: true, chat_requests: true,
+      pair_id: pairId, messages: [], tasks: [], folders: [], pickup_trips: {}, message_actions: true, chat_requests: true,
       task_quick_actions: true, task_planning: true,
       read_through: 0, partner_read_through: 0
     }
@@ -524,11 +524,13 @@ export function createApi({
     const rows = all(`SELECT e.*, a.kind AS attachment_kind, a.name, a.mime, a.size, t.sent_at_ms,
       d.reply_to, d.edited_at_ms, r.payload AS chat_request, q.created_at_ms, q.note AS task_note, q.due_day, q.due_at_ms,
       q.assignee_id, q.completed_at_ms, q.completed_by, q.revision AS task_revision,
+      trip.trip_id, trip.state, trip.eta_ms, trip.updated_at_ms,
       p.repeat_rule, p.remind_rule, p.time_zone, p.remind_at_ms
       FROM pair_entries e LEFT JOIN chat_attachments a ON a.entry_id = e.id
       LEFT JOIN chat_message_times t ON t.entry_id = e.id
       LEFT JOIN chat_message_details d ON d.entry_id = e.id
       LEFT JOIN chat_requests r ON r.entry_id = e.id
+      LEFT JOIN pickup_trips trip ON trip.entry_id = e.id
       LEFT JOIN task_details q ON q.entry_id = e.id
       LEFT JOIN task_planning p ON p.entry_id = e.id
       WHERE e.pair_id = ? AND e.deleted = 0 AND NOT EXISTS (
@@ -542,6 +544,7 @@ export function createApi({
           if (row.reply_to != null) message.reply_to = row.reply_to
           if (row.edited_at_ms != null) message.edited_at_ms = row.edited_at_ms
           if (row.chat_request != null) message.request = JSON.parse(row.chat_request)
+          if (row.trip_id != null) content.pickup_trips[row.id] = pickupStatus(row)
           if (row.attachment_kind) {
             message.caption = row.text
             message.attachment = { kind: row.attachment_kind, name: row.name, mime: row.mime, size: row.size }
@@ -606,6 +609,44 @@ export function createApi({
     requireThat(Number.isSafeInteger(replyTo) && replyTo > 0, 400, 'invalid_action')
     requireThat(visibleMessage(pairId, userId, replyTo), 404, 'entry_missing')
   }
+
+  function pickupStatus({ trip_id, state, eta_ms, updated_at_ms }) {
+    return { trip_id, state, eta_ms, updated_at_ms }
+  }
+
+  route('PUT', '/v1/pair/pickup', async (request, read) => {
+    const input = await read()
+    const { user_id } = authenticate(request)
+    const { pair_id, partner_id } = requirePair(user_id)
+    requireThat(input.pair_id === pair_id, 409, 'pair_changed')
+    limit('pickup:' + user_id, 60, minute)
+    const { id, trip_id, previous_trip_id, sequence, state, remaining_seconds = null } = input
+    requireThat(Number.isSafeInteger(id) && id > 0 && typeof trip_id === 'string' &&
+      /^[a-f0-9-]{36}$/.test(trip_id) && Number.isSafeInteger(sequence) && sequence > 0 &&
+      ['driving', 'arrived', 'cancelled'].includes(state), 400, 'invalid_trip')
+    requireThat(remaining_seconds === null || (state === 'driving' && Number.isSafeInteger(remaining_seconds) &&
+      remaining_seconds >= 0 && remaining_seconds <= 7 * 86400), 400, 'invalid_trip')
+    return transaction(() => {
+      const message = visibleMessage(pair_id, user_id, id)
+      requireThat(message?.chat_request && message.author_id === partner_id, 404, 'entry_missing')
+      const card = get('SELECT payload FROM chat_requests WHERE entry_id=?', id)
+      requireThat(JSON.parse(card.payload).kind === 'pickup', 400, 'invalid_trip')
+      const current = get('SELECT * FROM pickup_trips WHERE entry_id=?', id)
+      if (current?.trip_id === trip_id) {
+        if (sequence <= current.sequence) return pickupStatus(current)
+        requireThat(current.state === 'driving', 409, 'trip_ended')
+      } else {
+        requireThat((current?.trip_id ?? null) === previous_trip_id, 409, 'trip_changed')
+      }
+      const updated = now()
+      const eta = remaining_seconds === null ? null : updated + remaining_seconds * 1000
+      run(`INSERT INTO pickup_trips (entry_id, trip_id, sequence, state, eta_ms, updated_at_ms)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(entry_id) DO UPDATE SET
+        trip_id=excluded.trip_id, sequence=excluded.sequence, state=excluded.state,
+        eta_ms=excluded.eta_ms, updated_at_ms=excluded.updated_at_ms`, id, trip_id, sequence, state, eta, updated)
+      return { trip_id, state, eta_ms: eta, updated_at_ms: updated }
+    })
+  })
 
   function taskFields(userId, input) {
     const text = shortText(input.text, 500)

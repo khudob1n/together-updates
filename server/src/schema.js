@@ -86,6 +86,12 @@ export const schema = `
       entry_id INTEGER PRIMARY KEY REFERENCES pair_entries(id) ON DELETE CASCADE,
       payload TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS pickup_trips (
+      entry_id INTEGER PRIMARY KEY REFERENCES chat_requests(entry_id) ON DELETE CASCADE,
+      trip_id TEXT NOT NULL, sequence INTEGER NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('driving', 'arrived', 'cancelled')),
+      eta_ms INTEGER, updated_at_ms INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS chat_message_hidden (
       entry_id INTEGER NOT NULL REFERENCES pair_entries(id) ON DELETE CASCADE,
       user_id TEXT NOT NULL REFERENCES users(id), PRIMARY KEY (entry_id, user_id)

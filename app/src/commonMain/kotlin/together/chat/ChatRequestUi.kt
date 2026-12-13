@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import together.ControlShape
 import together.HeaderActionButton
@@ -163,10 +164,10 @@ internal fun ChatRequestDialog(
 }
 
 @Composable
-internal fun ChatRequestWidget(request: ChatRequest, onRoute: (ChatRequest.Pickup) -> Unit) {
+internal fun ChatRequestWidget(request: ChatRequest, mine: Boolean, trip: PickupTrip?, onRoute: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val accent = composerAccent()
-    val openRoute = (request as? ChatRequest.Pickup)?.let { pickup -> { onRoute(pickup) } }
+    val openRoute = onRoute.takeIf { request is ChatRequest.Pickup }
     val detail = when (request) {
         is ChatRequest.Money -> request.amountLabel
         is ChatRequest.Pickup -> request.address.ifBlank { "Точка встречи на карте" }
@@ -227,6 +228,7 @@ internal fun ChatRequestWidget(request: ChatRequest, onRoute: (ChatRequest.Picku
             )
         }
         if (openRoute != null) {
+            if (trip != null) PickupStatus(trip, mine, Modifier.padding(start = detailIndent))
             FilledTonalButton(
                 onClick = openRoute,
                 modifier = Modifier.fillMaxWidth().padding(start = detailIndent),
@@ -239,4 +241,30 @@ internal fun ChatRequestWidget(request: ChatRequest, onRoute: (ChatRequest.Picku
             }
         }
     }
+}
+
+@Composable
+private fun PickupStatus(trip: PickupTrip, mine: Boolean, modifier: Modifier) {
+    var now by remember(trip) { mutableLongStateOf(chatNowMillis()) }
+    LaunchedEffect(trip) {
+        while (trip.state == PickupState.Driving && now - trip.updatedAt < 120_000) {
+            delay(10_000)
+            now = chatNowMillis()
+        }
+    }
+    val label = when (trip.state) {
+        PickupState.Arrived -> if (mine) "Партнёр на месте" else "Вы на месте"
+        PickupState.Cancelled -> "Поездка отменена"
+        PickupState.Driving -> {
+            val eta = trip.etaMillis
+            val driving = if (mine) "Уже в пути" else "Вы в пути"
+            when {
+                now - trip.updatedAt >= 120_000 -> "Статус давно не обновлялся"
+                eta == null || eta < now - 60_000 -> "Время прибытия уточняется"
+                eta <= now + 60_000 -> if (mine) "Уже рядом" else "Вы почти на месте"
+                else -> "$driving · ${formatChatTime(eta)}\nЧерез ${durationLabel((eta - now) / 1000.0)}"
+            }
+        }
+    }
+    Text(label, modifier, style = MaterialTheme.typography.titleSmall, color = composerAccent())
 }

@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -143,7 +144,8 @@ internal fun ChatScreen(
     onViewLatest: (Long) -> Unit,
     send: suspend (String, List<ChatDraft>, String, Long?) -> ChatSendResult,
     sendRequest: (suspend (ChatRequest) -> Boolean)?,
-    openPickupRoute: (ChatRequest.Pickup) -> Unit,
+    pickupTrips: Map<Long, PickupTrip>,
+    openPickupRoute: (ChatMessage) -> Unit,
     pickPickupPoint: (PickupPoint?, (PickupPoint?) -> Unit) -> Unit,
     load: suspend (ChatMessage, Int) -> ChatDraft,
     react: suspend (Long, String?) -> Boolean,
@@ -643,6 +645,7 @@ internal fun ChatScreen(
                         val preview = movingNote?.preview ?: mediaStore.preview(message.id)
                         ChatBubble(
                             message = message,
+                            pickupTrip = pickupTrips[message.id],
                             openPickupRoute = openPickupRoute,
                             reply = message.replyTo?.let(messagesById::get),
                             onReplyJump = { replyId ->
@@ -1097,7 +1100,8 @@ private fun Exception.chatDescription(fallback: String) = (this as? ChatMediaFai
 @Composable
 private fun ChatBubble(
     message: ChatMessage,
-    openPickupRoute: (ChatRequest.Pickup) -> Unit,
+    pickupTrip: PickupTrip?,
+    openPickupRoute: (ChatMessage) -> Unit,
     reply: ChatMessage?,
     onReplyJump: (Long) -> Unit,
     selected: Boolean,
@@ -1197,7 +1201,7 @@ private fun ChatBubble(
                                 else if (!videoNote && attachment != null) AttachmentLabel(attachment, loading)
                                 val request = message.request
                                 if (request != null) {
-                                    ChatRequestWidget(request, openPickupRoute)
+                                    ChatRequestWidget(request, message.mine, pickupTrip) { openPickupRoute(message) }
                                 } else if (message.text.isNotEmpty()) {
                                     val hasTime = message.sentAtMillis != null || message.receivedAtMillis != null || readByPartner != null
                                     val bottom = if (!videoNote && (hasTime || inlineReactions)) 3.dp else 10.dp
@@ -1285,7 +1289,8 @@ private fun MessageTime(message: ChatMessage, pending: Boolean, readByPartner: B
         if (readByPartner != null) {
             val tint = if (readByPartner) composerAccent() else MaterialTheme.colorScheme.outline
             Canvas(Modifier.size(17.dp, 13.dp).semantics {
-                contentDescription = if (readByPartner) "Прочитано" else "Отправлено"
+                val receipt = if (readByPartner) "Прочитано" else "Отправлено"
+                if (message.request is ChatRequest.Pickup) stateDescription = receipt else contentDescription = receipt
             }) {
                 val mark = Path().apply {
                     moveTo(size.width * .11f, size.height * .55f)
