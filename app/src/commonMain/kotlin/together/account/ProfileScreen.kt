@@ -88,10 +88,10 @@ internal fun ProfileScreen(
     ) {
         ProfileCard {
             Box(Modifier.fillMaxWidth()) {
-                PortraitSky(appearance)
+                ProfileBanner(appearance)
                 Column(
                     Modifier.fillMaxWidth().clickable(enabled, "Изменить имя", Role.Button) { panel = Panel.Name }
-                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                        .padding(start = 16.dp, top = ProfilePortraitTop, end = 16.dp, bottom = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     ProfilePortrait(name, photo, appearance.pink, self = true)

@@ -10,10 +10,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -109,33 +112,36 @@ internal fun accentGradient(pink: Boolean) = Brush.linearGradient(
     else listOf(Color(0xFF52BEFF), Color(0xFF255EED), Color(0xFF7144ED)),
 )
 
+internal val ProfilePortraitTop = 34.dp
+private val ProfilePortraitSize = 116.dp
+
 @Composable
 internal fun ProfilePortrait(name: String, photo: ImageBitmap?, pink: Boolean, self: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val badge = if (self) colors.primary else Color(0xFFFF426B)
-    val ring = if (self) 3.dp else 2.dp
-    val portrait = SquircleShape(if (self) 42.dp else 21.dp)
-    val badgeShape = SquircleShape(if (self) 16.dp else 10.dp)
-    Box(Modifier.size(if (self) 96.dp else 46.dp).clearAndSetSemantics {}) {
+    val ring = if (self) 3.5.dp else 2.dp
+    val portrait = SquircleShape(if (self) 51.dp else 21.dp)
+    val badgeShape = SquircleShape(if (self) 19.dp else 10.dp)
+    Box(Modifier.size(if (self) ProfilePortraitSize else 46.dp).clearAndSetSemantics {}) {
         val frame = if (self) Modifier.background(colors.surface, portrait.copy(cornerRadius = portrait.cornerRadius + ring)).padding(ring) else Modifier
         Box(frame.fillMaxSize().clip(portrait).background(accentGradient(pink)), Alignment.Center) {
             if (photo != null) {
                 Image(photo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
                 val initial = name.trim().let { it.take(if (it.firstOrNull()?.isHighSurrogate() == true) 2 else 1) }
-                val fontSize = if (self) 38.sp else 20.sp
+                val fontSize = if (self) 46.sp else 20.sp
                 Text(initial.replaceFirstChar { it.titlecase() }, color = Color.White, maxLines = 1,
                     fontWeight = FontWeight.ExtraBold, fontSize = fontSize, lineHeight = fontSize)
             }
         }
         Box(
             Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 3.dp)
-                .size(if (self) 34.dp else 21.dp).background(colors.surface, badgeShape)
+                .size(if (self) 40.dp else 21.dp).background(colors.surface, badgeShape)
                 .padding(ring).background(badge, badgeShape.copy(cornerRadius = badgeShape.cornerRadius - ring)),
             Alignment.Center,
         ) {
             ProfileIcon(if (self) ProfileGlyph.Pencil else ProfileGlyph.Heart, Color.White,
-                Modifier.size(if (self) 18.dp else 13.dp))
+                Modifier.size(if (self) 22.dp else 13.dp))
         }
     }
 }
@@ -152,35 +158,98 @@ private fun DrawScope.star(x: Float, y: Float, radius: Float, color: Color) {
     }, color)
 }
 
-@Composable
-internal fun PortraitSky(appearance: Appearance) {
-    val pink = appearance.pink
-    val colors = MaterialTheme.colorScheme
-    Canvas(Modifier.fillMaxWidth().height(132.dp)) {
-        val w = size.width
-        val h = size.height
-        val glow = if (pink) Color(0xFFFF9773) else Color(0xFF61D8FE)
-        val violet = if (pink) Color(0xFFDF67FF) else Color(0xFF9C7AFF)
-        drawRect(Brush.verticalGradient(listOf(colors.primary.copy(alpha = .2f), colors.surface)))
-        fun light(x: Float, tone: Color) {
-            drawRect(Brush.radialGradient(listOf(tone.copy(alpha = .38f), tone.copy(alpha = 0f)),
-                center = Offset(x * w, 0f), radius = h))
-        }
-        light(.17f, glow)
-        light(.86f, violet)
-        val ink = Color.White.copy(alpha = if (appearance.dark) .25f else .72f)
-        for (i in 0..1) {
-            val y = (.32f + i * .17f) * h
-            drawPath(Path().apply {
-                moveTo(-.05f * w, y)
-                cubicTo(.26f * w, 1.15f * h, .71f * w, -.35f * h, 1.1f * w, y)
-            }, ink.copy(alpha = ink.alpha * (1f - .5f * i)), style = Stroke(1.dp.toPx()))
-        }
-        star(.22f, .28f, 8f, Color.White)
-        star(.29f, .42f, 4f, ink)
-        star(.79f, .52f, 7f, Color.White)
-        star(.83f, .24f, 3.5f, ink)
+private class BannerPalette(
+    val base: Color,
+    val glow: Color,
+    val left: List<Color>,
+    val right: List<Color>,
+)
+
+private val Appearance.bannerPalette: BannerPalette
+    get() = when (this) {
+        Appearance.BlueLight -> BannerPalette(
+            Color(0xFF9DCEFF), Color(0xFFACC4FF),
+            listOf(Color(0xFF91BEFF), Color(0xFF6DDAFF), Color(0xFFADFAFF)),
+            listOf(Color(0xFFD8F6FF), Color(0xFFA8A3FF), Color(0xFFD4C8FF)),
+        )
+        Appearance.BlueDark -> BannerPalette(
+            Color(0xFF132D62), Color(0xFF6559CC),
+            listOf(Color(0xFF53C8FA), Color(0xFF2167CE), Color(0xFF204292)),
+            listOf(Color(0xFFB4CCFF), Color(0xFF7763E3), Color(0xFF443787)),
+        )
+        Appearance.PinkLight -> BannerPalette(
+            Color(0xFFFFC7C4), Color(0xFFFFA3D3),
+            listOf(Color(0xFFFFA5CB), Color(0xFFFF85B1), Color(0xFFFFC2DD)),
+            listOf(Color(0xFFFFE6B9), Color(0xFFFF9C89), Color(0xFFFFC5AC)),
+        )
+        Appearance.PinkDark -> BannerPalette(
+            Color(0xFF531433), Color(0xFFD43B71),
+            listOf(Color(0xFFFF6D9E), Color(0xFFE23770), Color(0xFFBB366C)),
+            listOf(Color(0xFFFFB69B), Color(0xFFEA747D), Color(0xFF9A4264)),
+        )
     }
+
+@Composable
+internal fun ProfileBanner(appearance: Appearance) {
+    val surface = MaterialTheme.colorScheme.surface
+    Spacer(
+        Modifier.fillMaxWidth().height(ProfilePortraitTop + ProfilePortraitSize + 12.dp).drawWithCache {
+            // Use one view box for both shapes so their overlap stays centered at any card width.
+            val art = Size(816f, 360f)
+            val palette = appearance.bannerPalette
+            val left = SquircleShape.path(466f, 450f, 130f).apply {
+                translate(Offset(0f, -450f))
+                transform(Matrix().apply { rotateZ(18f) })
+                translate(Offset(19f, 208f))
+            }
+            val right = SquircleShape.path(390f, 278f, 136f).apply {
+                translate(Offset(-390f, -278f))
+                transform(Matrix().apply { rotateZ(-18f) })
+                translate(Offset(797f, 208f))
+            }
+            val backdrop = Brush.radialGradient(
+                listOf(palette.glow, palette.base), center = Offset(410f, 156f), radius = 460f,
+            )
+            val cyanOrRose = Brush.linearGradient(palette.left, Offset(404f, 10f), Offset(45f, 170f))
+            val lilacOrPeach = Brush.radialGradient(palette.right, center = Offset(424f, 8f), radius = 390f)
+            fun highlight(x: Float, color: Color) = Brush.radialGradient(
+                listOf(color.copy(alpha = .44f), color.copy(alpha = 0f)),
+                center = Offset(x, -28f), radius = 240f,
+            )
+            val leftLight = highlight(48f, palette.left.first())
+            val rightLight = highlight(768f, palette.right.first())
+            val edge = Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = if (appearance.dark) .26f else .52f), Color.White.copy(alpha = 0f)),
+                endY = art.height * .69f,
+            )
+            val rim = Stroke(width = 1.6f)
+            // Fade all layers together into the actual card surface. The portrait is a separate sibling.
+            val fade = Brush.verticalGradient(
+                0f to surface.copy(alpha = 0f),
+                .42f to surface.copy(alpha = 0f),
+                .56f to surface.copy(alpha = .12f),
+                .68f to surface.copy(alpha = .41f),
+                .80f to surface.copy(alpha = .74f),
+                .92f to surface.copy(alpha = .95f),
+                1f to surface,
+                endY = art.height,
+            )
+            onDrawBehind {
+                clipRect {
+                    scale(size.width / art.width, size.height / art.height, Offset.Zero) {
+                        drawRect(backdrop, size = art)
+                        drawPath(left, cyanOrRose, alpha = .94f)
+                        drawPath(left, edge, style = rim)
+                        drawPath(right, lilacOrPeach, alpha = .93f)
+                        drawPath(right, edge, style = rim)
+                        drawRect(leftLight, size = art)
+                        drawRect(rightLight, size = art)
+                        drawRect(fade, size = art)
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable
