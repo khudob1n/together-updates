@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
@@ -58,11 +60,6 @@ internal fun ProfileScreen(
     val incoming by pendingInvitation.collectAsState()
     val paired = demoMode || account.pair != null
     val enabled = demoMode || !account.busy
-    val detail = when {
-        demoMode -> "Демо-режим"
-        account.signedInEmail?.endsWith("@telegram.together.invalid") == true -> "Вход через Telegram"
-        else -> account.signedInEmail.orEmpty()
-    }
     val status = when {
         demoMode -> "Демо-партнёр"
         partner?.lastSeenSecondsAgo != null -> partner.statusLabel()
@@ -100,11 +97,7 @@ internal fun ProfileScreen(
                         fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.headlineMedium,
                         maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
-                    if (detail.isNotBlank()) Text(
-                        detail, Modifier.padding(top = 3.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
+                    ProfileSignInMethod(account.signedInEmail, demoMode, appearance.dark)
                 }
             }
             ProfileDivider()
@@ -177,6 +170,42 @@ internal fun ProfileScreen(
             incoming.takeUnless { demoMode }, openChat = { dismiss(); openChat() }, onDismiss = dismiss,
         )
         null -> Unit
+    }
+}
+
+@Composable
+private fun ProfileSignInMethod(email: String?, demoMode: Boolean, dark: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    if (!demoMode && email?.endsWith("@telegram.together.invalid") == true) {
+        val blue = Color(0xFF229ED9)
+        Row(
+            Modifier.padding(top = 8.dp)
+                .background(lerp(colors.surface, blue, if (dark) .18f else .10f), SquircleShape(15.dp))
+                .padding(start = 5.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(22.dp).background(
+                    Brush.verticalGradient(listOf(Color(0xFF39BCF6), Color(0xFF0789CF))), CircleShape,
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                TelegramIcon(Modifier.size(16.dp), Color.White)
+            }
+            Text(
+                "Вход через Telegram", color = if (dark) Color(0xFFADE2FF) else Color(0xFF096599),
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+        }
+    } else {
+        val detail = if (demoMode) "Демо-режим" else email.orEmpty()
+        if (detail.isNotBlank()) Text(
+            detail, Modifier.padding(top = 3.dp), color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
