@@ -27,15 +27,11 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
@@ -47,16 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -76,18 +64,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import kotlin.math.abs
-import org.jetbrains.compose.resources.DrawableResource
-import org.jetbrains.compose.resources.painterResource
-import together.resources.Res
-import together.resources.tab_chat
-import together.resources.tab_ideas
-import together.resources.tab_map
-import together.resources.tab_profile
-import together.resources.tab_tasks
 import together.ui.SquircleShape
 import together.ui.Avatar
 import together.ui.rememberAvatar
-import together.ui.accentIconTint
+import together.ui.Symbol
+import together.ui.TogetherSymbol
 import together.ui.togetherTypography
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -124,6 +105,7 @@ import together.chat.ChatScreen
 import together.chat.PickupNavigation
 import together.chat.PickupRouteScreen
 import together.chat.PickupTripReporter
+import together.chat.PickupReminder
 import together.chat.PickupPointPicker
 import together.chat.PickupPointPickerScreen
 import together.chat.chatNowMillis
@@ -137,23 +119,37 @@ private enum class Appearance(val key: String, val accent: Color, val dark: Bool
 }
 
 private data class Palette(val appearance: Appearance) {
-    val background = if (appearance.dark) Color(0xFF111219) else Color(0xFFF6F4ED)
-    val panel = if (appearance.dark) Color(0xFF1E212B) else Color(0xFFFFFEF9)
-    val border = if (appearance.dark) Color(0xFF363946) else Color(0xFFE5E3D8)
-    val ink = if (appearance.dark) Color.White else Color(0xFF20232D)
-    val muted = if (appearance.dark) Color(0xFFAEB4C6) else Color(0xFF596071)
-    val label = if (appearance.dark) Color.White else muted
-    val accentSurface = lerp(panel, appearance.accent, if (appearance.dark) .25f else .10f)
-
-    fun colors() = if (appearance.dark) {
-        darkColorScheme(primary = appearance.accent, onPrimary = Color.White, background = background,
-            onBackground = ink, surface = panel, onSurface = ink, onSurfaceVariant = label, outline = muted,
-            secondaryContainer = accentSurface, onSecondaryContainer = ink)
-    } else {
-        lightColorScheme(primary = appearance.accent, onPrimary = Color.White, background = background,
-            onBackground = ink, surface = panel, onSurface = ink, onSurfaceVariant = label, outline = muted,
-            secondaryContainer = accentSurface, onSecondaryContainer = ink)
+    private val pink = appearance == Appearance.PinkLight || appearance == Appearance.PinkDark
+    val background = when {
+        appearance.dark -> if (pink) Color(0xFF260E22) else Color(0xFF0C1430)
+        pink -> Color(0xFFFFF5F8)
+        else -> Color(0xFFF3F6FE)
     }
+    val panel = when {
+        !appearance.dark -> Color.White
+        pink -> Color(0xFF39182F)
+        else -> Color(0xFF182343)
+    }
+    val ink = if (appearance.dark) Color(0xFFFCFBFF) else Color(0xFF171B31)
+    val muted = lerp(ink, panel, if (appearance.dark) .26f else .32f)
+    val border = lerp(panel, ink, if (appearance.dark) .12f else .085f)
+    val accentSurface = lerp(panel, appearance.accent, if (appearance.dark) .28f else .10f)
+    val accentInk = when {
+        appearance.dark -> lerp(appearance.accent, Color.White, .62f)
+        pink -> Color(0xFFB61147)
+        else -> Color(0xFF2048C8)
+    }
+
+    fun colors() = (if (appearance.dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = appearance.accent, onPrimary = Color.White,
+        primaryContainer = accentSurface, onPrimaryContainer = accentInk,
+        secondary = accentInk, secondaryContainer = accentSurface, onSecondaryContainer = accentInk,
+        background = background, onBackground = ink, surface = panel, onSurface = ink,
+        surfaceVariant = background, onSurfaceVariant = muted, surfaceTint = Color.Transparent,
+        surfaceContainerLow = panel, surfaceContainer = panel, surfaceContainerHigh = panel,
+        surfaceContainerHighest = lerp(panel, ink, .08f),
+        outline = muted, outlineVariant = border,
+    )
 }
 
 private val LocalPalette = staticCompositionLocalOf { Palette(Appearance.BlueLight) }
@@ -166,7 +162,9 @@ private data class DemoTaskRepeat(val id: Long, val completionRevision: Int)
 internal fun filledInputColors(): TextFieldColors {
     val colors = MaterialTheme.colorScheme
     return TextFieldDefaults.colors(
-        focusedContainerColor = lerp(colors.secondaryContainer, colors.primary, .12f),
+        focusedContainerColor = lerp(colors.secondaryContainer, colors.primary, .08f),
+        focusedLabelColor = colors.onPrimaryContainer,
+        cursorColor = colors.onPrimaryContainer,
         unfocusedContainerColor = colors.secondaryContainer,
         disabledContainerColor = colors.surface,
         focusedIndicatorColor = Color.Transparent,
@@ -191,42 +189,12 @@ private val TabMotion = spring<Float>(
     visibilityThreshold = .005f,
 )
 
-// Regions follow the features of the original shaded bitmaps in a 144-unit viewport.
-private class IconPart(color: Color, outline: Path.() -> Unit) {
-    val tint = accentIconTint(color, vivid = true)
-    val path = Path().apply(outline)
-}
-
-private enum class Tab(val title: String, val icon: DrawableResource, color: Color, vararg val parts: IconPart) {
-    Profile("Профиль", Res.drawable.tab_profile, Color(0xFFC08AFF), IconPart(Color(0xFFFFB179)) {
-        addOval(Rect(38.3f, 16f, 101.5f, 81f))
-    }),
-    Ideas("Идеи", Res.drawable.tab_ideas, Color(0xFFFFD323), IconPart(Color(0xFF7FC7F2)) {
-        addRect(Rect(0f, 102f, 144f, 144f))
-    }),
-    Map("Карта", Res.drawable.tab_map, Color(0xFFFFD34E),
-        IconPart(Color(0xFF50EE83)) { addRect(Rect(0f, 0f, 43f, 144f)) },
-        IconPart(Color(0xFF45DCFF)) { addRect(Rect(100f, 0f, 144f, 144f)) }),
-    Tasks("Задачи", Res.drawable.tab_tasks, Color(0xFF66F446)),
-    Chat("Чат", Res.drawable.tab_chat, Color.White, IconPart(Color(0xFF2352E5)) {
-        for (x in listOf(46.5f, 72f, 96.5f)) addOval(Rect(x - 7.7f, 59.7f, x + 7.7f, 75.8f))
-    });
-
-    val tint = accentIconTint(color, vivid = true)
-}
-
-private class SelectedTabPainter(val tab: Tab, val original: Painter) : Painter() {
-    override val intrinsicSize get() = original.intrinsicSize
-
-    override fun DrawScope.onDraw() {
-        val viewport = Size(144f, 144f)
-        scale(size.width / viewport.width, size.height / viewport.height, Offset.Zero) {
-            with(original) { draw(viewport, colorFilter = tab.tint) }
-            for (part in tab.parts) clipPath(part.path) {
-                with(original) { draw(viewport, colorFilter = part.tint) }
-            }
-        }
-    }
+private enum class Tab(val title: String, val symbol: TogetherSymbol) {
+    Profile("Профиль", TogetherSymbol.Profile),
+    Ideas("Идеи", TogetherSymbol.Bulb),
+    Map("Карта", TogetherSymbol.Pin),
+    Tasks("Задачи", TogetherSymbol.Document),
+    Chat("Чат", TogetherSymbol.Chat),
 }
 
 @Composable
@@ -310,7 +278,8 @@ internal fun TogetherApp(
                 }
                 val ideasAccountKey = account.signedInEmail.takeUnless { demoMode } ?: "demo"
                 var openIdeaFolder by rememberSaveable(ideasAccountKey) { mutableStateOf<Long?>(null) }
-                var creatingIdeaFolder by rememberSaveable(ideasAccountKey) { mutableStateOf(false) }
+                var folderTitle by rememberSaveable(ideasAccountKey) { mutableStateOf<String?>(null) }
+                var creatingInIdeas by rememberSaveable(ideasAccountKey) { mutableStateOf(false) }
                 val content = rememberPairContent(
                     account,
                     chatDiskCache,
@@ -356,6 +325,7 @@ internal fun TogetherApp(
                 ScreenBackHandler(enabled = editingTask && !taskSaving) { taskEditor = null }
                 val chatComposer = remember(ideasAccountKey, chatPair) { ChatComposer() }
                 var pickupRoute by remember(chatComposer) { mutableStateOf<ChatMessage?>(null) }
+                var minimized by remember(pickupRoute) { mutableStateOf(false) }
                 var pickupPointPicker by remember(chatComposer) { mutableStateOf<PickupPointPicker?>(null) }
                 val scope = rememberCoroutineScope()
                 val snackbar = remember { SnackbarHostState() }
@@ -407,14 +377,33 @@ internal fun TogetherApp(
                 Box(Modifier.fillMaxSize()) {
                     // Keep the native map mounted so its camera and loaded tiles survive tab changes.
                     val accentHex = if (appearance.key.startsWith("pink")) "E52352" else "2352E5"
-                    val mapOverlay = pickupRoute != null || pickupPointPicker != null
+                    val mapOverlay = (pickupRoute != null && !minimized) || pickupPointPicker != null
                     val mapVisible = tab == Tab.Map && !demoMode && !mapOverlay
-                    val mapStore = rememberMapPartner(account, active = mapVisible)
+                    val incomingTrip = pickupRoute?.mine == false && chatPair != null
+                    var sharingTrip by remember(pickupRoute) { mutableStateOf(false) }
+                    val sharingMap = mapVisible && !incomingTrip
+                    val mapStore = rememberMapPartner(
+                        account, active = mapVisible || incomingTrip, sendLocation = sharingMap || sharingTrip,
+                    )
                     val partner = mapStore.data
                     var focusRequest by remember { mutableIntStateOf(0) }
+                    var focusPartner by remember(chatPair) { mutableStateOf(false) }
+                    val showPartner = {
+                        tab = Tab.Map
+                        focusPartner = true
+                    }
+                    PickupReminder(sharedChat, snackbar, enabled = !mapOverlay && !demoMode, openMap = showPartner)
+                    LaunchedEffect(mapVisible, focusPartner) {
+                        if (!focusPartner) return@LaunchedEffect
+                        if (mapVisible) {
+                            mapStore.refresh()
+                            if (mapStore.data.point != null) focusRequest++
+                        }
+                        focusPartner = false
+                    }
                     val tracking = MapTracking(
                         partner.point, partner.ownDetails,
-                        sharing = mapVisible && partner.sharing && !mapStore.changingSharing,
+                        sharing = sharingMap && partner.sharing && !mapStore.changingSharing,
                         permissionRequest = mapStore.permissionRequest,
                         focusRequest = focusRequest,
                         onLocation = mapStore::offer,
@@ -429,9 +418,9 @@ internal fun TogetherApp(
                     val density = LocalDensity.current
                     val topSpace = if (headerHeight == 0) 96.dp else with(density) { headerHeight.toDp() }
                     val keyboard = WindowInsets.ime.getBottom(density) > 0
-                    val tabBarSpace = if (tabBarHeight == 0) 82.dp else with(density) { tabBarHeight.toDp() }
+                    val tabBarSpace = if (tabBarHeight == 0) 90.dp else with(density) { tabBarHeight.toDp() }
                     val bottomSpace = if (keyboard || editingTask) 0.dp else tabBarSpace
-                    val chatVisible = tab == Tab.Chat && pickupRoute == null
+                    val chatVisible = tab == Tab.Chat && (pickupRoute == null || minimized)
                     val placeChat = chatVisible && pickupPointPicker == null
                     val safeEdges = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
                     Box(
@@ -560,9 +549,12 @@ internal fun TogetherApp(
                                         shared = content.takeIf { sharedPair != null },
                                         accountKey = ideasAccountKey,
                                         openFolderId = openIdeaFolder,
-                                        onFolderChange = { openIdeaFolder = it },
-                                        creating = creatingIdeaFolder,
-                                        onCreateDismiss = { creatingIdeaFolder = false },
+                                        onFolderChange = {
+                                            openIdeaFolder = it?.id
+                                            folderTitle = it?.name
+                                        },
+                                        creating = creatingInIdeas,
+                                        onCreateDismiss = { creatingInIdeas = false },
                                         topSpace = topSpace,
                                         bottomSpace = bottomSpace,
                                         border = BorderStroke(1.dp, palette.border),
@@ -612,7 +604,14 @@ internal fun TogetherApp(
                                 ChatScreen(
                                     messages = sharedChat?.messages ?: messages,
                                     pickupTrips = sharedChat?.pickupTrips.orEmpty(),
-                                    openPickupRoute = { pickupRoute = it },
+                                    openPickupRoute = { message ->
+                                        when {
+                                            pickupRoute == null -> pickupRoute = message
+                                            pickupRoute?.id == message.id -> minimized = false
+                                            else -> scope.launch { snackbar.showSnackbar("Сначала завершите текущую поездку") }
+                                        }
+                                    },
+                                    showPartner = showPartner,
                                     pickPickupPoint = { initial, complete ->
                                         pickupPointPicker = PickupPointPicker(initial) { selection ->
                                             pickupPointPicker = null
@@ -748,7 +747,7 @@ internal fun TogetherApp(
                         Modifier.fillMaxWidth()
                             .onSizeChanged { headerHeight = it.height }
                             .background(screenEdgeFade(palette.background))
-                            .statusBarsPadding(),
+                            .statusBarsPadding().padding(top = if (minimized) 60.dp else 0.dp),
                     ) {
                         tabTransition.AnimatedContent(
                             transitionSpec = {
@@ -789,34 +788,40 @@ internal fun TogetherApp(
                                         }
                                     }
                                 } else {
+                                    val folderOpen = screen == Tab.Ideas && openIdeaFolder != null
                                     Text(
-                                        if (screen == Tab.Tasks && editingTask) {
-                                            if (taskEditor?.original == null) "Новая задача" else "Задача"
-                                        } else screen.title,
+                                        when {
+                                            screen == Tab.Tasks && editingTask -> if (taskEditor?.original == null) "Новая задача" else "Задача"
+                                            folderOpen -> folderTitle ?: screen.title
+                                            else -> screen.title
+                                        },
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.fillMaxWidth()
                                             .padding(horizontal = if (screen in listOf(Tab.Ideas, Tab.Tasks)) 76.dp else 0.dp)
                                             .semantics { heading() },
                                         color = palette.ink,
-                                        style = if (screen == Tab.Tasks && editingTask) MaterialTheme.typography.headlineSmall
+                                        style = if (folderOpen || screen == Tab.Tasks && editingTask) MaterialTheme.typography.headlineSmall
                                             else MaterialTheme.typography.displaySmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         textAlign = TextAlign.Center,
                                     )
                                 }
                                 if (screen == Tab.Ideas && tab == Tab.Ideas) {
-                                    val back = openIdeaFolder != null
+                                    val insideFolder = openIdeaFolder != null
+                                    val edge = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                                        .padding(horizontal = 24.dp)
+                                    if (insideFolder) {
+                                        HeaderActionButton(
+                                            Modifier.align(Alignment.CenterStart).then(edge), HeaderGlyph.Back,
+                                            "Назад к папкам", appearance.dark,
+                                        ) { openIdeaFolder = null }
+                                    }
                                     HeaderActionButton(
-                                        modifier = Modifier
-                                            .align(if (back) Alignment.CenterStart else Alignment.CenterEnd)
-                                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                                            .padding(horizontal = 24.dp),
-                                        glyph = if (back) HeaderGlyph.Back else HeaderGlyph.AddFolder,
-                                        label = if (back) "Назад к папкам" else "Новая папка",
-                                        dark = appearance.dark,
-                                        onClick = {
-                                            if (back) openIdeaFolder = null else creatingIdeaFolder = true
-                                        },
-                                    )
+                                        Modifier.align(Alignment.CenterEnd).then(edge),
+                                        if (insideFolder) HeaderGlyph.Add else HeaderGlyph.AddFolder,
+                                        if (insideFolder) "Новая идея" else "Новая папка",
+                                        appearance.dark, prominent = true,
+                                    ) { creatingInIdeas = true }
                                 }
                                 if (screen == Tab.Tasks && tab == Tab.Tasks && canUseTasks) {
                                     val editor = taskEditor
@@ -872,7 +877,15 @@ internal fun TogetherApp(
                                 scope, chatPair, message.id, content.chat?.pickupTrips?.get(message.id)?.id, content::publishPickup,
                             )
                         })
-                        PickupRouteScreen(pickup, navigation, shareTrip, appearance.dark, close = { pickupRoute = null }) { modifier, route ->
+                        PickupRouteScreen(
+                            pickup, navigation, shareTrip, appearance.dark,
+                            minimized = minimized,
+                            onMinimized = { minimized = it },
+                            onSharingChanged = { sharingTrip = it },
+                            publishFix = if (incomingTrip && partner.sharing && partner.pairId == chatPair &&
+                                !mapStore.changingSharing) mapStore::offer else null,
+                            close = { pickupRoute = null },
+                        ) { modifier, route ->
                             mapContent(
                                 modifier, appearance.dark, true, accentHex, false, displayName, avatar,
                                 MapTracking(null, null, false, 0, 0, {}, routePreview = true, route = route),
@@ -956,22 +969,11 @@ private fun AppearanceMenu(current: Appearance, onSelect: (Appearance) -> Unit) 
 
 @Composable
 private fun TogetherTabBar(selectedTab: Tab, chatUnread: Boolean, modifier: Modifier, onSelect: (Tab) -> Unit) {
-    val inactiveColor = inactiveTabIconColor()
-    val inactiveTint = remember(inactiveColor) { accentIconTint(inactiveColor) }
-    TogetherTabs(Tab.entries, selectedTab, Tab::title, onSelect, modifier, hasBadge = { it == Tab.Chat && chatUnread }) { tab, selected, iconModifier ->
-        val icon = painterResource(tab.icon)
-        Image(
-            painter = if (selected) remember(icon, tab) { SelectedTabPainter(tab, icon) } else icon,
-            contentDescription = null,
-            modifier = iconModifier,
-            colorFilter = if (selected) null else inactiveTint,
-        )
+    TogetherTabs(Tab.entries, selectedTab, Tab::title, onSelect, modifier,
+        hasBadge = { it == Tab.Chat && chatUnread }) { tab, iconModifier ->
+        Symbol(tab.symbol, iconModifier)
     }
 }
-
-@Composable
-internal fun inactiveTabIconColor(): Color =
-    if (LocalPalette.current.appearance.dark) Color(0xFFA8A8A8) else Color(0xFF707070)
 
 @Composable
 internal fun <T> TogetherTabs(
@@ -984,11 +986,11 @@ internal fun <T> TogetherTabs(
     selectDuringDrag: Boolean = true,
     onSelectionSettled: ((T) -> Unit)? = null,
     hasBadge: (T) -> Boolean = { false },
-    icon: @Composable (T, Boolean, Modifier) -> Unit,
+    icon: @Composable (T, Modifier) -> Unit,
 ) {
     val tabShape = SquircleShape(20.dp)
-    val tabSpacing = 4.dp
-    val tabHeight = 52.dp
+    val tabSpacing = 2.dp
+    val tabHeight = 60.dp
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val palette = LocalPalette.current
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
@@ -1010,8 +1012,10 @@ internal fun <T> TogetherTabs(
     }
     Surface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        shape = SquircleShape(32.dp),
+        shape = SquircleShape(28.dp),
         color = palette.panel,
+        border = BorderStroke(1.dp, palette.border),
+        shadowElevation = 4.dp,
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp)) {
             val tabWidth = ((maxWidth - tabSpacing * (tabs.size - 1)) / tabs.size)
@@ -1029,7 +1033,7 @@ internal fun <T> TogetherTabs(
                         val pulse = 4f * arrival * (1f - arrival)
                         scaleY = 1f + .022f * pulse * pulse
                     }
-                    .background(palette.appearance.accent, tabShape),
+                    .background(palette.accentSurface, tabShape),
             )
             Row(
                 modifier = Modifier.fillMaxWidth().selectableGroup()
@@ -1062,9 +1066,6 @@ internal fun <T> TogetherTabs(
                     val selected = item == selectedTab
                     val highlighted = index == highlightedIndex
                     val unread = hasBadge(item) && !selected
-                    val emphasis = if (highlighted) {
-                        (1f - abs(indicatorIndex - index)).coerceIn(0f, 1f)
-                    } else 0f
                     val iconSelection by animateFloatAsState(
                         targetValue = if (highlighted) 1f else 0f,
                         animationSpec = TabMotion,
@@ -1089,104 +1090,37 @@ internal fun <T> TogetherTabs(
                             },
                     ) {
                         icon(
-                            item, highlighted, Modifier
-                                .align(Alignment.Center)
-                                .size(26.dp)
+                            item, Modifier.align(Alignment.TopCenter).padding(top = 4.dp).size(34.dp)
                                 .graphicsLayer {
                                     val progress = iconSelection.coerceIn(0f, 1f)
-                                    val scale = 1f + .18f * (1f - progress)
-                                    scaleX = scale
-                                    scaleY = scale
-                                    translationY = -6.dp.toPx() * progress
+                                    scaleX = .87f + .13f * progress
+                                    scaleY = scaleX
+                                    alpha = .78f + .22f * progress
                                 },
                         )
                         if (unread) {
                             Box(
                                 Modifier.align(Alignment.Center)
-                                    .offset(x = 13.dp, y = (-12).dp)
-                                    .size(10.dp)
-                                    .background(palette.appearance.accent, CircleShape),
+                                    .offset(x = 15.dp, y = (-21).dp)
+                                    .size(12.dp).background(palette.panel, CircleShape)
+                                    .padding(1.5.dp).background(Color(0xFFEF3154), CircleShape),
                             )
                         }
                         Text(
                             title(item),
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = 5.dp)
-                                .graphicsLayer {
-                                    alpha = emphasis
-                                }
-                                .clearAndSetSemantics {},
-                            color = Color.White,
+                                .padding(bottom = 5.dp).clearAndSetSemantics {},
+                            color = lerp(palette.muted, palette.accentInk, iconSelection.coerceIn(0f, 1f)),
                             style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (highlighted) FontWeight.ExtraBold else FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
                         )
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-internal fun EntryField(label: String, action: String, modifier: Modifier, submit: suspend (String) -> Boolean) {
-    val scope = rememberCoroutineScope()
-    var sending by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf("") }
-    Row(
-        modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        TextField(
-            value = draft,
-            onValueChange = { draft = it.take(500) },
-            enabled = !sending,
-            modifier = Modifier.weight(1f),
-            label = { Text(label) },
-            singleLine = true,
-            shape = ControlShape,
-            colors = filledInputColors(),
-        )
-        Button(
-            enabled = !sending && draft.isNotBlank(),
-            shape = ControlShape,
-            onClick = {
-                sending = true
-                scope.launch {
-                    try {
-                        if (submit(draft.trim())) draft = ""
-                    } finally { sending = false }
-                }
-            },
-        ) { Text(action) }
-    }
-}
-
-@Composable
-internal fun ListWithEntry(
-    topSpace: Dp,
-    bottomSpace: Dp,
-    label: String,
-    add: suspend (String) -> Boolean,
-    rows: LazyListScope.() -> Unit,
-) {
-    var entryHeight by remember { mutableIntStateOf(0) }
-    val entrySpace = if (entryHeight == 0) 56.dp else with(LocalDensity.current) { entryHeight.toDp() }
-    Box(Modifier.fillMaxSize().imePadding()) {
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topSpace,
-                bottom = bottomSpace + entrySpace + 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            content = rows,
-        )
-        EntryField(
-            label, "Добавить",
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottomSpace)
-                .onSizeChanged { entryHeight = it.height }.padding(horizontal = 24.dp),
-            add,
-        )
     }
 }
 

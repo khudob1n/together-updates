@@ -1,6 +1,16 @@
 package together.chat
 
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import together.account.PairChat
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
@@ -27,6 +37,10 @@ internal data class PickupTrip(
     val etaMillis: Long?,
     val updatedAt: Long,
 ) {
+    fun current(now: Long) = state == PickupState.Driving && now - updatedAt in -30_000L until 120_000L
+
+    fun near(now: Long) = current(now) && etaMillis != null && etaMillis - now in 0L..120_000L
+
     companion object {
         fun parse(json: JsonObject): PickupTrip? {
             return PickupTrip(
@@ -35,6 +49,34 @@ internal data class PickupTrip(
                 etaMillis = (json["eta_ms"] as? JsonPrimitive)?.longOrNull,
                 updatedAt = (json["updated_at_ms"] as? JsonPrimitive)?.longOrNull ?: return null,
             )
+        }
+    }
+}
+
+/** Use only the requester's own card and the latest fresh estimate from the driver. */
+@Composable
+internal fun PickupReminder(chat: PairChat?, host: SnackbarHostState, enabled: Boolean, openMap: () -> Unit) {
+    val latest = remember(chat) {
+        chat?.messages?.asSequence()?.filter { it.mine && it.request is ChatRequest.Pickup }
+            ?.mapNotNull { chat.pickupTrips[it.id] }
+            ?.filter { it.state == PickupState.Driving }
+            ?.maxByOrNull { it.updatedAt }
+    }
+    var announced by rememberSaveable(chat?.pairId) { mutableStateOf<String?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, latest, host, enabled) {
+        if (!enabled) return@LaunchedEffect
+        val trip = latest ?: return@LaunchedEffect
+        val eta = trip.etaMillis ?: return@LaunchedEffect
+        if (trip.id == announced) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay((eta - chatNowMillis() - 120_000L).coerceAtLeast(0L))
+            if (trip.id != announced && trip.near(chatNowMillis())) {
+                announced = trip.id
+                if (host.showSnackbar("Пора выходить · партнёр уже рядом", "Карта") == SnackbarResult.ActionPerformed) {
+                    openMap()
+                }
+            }
         }
     }
 }
@@ -61,8 +103,10 @@ internal class PickupTripReporter(
         val elapsed = lastUpdate?.elapsedNow()?.inWholeSeconds
         val before = lastEta
         val signalChanged = (before == null) != (eta == null)
+        val now = chatNowMillis()
+        val crossedReminder = before != null && eta != null && (before - now <= 120_000L) != (eta - now <= 120_000L)
         val estimateChanged = before != null && eta != null && abs(eta - before) >= 30_000
-        if (elapsed != null && !signalChanged && elapsed < 45 && (!estimateChanged || elapsed < 8)) return
+        if (elapsed != null && !signalChanged && !crossedReminder && elapsed < 45 && (!estimateChanged || elapsed < 8)) return
         lastEta = eta
         lastUpdate = TimeSource.Monotonic.markNow()
         send(PickupState.Driving, eta)

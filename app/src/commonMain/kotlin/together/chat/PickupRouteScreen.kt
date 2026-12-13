@@ -37,7 +37,10 @@ import together.CardShape
 import together.HeaderActionButton
 import together.HeaderGlyph
 import together.ScreenBackHandler
+import together.account.MapLocationSample
 import together.account.MapRoute
+import together.ui.Symbol
+import together.ui.TogetherSymbol
 import together.account.RouteCoordinate
 import together.screenEdgeFade
 import together.ui.ModalButton
@@ -55,6 +58,10 @@ internal fun PickupRouteScreen(
     navigation: PickupNavigation,
     shareTrip: (() -> PickupTripReporter)?,
     dark: Boolean,
+    minimized: Boolean,
+    onMinimized: (Boolean) -> Unit,
+    publishFix: ((MapLocationSample) -> Unit)?,
+    onSharingChanged: (Boolean) -> Unit,
     close: () -> Unit,
     map: @Composable (Modifier, MapRoute?) -> Unit,
 ) {
@@ -62,6 +69,9 @@ internal fun PickupRouteScreen(
     val density = LocalDensity.current
     var panelHeight by remember { mutableIntStateOf(0) }
     var reporter by remember(navigation) { mutableStateOf<PickupTripReporter?>(null) }
+    val publish by rememberUpdatedState(publishFix)
+    var sharePosition by remember(navigation) { mutableStateOf(false) }
+    LaunchedEffect(publishFix == null) { if (publishFix == null) sharePosition = false }
     val locate = rememberPickupLocation()
     val token = pickupMapToken()
     val http = remember { HttpClient { install(HttpTimeout) { requestTimeoutMillis = 10_000 } } }
@@ -86,6 +96,7 @@ internal fun PickupRouteScreen(
     var loading by remember(pickup) { mutableStateOf("Строим маршрут") }
     var error by remember(pickup) { mutableStateOf<String?>(null) }
     var guiding by remember(pickup) { mutableStateOf(false) }
+    LaunchedEffect(guiding, sharePosition) { onSharingChanged(guiding && sharePosition) }
     var voiceMuted by remember(navigation) { mutableStateOf(navigation.isVoiceMuted()) }
     var following by remember(pickup) { mutableStateOf(false) }
     var arrived by remember(pickup) { mutableStateOf(false) }
@@ -95,11 +106,14 @@ internal fun PickupRouteScreen(
     var attempt by remember(pickup) { mutableIntStateOf(0) }
     val destination = meeting
     val exit = {
+        guiding = false
         reporter?.finish(arrived = false)
         navigation.stop()
         close()
     }
-    ScreenBackHandler(enabled = true, onBack = exit)
+    ScreenBackHandler(enabled = !minimized) {
+        if (guiding) onMinimized(true) else exit()
+    }
 
     LaunchedEffect(pickup, navigation, service, addressConfirmed, attempt) {
         error = null
@@ -151,7 +165,7 @@ internal fun PickupRouteScreen(
     fun updateProgress(updated: PickupNavigationProgress) {
         progress = updated
         eta = arrivalTime(updated.durationSeconds)
-        if (reroute != PickupRerouteStatus.Fetching) reporter?.progress(eta?.toEpochMilliseconds())
+        if (reroute == PickupRerouteStatus.Finished) reporter?.progress(eta?.toEpochMilliseconds())
     }
 
     fun start() {
@@ -175,9 +189,12 @@ internal fun PickupRouteScreen(
                 updateProgress(progress)
             }
 
-            override fun onLocation(position: RouteCoordinate, bearing: Double) {
+            override fun onLocation(position: RouteCoordinate, bearing: Double, fix: MapLocationSample) {
                 if (!guiding) return
-                if (lastFix == null) reporter?.progress(eta?.toEpochMilliseconds())
+                if (lastFix == null && reroute == PickupRerouteStatus.Finished) {
+                    reporter?.progress(eta?.toEpochMilliseconds())
+                }
+                if (sharePosition) publish?.invoke(fix)
                 origin = position
                 if (bearing in 0.0..360.0) course = bearing
                 lastFix = TimeSource.Monotonic.markNow()
@@ -187,7 +204,7 @@ internal fun PickupRouteScreen(
             override fun onReroute(status: PickupRerouteStatus) {
                 if (!guiding) return
                 reroute = status
-                if (status == PickupRerouteStatus.Fetching) reporter?.progress(null)
+                if (status != PickupRerouteStatus.Finished) reporter?.progress(null)
             }
 
             override fun onArrival() {
@@ -195,6 +212,7 @@ internal fun PickupRouteScreen(
                 guiding = false
                 following = false
                 arrived = true
+                onMinimized(false)
                 reporter?.finish(arrived = true)
                 navigation.stop()
             }
@@ -210,6 +228,7 @@ internal fun PickupRouteScreen(
                 following = false
                 navigation.stop()
                 route = null
+                onMinimized(false)
                 error = "Не удалось начать ведение. Построй маршрут ещё раз"
             }
         })
@@ -219,25 +238,57 @@ internal fun PickupRouteScreen(
     val currentRoute = route
     val currentProgress = progress
     val explore = remember { { following = false } }
+    val status = when {
+        !locationConfirmed -> "Местоположение уточняется"
+        reroute == PickupRerouteStatus.Fetching -> "Перестраиваем маршрут"
+        reroute == PickupRerouteStatus.Failed -> "Не удалось перестроить маршрут"
+        currentProgress?.instruction == null && currentProgress?.maneuverType != "arrive" -> "Определяем следующий манёвр"
+        else -> null
+    }
+    val reliableEta = eta.takeIf { locationConfirmed && reroute == PickupRerouteStatus.Finished }
+    if (guiding && minimized) {
+        // Keep the native navigation session and its callbacks alive without a second map.
+        val cue = status ?: currentProgress?.let { distanceLabel(it.maneuverDistanceMeters) + " · " + it.nextStreet() }.orEmpty()
+        Surface(
+            onClick = { following = true; onMinimized(false) },
+            modifier = Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 4.dp)
+                .fillMaxWidth().height(52.dp).semantics {
+                    contentDescription = listOfNotNull("Развернуть маршрут", cue,
+                        reliableEta?.let { "Прибытие в ${arrivalLabel(it)}" }).joinToString(". ")
+                },
+            shape = CardShape, color = colors.primary, contentColor = colors.onPrimary,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (currentProgress != null && status == null) {
+                    ManeuverArrow(currentProgress, Modifier.size(28.dp))
+                } else Symbol(TogetherSymbol.Pin, Modifier.size(28.dp))
+                Text(
+                    cue,
+                    Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                reliableEta?.let { Text(arrivalLabel(it), style = MaterialTheme.typography.titleMedium) }
+            }
+        }
+        return
+    }
     val routeMap = destination?.let {
-        MapRoute(it.position, origin, currentRoute?.path.orEmpty(), following, guiding || arrived, course, explore,
+        MapRoute(it.position, origin, currentRoute?.path.orEmpty(), following, guiding || arrived, course.takeIf { guiding && locationConfirmed }, explore,
             panelHeightDp = panelHeight.toDouble() / density.density)
     }
     Box(Modifier.fillMaxSize().background(colors.background).semantics { paneTitle = "Маршрут" }) {
         map(Modifier.matchParentSize(), routeMap)
         if (guiding) {
-            val status = when {
-                !locationConfirmed -> "Местоположение уточняется"
-                reroute == PickupRerouteStatus.Fetching -> "Перестраиваем маршрут"
-                reroute == PickupRerouteStatus.Failed -> "Не удалось перестроить маршрут"
-                currentProgress?.instruction == null && currentProgress?.maneuverType != "arrive" -> "Определяем следующий манёвр"
-                else -> null
-            }
             Row(
-                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(16.dp).widthIn(max = 420.dp).fillMaxWidth(),
+                Modifier.align(Alignment.TopCenter).background(screenEdgeFade(colors.background))
+                    .statusBarsPadding().padding(16.dp).widthIn(max = 420.dp).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.Top,
             ) {
+                HeaderActionButton(Modifier, HeaderGlyph.Collapse, "Свернуть маршрут", dark) { onMinimized(true) }
                 ManeuverCard(currentProgress, status, Modifier.weight(1f))
                 HeaderActionButton(
                     Modifier,
@@ -254,10 +305,10 @@ internal fun PickupRouteScreen(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().background(screenEdgeFade(colors.background))
                     .statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).height(48.dp),
             ) {
-                HeaderActionButton(Modifier.align(Alignment.CenterStart), HeaderGlyph.Back, "Назад в чат", dark, onClick = exit)
+                HeaderActionButton(Modifier.align(Alignment.CenterStart), HeaderGlyph.Back, "Назад", dark, onClick = exit)
                 Text(
                     "Маршрут", Modifier.align(Alignment.Center).semantics { heading() },
-                    style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
                 )
             }
         }
@@ -289,15 +340,18 @@ internal fun PickupRouteScreen(
                             )
                             Text(meetingLabel, style = MaterialTheme.typography.bodyMedium)
                             MeetingNote(pickup.note)
-                            ModalButton("Вернуться в чат", exit, Modifier.fillMaxWidth())
                         }
                         guiding && currentRoute != null -> {
-                            TripMetrics(eta, currentProgress?.distanceMeters ?: currentRoute.distanceMeters, null)
+                            TripMetrics(reliableEta, currentProgress?.distanceMeters ?: currentRoute.distanceMeters, null)
                             MeetingNote(pickup.note, maxLines = 2)
+                            if (sharePosition && publishFix != null) {
+                                ShareCarSwitch { sharePosition = false }
+                            }
                             ModalButton("Завершить поездку", exit, Modifier.fillMaxWidth(), secondary = true)
                         }
                         else -> {
-                            Text(meetingLabel, style = MaterialTheme.typography.titleMedium)
+                            Text(meetingLabel, style = MaterialTheme.typography.titleMedium,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis)
                             MeetingNote(pickup.note)
                             when {
                                 currentRoute != null -> {
@@ -306,6 +360,9 @@ internal fun PickupRouteScreen(
                                         "Партнёр увидит статус поездки и время прибытия",
                                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                                     )
+                                    if (publishFix != null) {
+                                        ShareCarSwitch(sharePosition) { sharePosition = it }
+                                    }
                                     ModalButton("Поехали", startTrip, Modifier.fillMaxWidth())
                                 }
                                 error != null -> {
@@ -326,6 +383,21 @@ internal fun PickupRouteScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ShareCarSwitch(checked: Boolean = true, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Показывать машину партнёру", style = MaterialTheme.typography.titleSmall)
+            Text("В поездке, пока Together открыт", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(
+            checked = checked, onCheckedChange = change,
+            modifier = Modifier.semantics { contentDescription = "Показывать машину партнёру" },
+        )
     }
 }
 
@@ -368,6 +440,9 @@ private fun TripMetrics(eta: Instant?, meters: Double, duration: Double?) {
     }
 }
 
+private fun PickupNavigationProgress.nextStreet(): String =
+    if (maneuverType == "arrive") "До точки встречи" else street?.takeIf { it.isNotBlank() } ?: instruction.orEmpty()
+
 @Composable
 private fun ManeuverCard(progress: PickupNavigationProgress?, status: String?, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
@@ -384,9 +459,8 @@ private fun ManeuverCard(progress: PickupNavigationProgress?, status: String?, m
                 ManeuverArrow(progress)
                 Column {
                     Text(distanceLabel(progress.maneuverDistanceMeters), style = MaterialTheme.typography.headlineSmall)
-                    val street = progress.street?.takeIf { it.isNotBlank() }
                     Text(
-                        if (progress.maneuverType == "arrive") "До точки встречи" else street ?: progress.instruction.orEmpty(),
+                        progress.nextStreet(),
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
@@ -397,9 +471,9 @@ private fun ManeuverCard(progress: PickupNavigationProgress?, status: String?, m
 }
 
 @Composable
-private fun ManeuverArrow(progress: PickupNavigationProgress) {
-    val color = MaterialTheme.colorScheme.onSurface
-    Canvas(Modifier.size(44.dp).semantics {
+private fun ManeuverArrow(progress: PickupNavigationProgress, modifier: Modifier = Modifier.size(44.dp)) {
+    val color = LocalContentColor.current
+    Canvas(modifier.semantics {
         if (progress.maneuverType != "arrive") progress.instruction?.let { contentDescription = it }
     }) {
         scale(size.width / 44, size.height / 44, pivot = Offset.Zero) {

@@ -2,8 +2,7 @@
 
 package together.account
 
-import together.resources.Res
-import together.resources.tab_profile
+import together.ui.TogetherSymbol
 import together.ui.ModalButton
 import together.ui.ModalDescription
 import together.ui.TogetherModal
@@ -74,7 +73,7 @@ internal fun PairSettings(account: Account) {
         if (account.pair != null) {
             val partner = account.pair?.get("partner") as? JsonObject
             Text(
-                partner?.text("name")?.takeIf(String::isNotBlank)?.let { "В паре с $it" } ?: "Пара подключена",
+                partner?.text("name")?.takeIf(String::isNotBlank)?: "Пара подключена",
                 style = MaterialTheme.typography.titleSmall,
             )
             TextButton(
@@ -140,7 +139,7 @@ internal fun PairSettings(account: Account) {
             if (incomingInvite == invite) pendingInvitation.value = null
         }
         TogetherModal(
-            "Принять приглашение?", Res.drawable.tab_profile, dismiss,
+            "Принять приглашение?", TogetherSymbol.Profile, dismiss,
             actions = {
                 ModalButton("Отмена", dismiss, Modifier.weight(1f), secondary = true)
                 ModalButton("Создать пару", {
@@ -156,7 +155,7 @@ internal fun PairSettings(account: Account) {
     if (confirmLeave) {
         val dismiss = { confirmLeave = false }
         TogetherModal(
-            "Выйти из пары?", Res.drawable.tab_profile, dismiss, destructive = true,
+            "Выйти из пары?", TogetherSymbol.Profile, dismiss, destructive = true,
             actions = {
                 ModalButton("Отмена", dismiss, Modifier.weight(1f), secondary = true)
                 ModalButton("Выйти", {

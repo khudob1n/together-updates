@@ -4,8 +4,6 @@ package together.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -33,8 +30,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import org.jetbrains.compose.resources.DrawableResource
-import org.jetbrains.compose.resources.painterResource
 import together.ControlShape
 import together.HeaderActionButton
 import together.HeaderGlyph
@@ -44,7 +39,7 @@ internal val ModalShape = SquircleShape(32.dp)
 @Composable
 internal fun TogetherModal(
     title: String,
-    icon: DrawableResource,
+    icon: TogetherSymbol,
     onDismiss: () -> Unit,
     destructive: Boolean = false,
     dismissEnabled: Boolean = true,
@@ -55,12 +50,6 @@ internal fun TogetherModal(
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .5f
-    val badgeInk = when {
-        destructive -> colors.error
-        dark -> lerp(colors.primary, colors.onPrimary, .38f)
-        else -> colors.primary
-    }
-    val accentSurface = if (destructive) lerp(colors.surface, colors.error, .13f) else colors.secondaryContainer
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -87,11 +76,7 @@ internal fun TogetherModal(
                 Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
-                    Modifier.fillMaxWidth().background(
-                        Brush.verticalGradient(listOf(lerp(colors.surface, accentSurface, .72f), colors.surface)),
-                    ),
-                ) {
+                Box(Modifier.fillMaxWidth()) {
                     HeaderActionButton(
                         Modifier.align(Alignment.TopStart).padding(10.dp),
                         HeaderGlyph.Back, "Закрыть окно", dark, enabled = dismissEnabled, onClick = onDismiss,
@@ -100,19 +85,15 @@ internal fun TogetherModal(
                         Box(Modifier.align(Alignment.TopEnd).padding(10.dp)) { headerAction() }
                     }
                     Column(
-                        Modifier.fillMaxWidth().padding(start = 62.dp, end = 62.dp, top = 18.dp, bottom = 10.dp),
+                        Modifier.fillMaxWidth().padding(start = 62.dp, end = 62.dp, top = 12.dp, bottom = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Box(
-                            Modifier.size(46.dp).background(accentSurface, ControlShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(painterResource(icon), null, Modifier.size(27.dp), colorFilter = accentIconTint(badgeInk, vivid = true))
-                        }
+                        Symbol(icon, Modifier.size(46.dp))
                         Text(
                             title, Modifier.semantics { heading() }, textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.titleLarge,
+                            color = if (destructive) colors.error else colors.onSurface,
                         )
                     }
                 }
@@ -167,7 +148,7 @@ internal fun ModalButton(
 @Composable
 internal fun TogetherDateModal(
     title: String,
-    icon: DrawableResource,
+    icon: TogetherSymbol,
     state: DatePickerState,
     onDismiss: () -> Unit,
     onSelect: (Long) -> Unit,

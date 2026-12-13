@@ -1,7 +1,6 @@
 package together
 
-import together.resources.Res
-import together.resources.chat_down
+import together.ui.TogetherSymbol
 import together.ui.ModalButton
 import together.ui.ModalDescription
 import together.ui.TogetherModal
@@ -124,7 +123,7 @@ class MainActivity : ComponentActivity() {
                 readyUpdate?.let { apk ->
                     val dismiss = { readyUpdate = null }
                     TogetherModal(
-                        "Обновление готово", Res.drawable.chat_down, dismiss,
+                        "Обновление готово", TogetherSymbol.Document, dismiss,
                         actions = {
                             ModalButton("Позже", dismiss, Modifier.weight(1f), secondary = true)
                             ModalButton("Установить", {

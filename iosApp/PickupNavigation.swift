@@ -178,7 +178,13 @@ final class TogetherPickupNavigation: NSObject, PickupNavigation {
         lastRawTimestamp = raw.timestamp
         let location = matching.enhancedLocation
         let position = RouteCoordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)
-        listener?.onLocation(position: position, bearing: location.course)
+        let fix = MapLocationSample(
+            latitude: raw.coordinate.latitude, longitude: raw.coordinate.longitude,
+            accuracyMeters: raw.horizontalAccuracy,
+            capturedAtMillis: Int64(raw.timestamp.timeIntervalSince1970 * 1000),
+            speedMetersPerSecond: raw.speed, batteryPercent: -1
+        )
+        listener?.onLocation(position: position, bearing: location.course, fix: fix)
     }
 
     private func updateRoute(_ route: NavigationRoute) {

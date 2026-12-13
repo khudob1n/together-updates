@@ -38,6 +38,8 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     private var tracking: MapTracking?
     private var routeLines: PolylineAnnotationManager?
     private var routeDots: CircleAnnotationManager?
+    private var vehicle: PointAnnotationManager?
+    private var vehicleImage: UIImage?
     private var drawnRoute: MapRoute?
     private var needsRouteCamera = false
     private var wasFollowingRoute = false
@@ -93,6 +95,32 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         startSharedTrackingIfNeeded()
     }
 
+    private func vehiclePointer() -> UIImage {
+        if let vehicleImage { return vehicleImage }
+        let rgb = UInt32(accentHex, radix: 16) ?? 0x2352E5
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { _ in
+            let arrow = UIBezierPath()
+            arrow.move(to: CGPoint(x: 20, y: 4))
+            arrow.addLine(to: CGPoint(x: 34, y: 34))
+            arrow.addLine(to: CGPoint(x: 20, y: 28))
+            arrow.addLine(to: CGPoint(x: 6, y: 34))
+            arrow.close()
+            arrow.lineJoinStyle = .round
+            arrow.lineWidth = 7
+            UIColor.white.setStroke()
+            arrow.stroke()
+            let ink = UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                              blue: CGFloat(rgb & 255) / 255, alpha: 1)
+            ink.setFill()
+            arrow.fill()
+            ink.setStroke()
+            arrow.lineWidth = 1.5
+            arrow.stroke()
+        }
+        vehicleImage = image
+        return image
+    }
+
     private func drawPickupRoute(_ route: MapRoute?, on map: MapView) {
         guard let route, route != drawnRoute else { return }
         let previous = drawnRoute
@@ -133,7 +161,22 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         destination.circleStrokeColor = edge
         destination.circleStrokeWidth = 3
         var markers = [destination]
-        if let location = route.origin {
+        if let location = route.origin, let heading = route.bearing?.doubleValue, route.guiding {
+            let cars = vehicle ?? map.annotations.makePointAnnotationManager(id: "pickup-vehicle")
+            if vehicle == nil {
+                cars.iconAllowOverlap = true
+                cars.iconIgnorePlacement = true
+                cars.iconRotationAlignment = .map
+                cars.iconPitchAlignment = .viewport
+                cars.iconEmissiveStrength = 1
+                vehicle = cars
+            }
+            var car = PointAnnotation(id: "driver", coordinate: coordinate(location))
+            car.image = .init(image: vehiclePointer(), name: "vehicle-\(accentHex)")
+            car.iconRotate = heading
+            cars.annotations = [car]
+        } else if let location = route.origin {
+            vehicle?.annotations = []
             var origin = CircleAnnotation(centerCoordinate: coordinate(location))
             origin.circleRadius = 6
             origin.circleColor = color
@@ -362,6 +405,8 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         guard modeChanged || accentChanged else { return }
         isDark = dark
         self.accentHex = accentHex
+        vehicleImage = nil
+        drawnRoute = nil
         if modeChanged {
             viewIfLoaded?.overrideUserInterfaceStyle = dark ? .dark : .light
         }
@@ -714,7 +759,13 @@ struct TogetherScreen: UIViewControllerRepresentable {
         return controller
     }
 
-    func updateUIViewController(_ controller: UIViewController, context: Context) {}
+    func updateUIViewController(_ controller: UIViewController, context: Context) {
+        let style: UIUserInterfaceStyle = initialAppearance.hasSuffix("-dark") ? .dark : .light
+        if let window = controller.viewIfLoaded?.window, window.overrideUserInterfaceStyle != style {
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+        }
+    }
 }
 
 private final class TogetherNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
@@ -735,23 +786,27 @@ private final class TogetherNotificationDelegate: NSObject, UNUserNotificationCe
     }
 }
 
-@main
-struct TogetherApp: App {
+private struct TogetherRoot: View {
     @AppStorage("together.appearance") private var appearance = "blue-light"
 
+    var body: some View {
+        TogetherScreen(
+            initialAppearance: appearance,
+            onAppearanceChanged: { appearance = $0 }
+        )
+        .ignoresSafeArea()
+        .onOpenURL { InvitationLinksKt.receiveTogetherLink(url: $0.absoluteString) }
+        .preferredColorScheme(appearance.hasSuffix("-dark") ? .dark : .light)
+    }
+}
+
+@main
+struct TogetherApp: App {
     init() {
         UNUserNotificationCenter.current().delegate = TogetherNotificationDelegate.shared
     }
 
     var body: some Scene {
-        WindowGroup {
-            TogetherScreen(
-                initialAppearance: appearance,
-                onAppearanceChanged: { appearance = $0 }
-            )
-            .ignoresSafeArea()
-            .onOpenURL { InvitationLinksKt.receiveTogetherLink(url: $0.absoluteString) }
-            .preferredColorScheme(appearance.hasSuffix("-dark") ? .dark : .light)
-        }
+        WindowGroup { TogetherRoot() }
     }
 }

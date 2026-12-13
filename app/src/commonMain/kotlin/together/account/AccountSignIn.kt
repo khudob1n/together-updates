@@ -2,8 +2,7 @@
 
 package together.account
 
-import together.resources.Res
-import together.resources.tab_profile
+import together.ui.TogetherSymbol
 import together.ui.TogetherDateModal
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -283,7 +282,7 @@ private fun BirthDateDialog(value: Long?, onDismiss: () -> Unit, onSelect: (Long
         yearRange = 1900..now.isoDate().take(4).toInt(),
         selectableDates = dates,
     )
-    TogetherDateModal("Дата рождения", Res.drawable.tab_profile, state, onDismiss, onSelect)
+    TogetherDateModal("Дата рождения", TogetherSymbol.Profile, state, onDismiss, onSelect)
 }
 
 @Composable

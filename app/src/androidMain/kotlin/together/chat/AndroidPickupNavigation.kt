@@ -37,6 +37,7 @@ import com.mapbox.navigation.core.trip.session.VoiceInstructionsObserver
 import com.mapbox.navigation.voice.api.MapboxSpeechApi
 import com.mapbox.navigation.voice.api.MapboxVoiceInstructionsPlayer
 import together.R
+import together.account.MapLocationSample
 import together.account.RouteCoordinate
 
 @OptIn(ExperimentalMapboxNavigationAPI::class)
@@ -225,13 +226,18 @@ internal class AndroidPickupNavigation(private val context: Context) : PickupNav
         override fun onNewLocationMatcherResult(locationMatcherResult: LocationMatcherResult) {
             val raw = latestRaw ?: return
             val timestamp = raw.monotonicTimestamp ?: return
-            if (timestamp == lastRawTimestamp ||
-                SystemClock.elapsedRealtimeNanos() - timestamp !in -1_000_000_000L..5_000_000_000L ||
-                raw.horizontalAccuracy?.let { it in 0.0..65.0 } != true
+            val ageNanos = SystemClock.elapsedRealtimeNanos() - timestamp
+            val accuracy = raw.horizontalAccuracy ?: return
+            if (timestamp == lastRawTimestamp || ageNanos !in -1_000_000_000L..5_000_000_000L ||
+                accuracy !in 0.0..65.0
             ) return
             lastRawTimestamp = timestamp
             val location = locationMatcherResult.enhancedLocation
-            listener?.onLocation(RouteCoordinate(location.latitude, location.longitude), location.bearing ?: -1.0)
+            val fix = MapLocationSample(
+                raw.latitude, raw.longitude, accuracy, System.currentTimeMillis() - ageNanos / 1_000_000,
+                raw.speed ?: -1.0, -1,
+            )
+            listener?.onLocation(RouteCoordinate(location.latitude, location.longitude), location.bearing ?: -1.0, fix)
         }
     }
 

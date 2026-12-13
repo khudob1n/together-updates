@@ -1,7 +1,7 @@
 package together.chat
 
-import together.resources.Res
-import together.resources.tab_chat
+import together.ui.TogetherSymbol
+import together.ui.EmptyState
 import together.ui.ModalButton
 import together.ui.TogetherModal
 import androidx.compose.animation.AnimatedVisibility
@@ -146,6 +146,7 @@ internal fun ChatScreen(
     sendRequest: (suspend (ChatRequest) -> Boolean)?,
     pickupTrips: Map<Long, PickupTrip>,
     openPickupRoute: (ChatMessage) -> Unit,
+    showPartner: () -> Unit,
     pickPickupPoint: (PickupPoint?, (PickupPoint?) -> Unit) -> Unit,
     load: suspend (ChatMessage, Int) -> ChatDraft,
     react: suspend (Long, String?) -> Boolean,
@@ -606,11 +607,11 @@ internal fun ChatScreen(
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
             if (displayedMessages.isEmpty()) {
-                Text(
-                    if (shared) "Пока нет сообщений" else "Подключи партнёра, чтобы переписываться",
-                    Modifier.align(Alignment.Center)
-                        .padding(start = 24.dp, end = 24.dp, top = topSpace, bottom = controlsSpace),
-                    color = colors.onSurfaceVariant,
+                EmptyState(
+                    TogetherSymbol.Chat,
+                    if (shared) "Начните разговор" else "Чат для двоих",
+                    if (shared) null else "Подключите партнёра в профиле",
+                    Modifier.align(Alignment.Center).padding(top = topSpace, bottom = controlsSpace),
                 )
             } else {
                 LazyColumn(
@@ -647,6 +648,7 @@ internal fun ChatScreen(
                             message = message,
                             pickupTrip = pickupTrips[message.id],
                             openPickupRoute = openPickupRoute,
+                            showPartner = showPartner,
                             reply = message.replyTo?.let(messagesById::get),
                             onReplyJump = { replyId ->
                                 val index = displayedMessages.asReversed().indexOfFirst { it.id == replyId }
@@ -957,7 +959,7 @@ internal fun ChatScreen(
     deleting?.takeIf { chatVisible }?.let { message ->
         val dismiss = { deleting = null }
         TogetherModal(
-            "Удалить сообщение?", Res.drawable.tab_chat, dismiss, destructive = true,
+            "Удалить сообщение?", TogetherSymbol.Chat, dismiss, destructive = true,
             actions = { ModalButton("Отмена", dismiss, Modifier.fillMaxWidth(), secondary = true) },
         ) {
             ModalButton("Только у меня", {
@@ -1102,6 +1104,7 @@ private fun ChatBubble(
     message: ChatMessage,
     pickupTrip: PickupTrip?,
     openPickupRoute: (ChatMessage) -> Unit,
+    showPartner: () -> Unit,
     reply: ChatMessage?,
     onReplyJump: (Long) -> Unit,
     selected: Boolean,
@@ -1201,7 +1204,7 @@ private fun ChatBubble(
                                 else if (!videoNote && attachment != null) AttachmentLabel(attachment, loading)
                                 val request = message.request
                                 if (request != null) {
-                                    ChatRequestWidget(request, message.mine, pickupTrip) { openPickupRoute(message) }
+                                    ChatRequestWidget(request, message.mine, pickupTrip, showPartner) { openPickupRoute(message) }
                                 } else if (message.text.isNotEmpty()) {
                                     val hasTime = message.sentAtMillis != null || message.receivedAtMillis != null || readByPartner != null
                                     val bottom = if (!videoNote && (hasTime || inlineReactions)) 3.dp else 10.dp
@@ -1317,7 +1320,8 @@ private fun AttachmentLabel(attachment: ChatAttachment, loading: Boolean) {
         } else {
             val glyph = when (attachment.kind) {
                 ChatMediaKind.Voice, ChatMediaKind.Video -> ChatGlyph.Play
-                ChatMediaKind.Photo, ChatMediaKind.Document -> ChatGlyph.File
+                ChatMediaKind.Photo -> ChatGlyph.Gallery
+                ChatMediaKind.Document -> ChatGlyph.File
             }
             ChatIcon(glyph, null)
         }

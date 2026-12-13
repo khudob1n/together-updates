@@ -96,8 +96,10 @@ private fun JsonObject.details(): MapPointDetails {
     val captured = timestamp("captured_at")
     val since = timestamp("area_since")
     val minutes = if (captured != null && since != null) ((captured - since).coerceAtLeast(0) / 60_000) else null
+    val age = captured?.let { Clock.System.now().toEpochMilliseconds() - it }
     val activity = when {
-        speed != null && captured != null && Clock.System.now().toEpochMilliseconds() - captured <= 45_000 ->
+        age != null && age >= 60_000 -> "${age / 60_000} мин назад"
+        speed != null && age != null && age <= 45_000 ->
             "${(speed * 3.6).roundToInt()} км/ч"
         speed != null || minutes == null -> null
         minutes < 1 -> "< 1 мин"
@@ -183,7 +185,7 @@ internal class MapPartnerStore(private val account: Account) {
     }
 
     fun offer(sample: MapLocationSample) {
-        if (data.sharing && !changingSharing) samples.value = sample
+        if (data.sharing && !changingSharing && samples.subscriptionCount.value > 0) samples.value = sample
     }
 
     fun clearSamples() { samples.value = null }
@@ -205,7 +207,7 @@ internal class MapPartnerStore(private val account: Account) {
 }
 
 @Composable
-internal fun rememberMapPartner(account: Account, active: Boolean): MapPartnerStore {
+internal fun rememberMapPartner(account: Account, active: Boolean, sendLocation: Boolean): MapPartnerStore {
     val store = remember(account, account.signedInEmail) { MapPartnerStore(account) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(store, lifecycle, active) {
@@ -217,7 +219,7 @@ internal fun rememberMapPartner(account: Account, active: Boolean): MapPartnerSt
         }
     }
     val pairId = store.data.pairId
-    val publishing = active && store.data.sharing && !store.changingSharing
+    val publishing = active && sendLocation && store.data.sharing && !store.changingSharing
     LaunchedEffect(store, lifecycle, pairId, publishing) {
         if (pairId != null && publishing) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try { store.publish(pairId) } finally { store.clearSamples() }

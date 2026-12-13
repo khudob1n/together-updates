@@ -1,21 +1,11 @@
 package together.chat
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -30,14 +20,18 @@ import together.ControlShape
 import together.HeaderActionButton
 import together.HeaderGlyph
 import together.filledInputColors
-import together.resources.Res
-import together.resources.tab_map
-import together.resources.tab_profile
+import together.ui.Symbol
+import together.ui.TogetherSymbol
 import together.ui.ModalButton
 import together.ui.TogetherModal
 
 @Composable
 internal expect fun rememberPickupLocation(): suspend () -> PickupPoint?
+
+internal val ChatRequestKind.symbol get() = when (this) {
+    ChatRequestKind.Pickup -> TogetherSymbol.Pin
+    ChatRequestKind.Money -> TogetherSymbol.Wallet
+}
 
 @Composable
 internal fun ChatRequestDialog(
@@ -68,7 +62,7 @@ internal fun ChatRequestDialog(
     if (pickingPoint) return
     TogetherModal(
         kind.title,
-        if (kind == ChatRequestKind.Pickup) Res.drawable.tab_map else Res.drawable.tab_profile,
+        kind.symbol,
         onDismiss = close,
         dismissEnabled = !sending,
         headerAction = {
@@ -164,21 +158,30 @@ internal fun ChatRequestDialog(
 }
 
 @Composable
-internal fun ChatRequestWidget(request: ChatRequest, mine: Boolean, trip: PickupTrip?, onRoute: () -> Unit) {
+internal fun ChatRequestWidget(
+    request: ChatRequest, mine: Boolean, trip: PickupTrip?, showPartner: () -> Unit, onRoute: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
-    val accent = composerAccent()
     val openRoute = onRoute.takeIf { request is ChatRequest.Pickup }
     val detail = when (request) {
         is ChatRequest.Money -> request.amountLabel
         is ChatRequest.Pickup -> request.address.ifBlank { "Точка встречи на карте" }
     }
-    val routeAction = if (openRoute == null) Modifier else Modifier.semantics {
-        customActions = listOf(CustomAccessibilityAction("Открыть маршрут") {
-            openRoute()
-            true
-        })
+    var now by remember(trip) { mutableLongStateOf(chatNowMillis()) }
+    LaunchedEffect(trip) {
+        while (trip?.current(now) == true) {
+            delay(10_000)
+            now = chatNowMillis()
+        }
     }
-    val iconSize = 36.dp
+    val partnerEnRoute = mine && trip?.current(now) == true
+    val routeAction = if (openRoute == null) Modifier else Modifier.semantics {
+        customActions = buildList {
+            if (partnerEnRoute) add(CustomAccessibilityAction("Показать партнёра на карте") { showPartner(); true })
+            add(CustomAccessibilityAction("Открыть маршрут") { openRoute(); true })
+        }
+    }
+    val iconSize = 40.dp
     val iconGap = 8.dp
     val detailIndent = iconSize + iconGap
     Column(
@@ -187,35 +190,7 @@ internal fun ChatRequestWidget(request: ChatRequest, mine: Boolean, trip: Pickup
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(iconGap), verticalAlignment = Alignment.Top) {
-            Box(
-                Modifier.size(iconSize).background(colors.primary.copy(alpha = .12f), ControlShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(Modifier.size(20.dp)) {
-                    scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
-                        val stroke = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        when (request.kind) {
-                            ChatRequestKind.Pickup -> {
-                                val pin = Path().apply {
-                                    moveTo(12f, 21f)
-                                    cubicTo(9f, 18f, 5f, 14f, 5f, 10f)
-                                    cubicTo(5f, 6f, 8f, 3f, 12f, 3f)
-                                    cubicTo(16f, 3f, 19f, 6f, 19f, 10f)
-                                    cubicTo(19f, 14f, 15f, 18f, 12f, 21f)
-                                    close()
-                                }
-                                drawPath(pin, accent, style = stroke)
-                                drawCircle(accent, 2.2f, Offset(12f, 10f), style = stroke)
-                            }
-                            ChatRequestKind.Money -> {
-                                drawRoundRect(accent, Offset(3f, 5f), Size(18f, 14f), CornerRadius(3f), style = stroke)
-                                drawRoundRect(accent, Offset(14f, 9f), Size(7f, 6f), CornerRadius(2f), style = stroke)
-                                drawCircle(accent, 1f, Offset(17.5f, 12f))
-                            }
-                        }
-                    }
-                }
-            }
+            Symbol(request.kind.symbol, Modifier.size(iconSize))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(request.kind.title, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                 Text(detail, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -228,13 +203,19 @@ internal fun ChatRequestWidget(request: ChatRequest, mine: Boolean, trip: Pickup
             )
         }
         if (openRoute != null) {
-            if (trip != null) PickupStatus(trip, mine, Modifier.padding(start = detailIndent))
+            if (trip != null) PickupStatus(trip, mine, now, Modifier.padding(start = detailIndent))
+            if (partnerEnRoute) {
+                Button(onClick = showPartner, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = ControlShape) {
+                    Text("Показать на карте")
+                }
+            }
             FilledTonalButton(
                 onClick = openRoute,
-                modifier = Modifier.fillMaxWidth().padding(start = detailIndent),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = ControlShape,
                 colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = colors.primary.copy(alpha = .12f), contentColor = accent,
+                    containerColor = if (partnerEnRoute) colors.secondaryContainer else colors.primary,
+                    contentColor = if (partnerEnRoute) colors.onSecondaryContainer else colors.onPrimary,
                 ),
             ) {
                 Text("Открыть маршрут")
@@ -244,14 +225,7 @@ internal fun ChatRequestWidget(request: ChatRequest, mine: Boolean, trip: Pickup
 }
 
 @Composable
-private fun PickupStatus(trip: PickupTrip, mine: Boolean, modifier: Modifier) {
-    var now by remember(trip) { mutableLongStateOf(chatNowMillis()) }
-    LaunchedEffect(trip) {
-        while (trip.state == PickupState.Driving && now - trip.updatedAt < 120_000) {
-            delay(10_000)
-            now = chatNowMillis()
-        }
-    }
+private fun PickupStatus(trip: PickupTrip, mine: Boolean, now: Long, modifier: Modifier) {
     val label = when (trip.state) {
         PickupState.Arrived -> if (mine) "Партнёр на месте" else "Вы на месте"
         PickupState.Cancelled -> "Поездка отменена"
@@ -259,8 +233,9 @@ private fun PickupStatus(trip: PickupTrip, mine: Boolean, modifier: Modifier) {
             val eta = trip.etaMillis
             val driving = if (mine) "Уже в пути" else "Вы в пути"
             when {
-                now - trip.updatedAt >= 120_000 -> "Статус давно не обновлялся"
+                !trip.current(now) -> "Статус давно не обновлялся"
                 eta == null || eta < now - 60_000 -> "Время прибытия уточняется"
+                mine && trip.near(now) -> "Пора выходить · ${formatChatTime(eta)}"
                 eta <= now + 60_000 -> if (mine) "Уже рядом" else "Вы почти на месте"
                 else -> "$driving · ${formatChatTime(eta)}\nЧерез ${durationLabel((eta - now) / 1000.0)}"
             }

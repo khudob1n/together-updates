@@ -3,8 +3,8 @@
 
 package together
 
-import together.resources.Res
-import together.resources.tab_tasks
+import together.ui.TogetherSymbol
+import together.ui.EmptyState
 import together.ui.ModalButton
 import together.ui.ModalDescription
 import together.ui.TogetherDateModal
@@ -50,7 +50,6 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -222,23 +221,11 @@ internal fun TasksScreen(
             item(key = "task-notifications") { TaskNotificationButton(requestNotifications) }
         }
         if (sections.isEmpty()) item {
-            Column(
-                Modifier.fillMaxWidth().padding(top = 42.dp, start = 16.dp, end = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(
-                    Modifier.size(52.dp).background(colors.secondaryContainer, ControlShape),
-                    contentAlignment = Alignment.Center,
-                ) { TaskIcon(TaskGlyph.Check, inactiveTabIconColor(), Modifier.size(25.dp)) }
-                Text(if (tasks.isEmpty()) "Пока нет задач" else "Нет задач по этому фильтру",
-                    Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                if (tasks.isEmpty()) {
-                    Text("Нажми +, чтобы добавить первую", style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
-                }
-            }
+            EmptyState(
+                TogetherSymbol.Document,
+                if (tasks.isEmpty()) "Пока нет задач" else "Задач не найдено",
+                if (tasks.isEmpty()) "Нажмите «+», чтобы добавить первую" else "Попробуйте другой фильтр",
+            )
         }
         for (section in TaskSection.entries) {
             val entries = sections[section] ?: continue
@@ -603,7 +590,7 @@ private fun TaskSetting(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(34.dp).background(colors.secondaryContainer, SquircleShape(11.dp)), contentAlignment = Alignment.Center) {
-                TaskIcon(glyph, inactiveTabIconColor(), Modifier.size(19.dp))
+                TaskIcon(glyph, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(19.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
@@ -784,7 +771,7 @@ internal fun TaskEditor(
         val selected = editor.day ?: Clock.System.now().toLocalDateTime(editor.zone).date
         val state = rememberDatePickerState(initialSelectedDateMillis = selected.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
             yearRange = 1900..2200)
-        TogetherDateModal("Дата задачи", Res.drawable.tab_tasks, state, { pickingDay = false }) {
+        TogetherDateModal("Дата задачи", TogetherSymbol.Document, state, { pickingDay = false }) {
             editor.day = it.localDateTime(TimeZone.UTC).date
             pickingDay = false
         }
@@ -794,7 +781,7 @@ internal fun TaskEditor(
             is24Hour = true)
         val dismiss = { pickingTime = false }
         TogetherModal(
-            "Время задачи", Res.drawable.tab_tasks, dismiss, bodyPadding = 0.dp,
+            "Время задачи", TogetherSymbol.Document, dismiss, bodyPadding = 0.dp,
             actions = {
                 ModalButton("Отмена", dismiss, Modifier.weight(1f), secondary = true)
                 ModalButton("Выбрать", {
@@ -810,7 +797,7 @@ internal fun TaskEditor(
     if (confirmingDelete) {
         val dismiss = { confirmingDelete = false }
         TogetherModal(
-            "Удалить задачу?", Res.drawable.tab_tasks, dismiss, destructive = true, dismissEnabled = !saving,
+            "Удалить задачу?", TogetherSymbol.Document, dismiss, destructive = true, dismissEnabled = !saving,
             actions = {
                 ModalButton("Отмена", dismiss, Modifier.weight(1f), enabled = !saving, secondary = true)
                 ModalButton("Удалить", {
@@ -837,7 +824,7 @@ private fun <T> TaskSettingMenu(
     var open by remember { mutableStateOf(false) }
     TaskSetting(glyph, title, value, enabled, onClick = { open = true })
     if (open) {
-        TogetherModal(title, Res.drawable.tab_tasks, onDismiss = { open = false }) {
+        TogetherModal(title, TogetherSymbol.Document, onDismiss = { open = false }) {
             for ((option, label) in options) {
                 ModalButton(label, {
                     open = false
@@ -851,7 +838,7 @@ private fun <T> TaskSettingMenu(
 @Composable
 private fun TaskNotificationButton(request: () -> Unit) {
     FilledTonalButton(onClick = request, shape = ControlShape, modifier = Modifier.fillMaxWidth()) {
-        TaskIcon(TaskGlyph.Bell, inactiveTabIconColor(), Modifier.size(19.dp))
+        TaskIcon(TaskGlyph.Bell, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(19.dp))
         Text("Разрешить уведомления о задачах", Modifier.padding(start = 8.dp))
     }
 }

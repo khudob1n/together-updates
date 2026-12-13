@@ -31,21 +31,23 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import together.ControlShape
 import together.TogetherTabs
-import together.inactiveTabIconColor
+import together.ui.Symbol
+import together.ui.TogetherSymbol
 import together.screenEdgeFade
 import together.ui.ModalShape
 
 private const val GalleryPageSize = 72
 
-private enum class AttachmentTab(val title: String, val glyph: ChatGlyph, val activeColor: Color) {
-    Gallery("Галерея", ChatGlyph.Gallery, Color(0xFF78EFAD)),
-    Camera("Камера", ChatGlyph.Video, Color(0xFFFFD34E)),
-    Files("Файл", ChatGlyph.File, Color(0xFF88E7FF)),
+private enum class AttachmentTab(val title: String, val symbol: TogetherSymbol) {
+    Gallery("Галерея", TogetherSymbol.Gallery),
+    Camera("Камера", TogetherSymbol.Camera),
+    Files("Файл", TogetherSymbol.Document),
 }
 
 private data class AttachmentChoice(val id: String, val gallery: ChatGalleryItem? = null, val draft: ChatDraft? = null) {
@@ -186,7 +188,7 @@ internal fun ChatAttachmentSheet(
     if (cameraOpen) return
 
     val colors = MaterialTheme.colorScheme
-    val headerHeight = 48.dp
+    val headerHeight = 60.dp
     ModalBottomSheet(
         onDismissRequest = close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -249,12 +251,12 @@ internal fun ChatAttachmentSheet(
                                 ) {
                                     Text(
                                         if (allowed == true && !galleryError) "Нет доступных фото и видео"
-                                        else "Фото и видео можно выбрать в системной галерее",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        else "Выберите фото или видео из галереи",
+                                        textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     FilledTonalButton(
                                         onClick = { pickSource(ChatMediaSource.Library) }, enabled = !picking,
-                                        shape = ControlShape,
+                                        shape = ControlShape, modifier = Modifier.heightIn(min = 48.dp),
                                     ) { Text("Открыть галерею") }
                                 }
                             }
@@ -314,14 +316,22 @@ internal fun ChatAttachmentSheet(
                         style = MaterialTheme.typography.titleMedium)
                 } else if (openRequest != null && choices.isEmpty()) {
                     Row(
-                        Modifier.align(Alignment.CenterEnd).padding(start = 44.dp),
+                        Modifier.align(Alignment.CenterEnd).padding(start = 50.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         for (kind in ChatRequestKind.entries) {
                             FilledTonalButton(
                                 onClick = { openRequest(kind) }, enabled = !picking, shape = ControlShape,
                                 contentPadding = PaddingValues(horizontal = 8.dp),
-                            ) { Text(kind.title, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                                modifier = Modifier.heightIn(min = 48.dp).weight(1f),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = colors.surface, contentColor = colors.onSurface,
+                                ),
+                            ) {
+                                Symbol(kind.symbol, Modifier.size(24.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(kind.title, maxLines = 2, style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 } else {
@@ -371,15 +381,14 @@ internal fun ChatAttachmentSheet(
                         if (pendingTab == null && option == tab) openTab(option)
                         else pendingTab = option
                     },
-                    modifier = Modifier.widthIn(max = 236.dp),
+                    modifier = Modifier.widthIn(max = 304.dp),
                     enabled = !picking,
                     selectDuringDrag = false,
                     onSelectionSettled = { option ->
                         if (option == pendingTab) openTab(option)
                     },
-                ) { option, selected, modifier ->
-                    ChatIcon(option.glyph, null, if (selected) option.activeColor else inactiveTabIconColor(),
-                        modifier, vivid = selected)
+                ) { option, modifier ->
+                    Symbol(option.symbol, modifier)
                 }
             }
         }

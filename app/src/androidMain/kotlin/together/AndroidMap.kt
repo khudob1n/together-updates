@@ -64,6 +64,10 @@ import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimati
 import com.mapbox.maps.plugin.animation.easeTo
 import com.mapbox.maps.plugin.animation.flyTo
 import com.mapbox.maps.plugin.annotation.annotations
+import com.mapbox.maps.extension.style.layers.properties.generated.IconPitchAlignment
+import com.mapbox.maps.extension.style.layers.properties.generated.IconRotationAlignment
+import com.mapbox.maps.plugin.annotation.generated.PointAnnotationOptions
+import com.mapbox.maps.plugin.annotation.generated.createPointAnnotationManager
 import com.mapbox.maps.plugin.annotation.generated.CircleAnnotationOptions
 import com.mapbox.maps.plugin.annotation.generated.PolylineAnnotationOptions
 import com.mapbox.maps.plugin.annotation.generated.createCircleAnnotationManager
@@ -372,6 +376,31 @@ internal fun AndroidMap(
     }
 }
 
+private fun vehiclePointer(density: Float, color: Int): android.graphics.Bitmap {
+    val pixels = (density * 40).toInt().coerceAtLeast(1)
+    val image = android.graphics.Bitmap.createBitmap(pixels, pixels, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(image)
+    canvas.scale(density, density)
+    val arrow = android.graphics.Path().apply {
+        moveTo(20f, 4f)
+        lineTo(34f, 34f)
+        lineTo(20f, 28f)
+        lineTo(6f, 34f)
+        close()
+    }
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL_AND_STROKE
+        strokeJoin = android.graphics.Paint.Join.ROUND
+        strokeWidth = 7f
+        this.color = android.graphics.Color.WHITE
+    }
+    canvas.drawPath(arrow, paint)
+    paint.color = color
+    paint.strokeWidth = 1.5f
+    canvas.drawPath(arrow, paint)
+    return image
+}
+
 @Composable
 private fun DrawPickupRoute(map: MapView, route: MapRoute, dark: Boolean) {
     val primary = MaterialTheme.colorScheme.primary
@@ -394,11 +423,39 @@ private fun DrawPickupRoute(map: MapView, route: MapRoute, dark: Boolean) {
             lines.create(PolylineAnnotationOptions().withPoints(coordinates).withLineColor(accent).withLineWidth(6.0))
         }
     }
-    LaunchedEffect(dots, route.origin, route.destination, accent) {
+    val showHeading = route.guiding && route.origin != null && route.bearing != null
+    if (showHeading) {
+        val cars = remember(map, primary) {
+            map.annotations.createPointAnnotationManager().apply {
+                iconAllowOverlap = true
+                iconIgnorePlacement = true
+                iconRotationAlignment = IconRotationAlignment.MAP
+                iconPitchAlignment = IconPitchAlignment.VIEWPORT
+                iconEmissiveStrength = 1.0
+            }
+        }
+        val pointer = remember(cars) { vehiclePointer(map.resources.displayMetrics.density, primary.toArgb()) }
+        DisposableEffect(cars) {
+            onDispose { map.annotations.removeAnnotationManager(cars) }
+        }
+        LaunchedEffect(cars, route.origin, route.bearing) {
+            val position = requireNotNull(route.origin).mapPoint()
+            val heading = requireNotNull(route.bearing)
+            val vehicle = cars.annotations.firstOrNull()
+            if (vehicle == null) {
+                cars.create(PointAnnotationOptions().withPoint(position).withIconImage(pointer).withIconRotate(heading))
+            } else {
+                vehicle.point = position
+                vehicle.iconRotate = heading
+                cars.update(vehicle)
+            }
+        }
+    }
+    LaunchedEffect(dots, route.origin.takeUnless { showHeading }, route.destination, accent) {
         dots.deleteAll()
         dots.create(CircleAnnotationOptions().withPoint(route.destination.mapPoint()).withCircleRadius(9.0)
             .withCircleColor(accent).withCircleStrokeColor(outline).withCircleStrokeWidth(3.0))
-        route.origin?.let { coordinate ->
+        route.origin?.takeUnless { showHeading }?.let { coordinate ->
             dots.create(CircleAnnotationOptions().withPoint(coordinate.mapPoint()).withCircleRadius(6.0)
                 .withCircleColor(accent).withCircleStrokeColor(outline).withCircleStrokeWidth(2.5))
         }

@@ -24,8 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -47,8 +45,7 @@ private val LimitMessageLength = InputTransformation {
 
 @Composable
 internal fun composerAccent(): Color {
-    val colors = MaterialTheme.colorScheme
-    return if (colors.surface.luminance() < .2f) lerp(colors.primary, colors.onSurface, .42f) else colors.primary
+    return MaterialTheme.colorScheme.onPrimaryContainer
 }
 
 @Composable

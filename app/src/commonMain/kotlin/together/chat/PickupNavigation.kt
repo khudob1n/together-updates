@@ -1,6 +1,7 @@
 package together.chat
 
 import androidx.compose.runtime.Composable
+import together.account.MapLocationSample
 import together.account.RouteCoordinate
 
 // Implemented by the native Mapbox Navigation SDK on each platform. Callbacks run on the UI thread.
@@ -21,7 +22,7 @@ interface PickupNavigation {
 interface PickupNavigationListener {
     fun onRouteChanged(route: PickupNavigationRoute)
     fun onProgress(progress: PickupNavigationProgress)
-    fun onLocation(position: RouteCoordinate, bearing: Double)
+    fun onLocation(position: RouteCoordinate, bearing: Double, fix: MapLocationSample)
     fun onReroute(status: PickupRerouteStatus)
     fun onArrival()
     fun onStopped()
