@@ -23,7 +23,7 @@ import together.filledInputColors
 import together.ui.Symbol
 import together.ui.TogetherSymbol
 import together.ui.ModalButton
-import together.ui.TogetherModal
+import together.ui.TogetherSheet
 
 @Composable
 internal expect fun rememberPickupLocation(): suspend () -> PickupPoint?
@@ -60,9 +60,8 @@ internal fun ChatRequestDialog(
     }
 
     if (pickingPoint) return
-    TogetherModal(
+    TogetherSheet(
         kind.title,
-        kind.symbol,
         onDismiss = close,
         dismissEnabled = !sending,
         headerAction = {

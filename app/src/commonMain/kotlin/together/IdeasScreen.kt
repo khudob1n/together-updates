@@ -7,7 +7,8 @@ import together.ui.Symbol
 import together.ui.TogetherSymbol
 import together.ui.ModalButton
 import together.ui.ModalDescription
-import together.ui.TogetherModal
+import together.ui.TogetherAlert
+import together.ui.TogetherSheet
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -132,8 +133,8 @@ internal fun Ideas(
     if (deleting && folder != null) {
         val saving = shared?.saving == true
         val dismiss = { deleting = false }
-        TogetherModal(
-            "Удалить папку?", TogetherSymbol.Folder, dismiss, destructive = true, dismissEnabled = !saving,
+        TogetherAlert(
+            "Удалить папку?", dismiss, dismissEnabled = !saving,
             actions = {
                 ModalButton("Отмена", dismiss, Modifier.weight(1f), enabled = !saving, secondary = true)
                 ModalButton("Удалить", {
@@ -156,9 +157,8 @@ internal fun Ideas(
 private fun IdeaEntryDialog(idea: Boolean, onDismiss: () -> Unit, saving: Boolean, create: (String) -> Unit) {
     var name by rememberSaveable(idea) { mutableStateOf("") }
     val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
-    TogetherModal(
-        if (idea) "Новая идея" else "Новая папка",
-        if (idea) TogetherSymbol.Bulb else TogetherSymbol.Folder, onDismiss, dismissEnabled = !saving,
+    TogetherSheet(
+        if (idea) "Новая идея" else "Новая папка", onDismiss, dismissEnabled = !saving,
         headerAction = {
             HeaderActionButton(
                 Modifier, HeaderGlyph.Confirm, if (idea) "Добавить идею" else "Создать папку", dark,

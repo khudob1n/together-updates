@@ -8,7 +8,8 @@ import together.ui.EmptyState
 import together.ui.ModalButton
 import together.ui.ModalDescription
 import together.ui.TogetherDateModal
-import together.ui.TogetherModal
+import together.ui.TogetherSheet
+import together.ui.TogetherAlert
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -771,7 +773,7 @@ internal fun TaskEditor(
         val selected = editor.day ?: Clock.System.now().toLocalDateTime(editor.zone).date
         val state = rememberDatePickerState(initialSelectedDateMillis = selected.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
             yearRange = 1900..2200)
-        TogetherDateModal("Дата задачи", TogetherSymbol.Tasks, state, { pickingDay = false }) {
+        TogetherDateModal("Дата задачи", state, { pickingDay = false }) {
             editor.day = it.localDateTime(TimeZone.UTC).date
             pickingDay = false
         }
@@ -780,15 +782,17 @@ internal fun TaskEditor(
         val state = rememberTimePickerState(initialHour = editor.time?.hour ?: 18, initialMinute = editor.time?.minute ?: 0,
             is24Hour = true)
         val dismiss = { pickingTime = false }
-        TogetherModal(
-            "Время задачи", TogetherSymbol.Tasks, dismiss, bodyPadding = 0.dp,
-            actions = {
-                ModalButton("Отмена", dismiss, Modifier.weight(1f), secondary = true)
-                ModalButton("Выбрать", {
+        TogetherSheet(
+            "Время задачи", dismiss, bodyPadding = 0.dp,
+            headerAction = {
+                HeaderActionButton(
+                    Modifier, HeaderGlyph.Confirm, "Выбрать время",
+                    MaterialTheme.colorScheme.surface.luminance() < .5f, prominent = true,
+                ) {
                     editor.time = LocalTime(state.hour, state.minute)
                     editor.reminder = editor.activeReminder
                     dismiss()
-                }, Modifier.weight(1f))
+                }
             },
         ) {
             TimePicker(state = state, layoutType = TimePickerLayoutType.Vertical)
@@ -796,8 +800,8 @@ internal fun TaskEditor(
     }
     if (confirmingDelete) {
         val dismiss = { confirmingDelete = false }
-        TogetherModal(
-            "Удалить задачу?", TogetherSymbol.Tasks, dismiss, destructive = true, dismissEnabled = !saving,
+        TogetherAlert(
+            "Удалить задачу?", dismiss, dismissEnabled = !saving,
             actions = {
                 ModalButton("Отмена", dismiss, Modifier.weight(1f), enabled = !saving, secondary = true)
                 ModalButton("Удалить", {
@@ -805,7 +809,7 @@ internal fun TaskEditor(
                 }, Modifier.weight(1f), enabled = !saving, destructive = true)
             },
         ) {
-            ModalDescription("Она исчезнет из списка у обоих")
+            ModalDescription("Задача исчезнет из списка у обоих участников пары.")
         }
     }
 }
@@ -824,12 +828,27 @@ private fun <T> TaskSettingMenu(
     var open by remember { mutableStateOf(false) }
     TaskSetting(glyph, title, value, enabled, onClick = { open = true })
     if (open) {
-        TogetherModal(title, TogetherSymbol.Tasks, onDismiss = { open = false }) {
-            for ((option, label) in options) {
-                ModalButton(label, {
-                    open = false
-                    onSelect(option)
-                }, Modifier.fillMaxWidth(), secondary = label != value)
+        TogetherSheet(title, onDismiss = { open = false }) {
+            val colors = MaterialTheme.colorScheme
+            Column(Modifier.fillMaxWidth().selectableGroup()) {
+                for ((option, label) in options) {
+                    val selected = label == value
+                    val ink = if (selected) colors.onPrimaryContainer else colors.onSurface
+                    Row(
+                        Modifier.fillMaxWidth().clip(ControlShape)
+                            .background(if (selected) colors.primaryContainer else Color.Transparent)
+                            .selectable(selected, role = Role.RadioButton) {
+                                open = false
+                                onSelect(option)
+                            }.heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(label, Modifier.weight(1f), color = ink,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                        if (selected) TaskIcon(TaskGlyph.Check, ink, Modifier.size(20.dp))
+                    }
+                }
             }
         }
     }

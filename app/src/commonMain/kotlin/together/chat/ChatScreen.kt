@@ -3,7 +3,7 @@ package together.chat
 import together.ui.TogetherSymbol
 import together.ui.EmptyState
 import together.ui.ModalButton
-import together.ui.TogetherModal
+import together.ui.TogetherAlert
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -958,16 +958,16 @@ internal fun ChatScreen(
     }
     deleting?.takeIf { chatVisible }?.let { message ->
         val dismiss = { deleting = null }
-        TogetherModal(
-            "Удалить сообщение?", TogetherSymbol.Chat, dismiss, destructive = true,
+        TogetherAlert(
+            "Удалить сообщение?", dismiss,
             actions = { ModalButton("Отмена", dismiss, Modifier.fillMaxWidth(), secondary = true) },
         ) {
-            ModalButton("Только у меня", {
+            ModalButton("Удалить у меня", {
                 dismiss()
                 updateMessage(ChatMessageAction.Hide, message.id)
-            }, Modifier.fillMaxWidth(), secondary = true)
+            }, Modifier.fillMaxWidth(), destructive = true)
             if (message.mine) {
-                ModalButton("У всех", {
+                ModalButton("Удалить у всех", {
                     dismiss()
                     updateMessage(ChatMessageAction.Delete, message.id)
                 }, Modifier.fillMaxWidth(), destructive = true)

@@ -2,17 +2,22 @@
 
 package together.account
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -33,8 +38,9 @@ import together.HeaderGlyph
 import together.filledInputColors
 import together.ui.ModalButton
 import together.ui.ModalDescription
-import together.ui.TogetherModal
-import together.ui.TogetherSymbol
+import together.ui.TogetherAlert
+import together.ui.TogetherSheet
+import together.ui.SquircleShape
 import kotlin.time.Clock
 
 @Composable
@@ -71,8 +77,8 @@ internal fun NameEditor(
             }
         }
     }
-    TogetherModal(
-        "Изменить имя", TogetherSymbol.Profile, onDismiss, dismissEnabled = !saving,
+    TogetherSheet(
+        "Изменить имя", onDismiss, dismissEnabled = !saving,
         headerAction = {
             HeaderActionButton(Modifier, HeaderGlyph.Confirm, "Сохранить имя", dark,
                 enabled = canSave, prominent = true, onClick = save)
@@ -103,9 +109,9 @@ internal fun ExitConfirmation(account: Account, leavePair: Boolean, onDismiss: (
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
     val enabled = !account.busy
-    TogetherModal(
+    TogetherAlert(
         if (leavePair) "Выйти из пары?" else "Выйти из аккаунта?",
-        TogetherSymbol.Profile, onDismiss, destructive = true, dismissEnabled = enabled,
+        onDismiss, dismissEnabled = enabled,
         actions = {
             ModalButton("Отмена", onDismiss, Modifier.weight(1f), enabled = enabled, secondary = true)
             ModalButton(if (enabled) "Выйти" else "Выходим…", {
@@ -119,8 +125,8 @@ internal fun ExitConfirmation(account: Account, leavePair: Boolean, onDismiss: (
         },
     ) {
         ModalDescription(
-            if (leavePair) "Пара будет завершена для вас обоих. Вы потеряете доступ к общему чату, задачам и идеям."
-            else "Чтобы снова открыть Together на этом устройстве, войдите через Telegram. Данные аккаунта сохранятся."
+            if (leavePair) "Вы оба потеряете доступ к общему чату, задачам и идеям."
+            else "Данные сохранятся. Для повторного входа на этом устройстве понадобится Telegram."
         )
         Feedback(error, error = true)
     }
@@ -145,13 +151,15 @@ internal fun PairSettings(
                 pendingInvitation.compareAndSet(incoming, null)
                 onDismiss()
             }
-            TogetherModal("Приглашение", TogetherSymbol.Profile, cancel) {
+            TogetherAlert("Приглашение", cancel, actions = {
+                ModalButton("Понятно", cancel, Modifier.fillMaxWidth())
+            }) {
                 ModalDescription("Вы уже в паре. Принять новое приглашение сейчас нельзя.")
             }
         }
-        !paired -> ConnectPartner(account, appearance.dark, incoming, onDismiss)
+        !paired -> ConnectPartner(account, incoming, onDismiss)
         leaving -> ExitConfirmation(account, leavePair = true, onDismiss = { leaving = false }, onSuccess = onDismiss)
-        else -> TogetherModal("Моя пара", TogetherSymbol.Profile, onDismiss) {
+        else -> TogetherSheet("Моя пара", onDismiss) {
             ProfilePortrait(name, photo, !appearance.pink)
             Text(name, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge)
             if (status != null) ModalDescription(status)
@@ -167,10 +175,11 @@ internal fun PairSettings(
 }
 
 @Composable
-private fun ConnectPartner(account: Account, dark: Boolean, incoming: String?, onDismiss: () -> Unit) {
+private fun ConnectPartner(account: Account, incoming: String?, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val enabled = !account.busy
     var input by remember { mutableStateOf("") }
+    var showMine by remember { mutableStateOf(false) }
     var confirm by remember(incoming) { mutableStateOf(incoming) }
     var error by remember { mutableStateOf<String?>(null) }
     val invite = confirm
@@ -183,11 +192,11 @@ private fun ConnectPartner(account: Account, dark: Boolean, incoming: String?, o
                 onDismiss()
             }
         }
-        TogetherModal(
-            "Принять приглашение?", TogetherSymbol.Profile, back, dismissEnabled = enabled,
-            headerAction = {
-                HeaderActionButton(Modifier, HeaderGlyph.Confirm, "Создать пару", dark,
-                    enabled = enabled, prominent = true) {
+        TogetherAlert(
+            "Принять приглашение?", back, dismissEnabled = enabled,
+            actions = {
+                ModalButton("Отмена", back, Modifier.weight(1f), enabled = enabled, secondary = true)
+                ModalButton("Принять", {
                     scope.launch {
                         error = null
                         if (account.accept(invite)) {
@@ -195,10 +204,10 @@ private fun ConnectPartner(account: Account, dark: Boolean, incoming: String?, o
                             onDismiss()
                         } else error = account.message
                     }
-                }
+                }, Modifier.weight(1f), enabled = enabled)
             },
         ) {
-            ModalDescription("Вы и отправитель свяжете свои аккаунты. Чат, задачи и идеи станут общими.")
+            ModalDescription("У вас с отправителем появятся общий чат, задачи и идеи.")
             if (!enabled) Feedback("Подключаем…")
             Feedback(error, error = true)
         }
@@ -222,63 +231,104 @@ private fun ConnectPartner(account: Account, dark: Boolean, incoming: String?, o
     val code = invitation?.code?.takeIf { remaining > 0 }
     val link = invitation?.url?.takeIf { invitation.linkExpiresAt?.let { it > now } != false }
     val valid = invitationValue(input) != null
-    TogetherModal(
-        "Подключить партнёра", TogetherSymbol.Profile, onDismiss, dismissEnabled = enabled,
-        headerAction = if (code != null) null else ({
-            HeaderActionButton(Modifier, HeaderGlyph.Add, "Создать код пары", dark,
-                enabled = enabled, prominent = true) {
-                scope.launch {
-                    error = null
-                    account.invite()
-                    error = account.message
+    val back = {
+        if (showMine) {
+            showMine = false
+            error = null
+        } else onDismiss()
+    }
+    val create: () -> Unit = {
+        scope.launch {
+            error = null
+            account.invite()
+            error = account.message
+            if (error == null) showMine = true
+        }
+    }
+    TogetherSheet(
+        if (showMine) "Мой код" else "Моя пара", onDismiss, dismissEnabled = enabled, onBack = back,
+        headerInset = 88.dp,
+        headerAction = {
+            if (!showMine && (code != null || link != null)) {
+                FilledTonalButton(
+                    onClick = { showMine = true }, modifier = Modifier.heightIn(min = 48.dp),
+                    shape = ControlShape, contentPadding = PaddingValues(horizontal = 10.dp),
+                ) { Text("Мой код", fontWeight = FontWeight.Bold) }
+            } else if (code == null) {
+                Button(
+                    onClick = create, enabled = enabled,
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Создать код пары" },
+                    shape = ControlShape, contentPadding = PaddingValues(horizontal = 12.dp),
+                ) {
+                    val ink = LocalContentColor.current
+                    Canvas(Modifier.size(16.dp)) {
+                        drawLine(ink, Offset(0f, center.y), Offset(size.width, center.y), 2.dp.toPx(), StrokeCap.Round)
+                        drawLine(ink, Offset(center.x, 0f), Offset(center.x, size.height), 2.dp.toPx(), StrokeCap.Round)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text("Код", fontWeight = FontWeight.Bold)
                 }
             }
-        }),
+        },
     ) {
-        val clipboard = LocalClipboardManager.current
-        var copied by remember(invitation) { mutableStateOf<String?>(null) }
-        LaunchedEffect(copied) {
-            if (copied != null) {
-                delay(2_000)
-                copied = null
+        if (showMine) {
+            InvitationDetails(code, link, remaining)
+        } else {
+            TextField(
+                value = input, onValueChange = { input = it.take(512); error = null },
+                singleLine = true, label = { Text("Код или ссылка от партнёра") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (valid && enabled) confirm = input }),
+                modifier = Modifier.fillMaxWidth(), enabled = enabled, shape = ControlShape, colors = filledInputColors(),
+            )
+            if (input.trim().length >= 6 && !valid) Feedback("Проверьте код или ссылку", error = true)
+            ModalButton("Продолжить", { confirm = input }, Modifier.fillMaxWidth(), enabled = enabled && valid)
+            if (input.isBlank() && invitation == null && enabled && error == null) {
+                Feedback("Попросите у партнёра 6 цифр или отправьте свой код.")
             }
         }
-        if (code != null) {
-            Text(code, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp, letterSpacing = 4.sp,
-                color = MaterialTheme.colorScheme.onPrimaryContainer)
-            Text(
-                "Код действует ещё ${remaining / 60} мин ${remaining % 60} с",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            ModalButton(if (copied == code) "Код скопирован" else "Скопировать код", {
-                clipboard.setText(AnnotatedString(code))
-                copied = code
-            }, Modifier.fillMaxWidth())
-        } else {
-            ModalDescription(when {
-                !enabled -> "Создаём приглашение…"
-                invitation == null -> "Нажмите «+», чтобы создать код и ссылку для партнёра."
-                link != null -> "Код истёк. Нажмите «+», чтобы заменить код и ссылку."
-                else -> "Приглашение истекло. Нажмите «+», чтобы создать новое."
-            })
-        }
-        if (link != null) {
-            ModalButton(if (copied == link) "Ссылка скопирована" else "Скопировать ссылку", {
-                clipboard.setText(AnnotatedString(link))
-                copied = link
-            }, Modifier.fillMaxWidth(), secondary = true)
-        }
+        if (!enabled) Feedback("Создаём приглашение…")
         Feedback(error, error = true)
-        HorizontalDivider(Modifier.padding(vertical = 6.dp))
-        Text("Есть приглашение?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        TextField(
-            value = input, onValueChange = { input = it.take(512); error = null },
-            singleLine = true, label = { Text("6 цифр или ссылка") },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { if (valid) confirm = input }),
-            modifier = Modifier.fillMaxWidth(), enabled = enabled, shape = ControlShape, colors = filledInputColors(),
-        )
-        if (input.trim().length >= 6 && !valid) Feedback("Проверьте код или ссылку", error = true)
-        ModalButton("Принять приглашение", { confirm = input }, Modifier.fillMaxWidth(), enabled = enabled && valid)
+    }
+}
+
+@Composable
+private fun InvitationDetails(code: String?, link: String?, remaining: Long) {
+    val clipboard = LocalClipboardManager.current
+    val colors = MaterialTheme.colorScheme
+    var copied by remember(code, link) { mutableStateOf<String?>(null) }
+    LaunchedEffect(copied) {
+        if (copied != null) {
+            delay(2_000)
+            copied = null
+        }
+    }
+    if (code != null) {
+        Surface(shape = SquircleShape(22.dp), color = colors.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(code, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp, lineHeight = 40.sp,
+                    letterSpacing = 4.sp, color = colors.onPrimaryContainer)
+                Text(
+                    "Осталось ${remaining / 60} мин ${remaining % 60} с",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                )
+            }
+        }
+        ModalButton(if (copied == code) "Код скопирован" else "Скопировать код", {
+            clipboard.setText(AnnotatedString(code))
+            copied = code
+        }, Modifier.fillMaxWidth())
+    } else {
+        ModalDescription(if (link == null) "Приглашение истекло. Создайте новый код."
+            else "Код истёк. Ссылка действует до создания нового кода.")
+    }
+    if (link != null) {
+        ModalButton(if (copied == link) "Ссылка скопирована" else "Скопировать ссылку", {
+            clipboard.setText(AnnotatedString(link))
+            copied = link
+        }, Modifier.fillMaxWidth(), secondary = code != null)
     }
 }

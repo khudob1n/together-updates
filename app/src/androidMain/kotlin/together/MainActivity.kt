@@ -1,9 +1,8 @@
 package together
 
-import together.ui.TogetherSymbol
 import together.ui.ModalButton
 import together.ui.ModalDescription
-import together.ui.TogetherModal
+import together.ui.TogetherAlert
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -93,8 +92,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 readyUpdate?.let { apk ->
                     val dismiss = { readyUpdate = null }
-                    TogetherModal(
-                        "Обновление готово", TogetherSymbol.Document, dismiss,
+                    TogetherAlert(
+                        "Обновление готово", dismiss,
                         actions = {
                             ModalButton("Позже", dismiss, Modifier.weight(1f), secondary = true)
                             ModalButton("Установить", {
