@@ -132,6 +132,12 @@ export const schema = `
       last_captured_at INTEGER,
       PRIMARY KEY (pair_id, user_id), FOREIGN KEY (pair_id, user_id) REFERENCES pair_members(pair_id, user_id)
     );
+    CREATE TABLE IF NOT EXISTS home_watch (
+      pair_id TEXT NOT NULL, user_id TEXT NOT NULL, watch_id TEXT NOT NULL,
+      since INTEGER NOT NULL, confirmed_at INTEGER NOT NULL,
+      PRIMARY KEY (pair_id, user_id),
+      FOREIGN KEY (pair_id, user_id) REFERENCES location_settings(pair_id, user_id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS latest_locations (
       pair_id TEXT NOT NULL, user_id TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
       accuracy_m REAL NOT NULL, captured_at INTEGER NOT NULL, received_at INTEGER NOT NULL,

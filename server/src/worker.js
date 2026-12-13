@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { ApiError, createApi, locationAreaRetention, object, pairContentBodyLimit, requireThat } from './api.js'
+import { ApiError, createApi, homeWatchRetention, locationAreaRetention, object, pairContentBodyLimit, requireThat } from './api.js'
 import { schema } from './schema.js'
 import { createTelegramAuth, invitePage, telegramSchema } from './telegram.js'
 
@@ -221,13 +221,14 @@ export class TogetherPair extends DurableObject {
         SELECT
           (SELECT MIN(expires_at) FROM latest_locations) AS latest_location,
           (SELECT MIN(COALESCE(last_area_fix, observed_at) + ?) FROM location_activity) AS location_activity,
+          (SELECT MIN(confirmed_at + ?) FROM home_watch) AS home_watch,
           (SELECT MIN(expires_at) FROM email_codes) AS email_code,
           (SELECT MIN(expires_at) FROM invites) AS invite,
           (SELECT MIN(expires_at) FROM sessions) AS session,
           (SELECT MIN(expires_at) FROM rate_limits) AS rate_limit,
           (SELECT MIN(expires_at) FROM telegram_logins) AS telegram_login,
           (SELECT MIN(expires_at) FROM demo_sessions) AS demo_session
-      `, locationAreaRetention).one()
+      `, locationAreaRetention, homeWatchRetention).one()
       const expiry = Math.min(...Object.values(expiries).filter(time => time !== null))
       if (Number.isFinite(expiry) && await this.ctx.storage.getAlarm() !== expiry) {
         await this.ctx.storage.setAlarm(expiry)

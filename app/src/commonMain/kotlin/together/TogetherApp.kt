@@ -386,6 +386,11 @@ internal fun TogetherApp(
                     val incomingTrip = pickupRoute?.message?.mine == false && chatPair != null
                     var sharingTrip by remember(pickupRoute) { mutableStateOf(false) }
                     val sharingMap = mapVisible && pickupRoute == null
+                    // A trip has its own explicit "show car" consent, including when minimized.
+                    DisposableEffect(account.background, pickupRoute != null && !sharingTrip) {
+                        account.background.pauseForRoute(pickupRoute != null && !sharingTrip)
+                        onDispose { account.background.pauseForRoute(false) }
+                    }
                     val mapStore = rememberMapPartner(
                         account, active = mapVisible || incomingTrip, sendLocation = sharingMap || sharingTrip,
                     )

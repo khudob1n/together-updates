@@ -204,6 +204,7 @@ internal fun BoxScope.MapPanel(
                         tripActive && !sharingTrip -> "На паузе"
                         !sharingTrip && fix == null -> "Нет сигнала"
                         partner.ownDetails == null -> "Обновляем…"
+                        store.background.running -> "В фоне"
                         else -> "Включена"
                     }
                     Row(
@@ -236,6 +237,9 @@ internal fun BoxScope.MapPanel(
 private fun SharingSettings(store: MapPartnerStore, pairId: String, tripActive: Boolean, close: () -> Unit) {
     val viewport = store.viewport
     val enabled = store.data.sharing
+    val background = store.background
+    var includeBackground by remember(pairId) { mutableStateOf(false) }
+    val tracking = if (enabled) background.running else includeBackground
     var includeBattery by remember(pairId) { mutableStateOf(store.data.shareBattery != false) }
     val battery = if (enabled) store.data.shareBattery == true else includeBattery
     val scope = rememberCoroutineScope()
@@ -243,29 +247,49 @@ private fun SharingSettings(store: MapPartnerStore, pairId: String, tripActive: 
     var error by remember { mutableStateOf<String?>(null) }
     val busy = checking || store.savingSettings || (!enabled && viewport.locating)
     TogetherSheet("Моя геопозиция", onDismiss = close, dismissEnabled = !store.savingSettings) {
-        ModalDescription(if (enabled) "Партнёр видит последнюю переданную точку до 15 минут. Если скрыть геопозицию, точка сразу исчезнет с общей карты."
-            else "Партнёр увидит твою точку, скорость или время на месте. Если указан дом, будет виден статус «Дома». Точка обновляется, пока карта открыта, и видна до 15 минут.")
-        Row(Modifier.fillMaxWidth().clip(ControlShape).toggleable(battery, enabled = !busy, role = Role.Switch) { next ->
-            if (!enabled) includeBattery = next
-            else scope.launch {
+        ModalDescription(if (enabled) "Партнёр видит последнюю точку до 15 минут. Если скрыть геопозицию, она исчезнет сразу."
+            else "Партнёр увидит твою точку, скорость или время на месте. Последняя точка видна до 15 минут.")
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, SquircleShape(23.dp))) {
+            Row(Modifier.fillMaxWidth().clip(ControlShape).toggleable(tracking, enabled = !busy, role = Role.Switch) { next ->
                 error = null
-                if (!store.setBattery(pairId, next)) error = "Не удалось изменить показ заряда."
+                if (enabled) store.setBackground(next) else includeBackground = next
+            }.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Делиться в фоне", style = MaterialTheme.typography.titleSmall)
+                    Text(if (tracking) "Даже с заблокированным экраном. На месте обновляем реже."
+                        else "Пока выключено, точка обновляется только на открытой карте.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = tracking, enabled = !busy, onCheckedChange = null)
             }
-        }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text("Показывать заряд", style = MaterialTheme.typography.titleSmall)
-                Text(when {
-                    enabled && store.data.shareBattery == null -> "Сейчас виден только при 20% и ниже"
-                    battery -> "Партнёр увидит процент заряда"
-                    else -> "Заряд скрыт"
-                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HorizontalDivider(Modifier.padding(horizontal = 14.dp), thickness = Dp.Hairline)
+            Row(Modifier.fillMaxWidth().clip(ControlShape).toggleable(battery, enabled = !busy, role = Role.Switch) { next ->
+                if (!enabled) includeBattery = next
+                else scope.launch {
+                    error = null
+                    if (!store.setBattery(pairId, next)) error = "Не удалось изменить показ заряда."
+                }
+            }.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Показывать заряд", style = MaterialTheme.typography.titleSmall)
+                    Text(when {
+                        enabled && store.data.shareBattery == null -> "Сейчас виден только при 20% и ниже"
+                        battery -> "Партнёр увидит процент заряда"
+                        else -> "Заряд скрыт"
+                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = battery, enabled = !busy, onCheckedChange = null)
             }
-            Switch(checked = battery, enabled = !busy, onCheckedChange = null)
         }
-        if (tripActive || !enabled) Text("Показ машины в поездке включается отдельно.",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        (error ?: viewport.error)?.let {
+        Text(when {
+            tripActive -> "В поездке показ машины включается отдельно."
+            tracking && store.data.home == null -> "Чтобы считать время дома, укажи дом на карте."
+            tracking -> "Время дома уточняется при каждом замере. В поездке показ машины включается отдельно."
+            else -> "Включи фоновый режим, чтобы учитывать время дома при заблокированном экране."
+        }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        (error ?: background.error ?: viewport.error)?.let {
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium)
         }
@@ -286,8 +310,11 @@ private fun SharingSettings(store: MapPartnerStore, pairId: String, tripActive: 
                         return@launch
                     }
                 }
-                if (store.changeSharing(pairId, !enabled, includeBattery)) close()
-                else error = "Не удалось изменить доступ. Проверь подключение и повтори."
+                val startInBackground = !enabled && includeBackground
+                if (store.changeSharing(pairId, !enabled, includeBattery)) {
+                    if (startInBackground) store.setBackground(true)
+                    if (!startInBackground || background.running) close()
+                } else error = "Не удалось изменить доступ. Проверь подключение и повтори."
             }
         }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
     }

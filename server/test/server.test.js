@@ -585,6 +585,56 @@ test('home stays depend on fresh fixes, home is private and battery sharing is r
   assert.equal(await location(), undefined)
 })
 
+test('only the same home watch can reconnect a stay after a point expires', { timeout: 5000 }, async t => {
+  const { api, login, advance, utc } = await fixture(t)
+  const owner = await login('watch-owner@example.test')
+  const partner = await login('watch-partner@example.test')
+  const { token } = await api('POST', '/pair/invites', undefined, owner)
+  const { pair_id } = await api('POST', '/pair/invites/accept', { token }, partner)
+  const share = enabled => api('PATCH', '/me/location-sharing', { pair_id, enabled }, owner)
+  const home = { lat: 45, lon: 39 }
+  const setHome = () => api('PATCH', '/me/map-settings', { pair_id, home }, owner)
+  await setHome()
+  const { sharing_since } = await share(true)
+  let watch_id = '29a8746d-793f-4199-ac39-a4e70599cb2e'
+  const publish = (data = {}, status = 200) => api('PUT', '/me/location', {
+    pair_id, ...home, accuracy_m: 25, captured_at: utc(), speed_mps: 0, watch_id, sharing_since, ...data
+  }, owner, status)
+  const location = async () => (await api('GET', '/pair/location', undefined, partner)).location
+  const arrived = utc()
+  await publish()
+  assert.equal((await location()).home_monitored, true)
+  assert.equal((await location()).watch_id, undefined)
+  advance(60_000)
+  assert.equal(await location(), undefined)
+  await publish()
+  assert.equal((await location()).home_since, arrived)
+  advance(60_000)
+  watch_id = '9c580b4d-db60-4d03-9056-65a0e61eab98'
+  await publish()
+  assert.equal((await location()).home_since, utc())
+  advance(60_000)
+  await publish({ lat: 45.006 })
+  assert.equal((await location()).home_since, undefined)
+  advance(60_000)
+  await publish()
+  assert.equal((await location()).home_since, utc())
+  advance(60_000)
+  await setHome()
+  await publish()
+  assert.equal((await location()).home_since, utc())
+  advance(12 * 60 * 60_000)
+  await publish()
+  assert.equal((await location()).home_since, utc())
+  await share(false)
+  advance(60_000)
+  const next = await share(true)
+  await publish({}, 409)
+  assert.equal(await location(), undefined)
+  await publish({ sharing_since: next.sharing_since })
+  assert.equal((await location()).home_since, utc())
+})
+
 test('invite cancellation and expiry, competing acceptance, device session revocation', { timeout: 5000 }, async t => {
   const { address, api, login, connect, advance } = await fixture(t)
   const a = await login('a@example.test')

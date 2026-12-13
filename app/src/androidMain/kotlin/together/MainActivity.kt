@@ -27,6 +27,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import together.account.SessionStore
+import together.account.AndroidBackgroundLocation
 import together.account.rememberAccount
 import together.account.receiveTogetherLink
 import together.account.ApiFailure
@@ -61,7 +62,7 @@ class MainActivity : ComponentActivity() {
         var appearance by mutableStateOf(preferences.getString("style", "blue-light") ?: "blue-light")
         setContent {
             val store = remember { SessionStore(applicationContext) }
-            val account = rememberAccount(store::read, store::write)
+            val account = rememberAccount(store::read, store::write, AndroidBackgroundLocation.controller(applicationContext))
             LaunchedEffect(appearance.endsWith("-dark")) {
                 val transparent = android.graphics.Color.TRANSPARENT
                 val bars = if (appearance.endsWith("-dark")) SystemBarStyle.dark(transparent)

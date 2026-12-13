@@ -5,6 +5,7 @@ export const pairContentBodyLimit = 32 * 1024
 const minute = 60_000
 const day = 24 * 60 * minute
 export const locationAreaRetention = day
+export const homeWatchRetention = 12 * 60 * minute
 const locationAreaRadius = 150
 const locationAreaMaxAccuracy = 100
 const inviteCodeLifetime = 10 * minute
@@ -20,10 +21,11 @@ const secret = () => randomBytes(32).toString('base64url')
 const sixDigitCode = () => String(randomInt(1_000_000)).padStart(6, '0')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const iso = value => new Date(value).toISOString()
-const locationFields = ({ lat, lon, accuracy_m, captured_at, received_at, expires_at, area_since, home_since, speed_mps, battery_percent }) => ({
+const locationFields = ({ lat, lon, accuracy_m, captured_at, received_at, expires_at, area_since, home_since, home_monitored, speed_mps, battery_percent }) => ({
   lat, lon, accuracy_m, captured_at: iso(captured_at), received_at: iso(received_at), expires_at: iso(expires_at),
   ...(area_since != null && accuracy_m <= locationAreaMaxAccuracy ? { area_since: iso(area_since) } : {}),
   ...(home_since != null ? { home_since: iso(home_since) } : {}),
+  ...(home_since != null && home_monitored ? { home_monitored: true } : {}),
   ...(speed_mps != null ? { speed_mps } : {}),
   ...(battery_percent != null ? { battery_percent } : {}),
 })
@@ -35,7 +37,7 @@ function distanceMeters(lat1, lon1, lat2, lon2) {
   return 12_742_000 * Math.asin(Math.sqrt(Math.min(1, a)))
 }
 
-function activityFor(point, previous, area, measuredSpeed, battery, preferences) {
+function activityFor(point, previous, area, measuredSpeed, battery, preferences, watch) {
   const { lat, lon, accuracy_m, captured_at } = point
   const accurate = accuracy_m <= locationAreaMaxAccuracy
   const sameArea = area?.last_area_fix != null && captured_at - area.last_area_fix <= locationAreaRetention
@@ -61,10 +63,13 @@ function activityFor(point, previous, area, measuredSpeed, battery, preferences)
       if (distance > Math.max(12, previous.accuracy_m + accuracy_m) && estimate <= 150) speed = estimate
     }
   }
-  // A stay requires consecutive reliable observations. Never bridge a gap in shared locations.
+  // A sleeping phone may go quiet. Only the same uninterrupted monitor can confirm a stay
+  // across expiry, and only after another accurate observation inside the home zone.
   const atHome = preferences?.home_lat != null && accurate && (speed ?? 0) < 0.8 &&
     distanceMeters(preferences.home_lat, preferences.home_lon, lat, lon) <= locationAreaRadius
-  const homeSince = atHome ? (previous?.expires_at > point.received_at ? preferences.home_since ?? captured_at : captured_at) : null
+  const continuous = watch && captured_at - watch.confirmed_at < homeWatchRetention
+  const prior = previous?.expires_at > point.received_at ? preferences?.home_since : null
+  const homeSince = atHome ? prior ?? (continuous ? watch.since : captured_at) : null
   // Existing clients consented only to a low-battery warning.
   const showBattery = preferences?.share_battery == null ? battery <= 20 : preferences.share_battery === 1
   return { anchor_lat: anchorLat, anchor_lon: anchorLon, area_since: since, last_area_fix: lastFix,
@@ -1119,7 +1124,9 @@ export function createApi({
     if (!get('SELECT 1 FROM location_settings WHERE pair_id = ? AND user_id = ?', pairId, userId)) {
       return { status: 'not_sharing' }
     }
-    const point = get(`SELECT l.*, a.area_since, a.speed_mps, a.battery_percent, p.home_since FROM latest_locations l
+    const point = get(`SELECT l.*, a.area_since, a.speed_mps, a.battery_percent, p.home_since,
+        w.confirmed_at IS NOT NULL AS home_monitored FROM latest_locations l
+      LEFT JOIN home_watch w ON w.pair_id = l.pair_id AND w.user_id = l.user_id AND w.confirmed_at = l.captured_at
       LEFT JOIN map_preferences p ON p.pair_id = l.pair_id AND p.user_id = l.user_id
       LEFT JOIN location_activity a ON a.pair_id = l.pair_id AND a.user_id = l.user_id AND a.observed_at = l.captured_at
       WHERE l.pair_id = ? AND l.user_id = ? AND l.expires_at > ?`, pairId, userId, now())
@@ -1137,15 +1144,16 @@ export function createApi({
     if (!pair) return { pair: null }
     markPresent(pair.pair_id, user_id)
     const settings = get('SELECT * FROM map_preferences WHERE pair_id = ? AND user_id = ?', pair.pair_id, user_id)
+    const sharing = get('SELECT enabled_at FROM location_settings WHERE pair_id = ? AND user_id = ?', pair.pair_id, user_id)
     return {
+      sharing_since: sharing?.enabled_at ?? null,
       my_home: settings?.home_lat == null ? null : { lat: settings.home_lat, lon: settings.home_lon },
       share_battery: settings?.share_battery == null ? null : Boolean(settings.share_battery),
       pair: {
         id: pair.pair_id,
         partner: get('SELECT id, name, avatar_url FROM users WHERE id = ?', pair.partner_id)
       },
-      location_sharing: Boolean(get('SELECT 1 FROM location_settings WHERE pair_id = ? AND user_id = ?',
-        pair.pair_id, user_id)),
+      location_sharing: Boolean(sharing),
       my_location: locationStatus(pair.pair_id, user_id),
       partner_location: locationStatus(pair.pair_id, pair.partner_id)
     }
@@ -1167,9 +1175,12 @@ export function createApi({
     if (home !== undefined) {
       requireThat(home === null || (Number.isFinite(home.lat) && Math.abs(home.lat) <= 90 &&
         Number.isFinite(home.lon) && Math.abs(home.lon) <= 180), 400, 'invalid_home')
-      run(`INSERT INTO map_preferences (pair_id, user_id, home_lat, home_lon) VALUES (?, ?, ?, ?)
-        ON CONFLICT(pair_id, user_id) DO UPDATE SET home_lat = excluded.home_lat,
-          home_lon = excluded.home_lon, home_since = NULL`, pair_id, user_id, home?.lat ?? null, home?.lon ?? null)
+      transaction(() => {
+        run('DELETE FROM home_watch WHERE pair_id = ? AND user_id = ?', pair_id, user_id)
+        run(`INSERT INTO map_preferences (pair_id, user_id, home_lat, home_lon) VALUES (?, ?, ?, ?)
+          ON CONFLICT(pair_id, user_id) DO UPDATE SET home_lat = excluded.home_lat,
+            home_lon = excluded.home_lon, home_since = NULL`, pair_id, user_id, home?.lat ?? null, home?.lon ?? null)
+      })
     } else {
       requireThat(typeof share_battery === 'boolean', 400, 'invalid_battery_setting')
       requireThat(get('SELECT 1 FROM location_settings WHERE pair_id = ? AND user_id = ?', pair_id, user_id),
@@ -1210,7 +1221,9 @@ export function createApi({
       })
       notify(partner_id, pair_id, { type: 'location.hidden', reason: 'sharing_disabled' })
     }
-    return { enabled }
+    return enabled ? { enabled, sharing_since: get(
+      'SELECT enabled_at FROM location_settings WHERE pair_id = ? AND user_id = ?', pair_id, user_id
+    ).enabled_at } : { enabled }
   }
 
   function saveLocation(userId, input, socketPairId) {
@@ -1232,6 +1245,11 @@ export function createApi({
     requireThat(Number.isFinite(captured) && captured <= time + minute, 400, 'invalid_captured_at')
     const setting = get('SELECT * FROM location_settings WHERE pair_id = ? AND user_id = ?', pair_id, userId)
     requireThat(setting, 403, 'sharing_disabled')
+    const watchId = input.watch_id
+    if (watchId !== undefined) {
+      requireThat(typeof watchId === 'string' && /^[a-f0-9-]{36}$/.test(watchId), 400, 'invalid_watch')
+      requireThat(inputPairId === pair_id && input.sharing_since === setting.enabled_at, 409, 'sharing_changed')
+    }
     const expires = Math.min(time, captured) + locationTtl
     if (expires <= time || captured < setting.enabled_at || captured <= (setting.last_captured_at ?? -Infinity)) {
       return { accepted: false }
@@ -1240,8 +1258,17 @@ export function createApi({
     const previous = get('SELECT * FROM latest_locations WHERE pair_id = ? AND user_id = ?', pair_id, userId)
     const area = get('SELECT * FROM location_activity WHERE pair_id = ? AND user_id = ?', pair_id, userId)
     const preferences = get('SELECT * FROM map_preferences WHERE pair_id = ? AND user_id = ?', pair_id, userId)
-    const activity = activityFor(point, previous, area, speed_mps, battery_percent, preferences)
+    const watch = watchId && get('SELECT * FROM home_watch WHERE pair_id = ? AND user_id = ? AND watch_id = ?',
+      pair_id, userId, watchId)
+    const activity = activityFor(point, previous, area, speed_mps, battery_percent, preferences, watch)
+    activity.home_monitored = watchId !== undefined && activity.home_since != null
     transaction(() => {
+      if (activity.home_monitored) {
+        run('INSERT OR REPLACE INTO home_watch (pair_id, user_id, watch_id, since, confirmed_at) VALUES (?, ?, ?, ?, ?)',
+          pair_id, userId, watchId, activity.home_since, captured)
+      } else {
+        run('DELETE FROM home_watch WHERE pair_id = ? AND user_id = ?', pair_id, userId)
+      }
       if ((preferences?.home_since ?? null) !== activity.home_since) {
         run('UPDATE map_preferences SET home_since = ? WHERE pair_id = ? AND user_id = ?', activity.home_since, pair_id, userId)
       }
@@ -1308,6 +1335,7 @@ export function createApi({
 
   function expireLocations() {
     const time = now()
+    run('DELETE FROM home_watch WHERE confirmed_at <= ?', time - homeWatchRetention)
     run('DELETE FROM location_activity WHERE COALESCE(last_area_fix, observed_at) <= ?', time - locationAreaRetention)
     const expired = all('DELETE FROM latest_locations WHERE expires_at <= ? RETURNING pair_id, user_id', time)
     for (const point of expired) {

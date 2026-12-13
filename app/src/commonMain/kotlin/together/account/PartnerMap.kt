@@ -247,6 +247,7 @@ internal data class MapPartner(
     val point: PartnerMapPoint? = null,
     val home: RouteCoordinate? = null,
     val shareBattery: Boolean? = null,
+    val sharingSince: Long? = null,
 )
 
 private fun JsonObject.timestamp(key: String): Long? =
@@ -265,10 +266,13 @@ private fun JsonObject.details(): MapPointDetails {
     val speed = text("speed_mps")?.toDoubleOrNull()?.takeIf { it in .8..150.0 }
     val home = timestamp("home_since")?.takeIf { captured != null && it <= captured }
     val since = home ?: timestamp("area_since")
-    val minutes = if (captured != null && since != null) (captured - since).coerceAtLeast(0) / 60_000 else null
+    val monitored = home != null && text("home_monitored") == "true" && accurate && speed == null
+    val until = if (monitored) Clock.System.now().toEpochMilliseconds() else captured
+    val minutes = if (until != null && since != null) (until - since).coerceAtLeast(0) / 60_000 else null
     val stale = age == null || age >= 60_000
     val activity = when {
         age == null -> null
+        stale && monitored && minutes != null -> "Дома ≈ ${stayDuration(minutes)}"
         stale -> "Обновлено ${age / 60_000} мин назад"
         !accurate -> "Примерная точка"
         speed != null && age <= 45_000 -> "${(speed * 3.6).roundToInt()} км/ч"
@@ -279,7 +283,7 @@ private fun JsonObject.details(): MapPointDetails {
     }
     return MapPointDetails(
         activity, text("battery_percent")?.toIntOrNull()?.takeIf { it in 0..100 },
-        home != null && !stale && accurate && speed == null, stale,
+        home != null && (!stale || monitored) && accurate && speed == null, stale,
     )
 }
 
@@ -303,6 +307,7 @@ internal fun JsonObject.mapPartner(): MapPartner {
         pairId = pairId,
         name = partner?.text("name")?.trim()?.takeIf(String::isNotEmpty) ?: "Партнёр",
         sharing = text("location_sharing") == "true",
+        sharingSince = text("sharing_since")?.toLongOrNull(),
         home = if (homeLat != null && homeLat in -90.0..90.0 && homeLon != null && homeLon in -180.0..180.0)
             RouteCoordinate(homeLat, homeLon) else null,
         shareBattery = text("share_battery")?.toBooleanStrictOrNull(),
@@ -326,6 +331,11 @@ internal fun JsonObject.mapPartner(): MapPartner {
 }
 
 internal class MapPartnerStore(private val account: Account) {
+    val background get() = account.background
+    fun setBackground(enabled: Boolean) {
+        if (enabled) account.syncBackground(data, enable = true) else background.stop()
+    }
+
     var data by mutableStateOf(MapPartner())
         private set
     var changingSharing by mutableStateOf(false)
@@ -351,6 +361,7 @@ internal class MapPartnerStore(private val account: Account) {
         } ?: data.copy(status = MapStatus.Offline, point = null, ownDetails = null)
         if (next.pairId != data.pairId || !next.sharing) clearSamples()
         data = next
+        if (next.status != MapStatus.Offline) account.syncBackground(next)
     }
 
     fun expire(point: PartnerMapPoint) {
@@ -367,11 +378,13 @@ internal class MapPartnerStore(private val account: Account) {
     suspend fun setBattery(pairId: String, enabled: Boolean) = updateSettings(pairId) {
         account.saveMapSettings(pairId, battery = enabled)
         data = data.copy(shareBattery = enabled, ownDetails = data.ownDetails?.copy(batteryPercent = null))
+        account.syncBackground(data)
     }
 
     suspend fun changeSharing(pairId: String, enabled: Boolean, battery: Boolean) = updateSettings(pairId, changesAccess = true) {
-        account.setMapSharing(pairId, enabled, battery)
-        data = data.copy(sharing = enabled, ownDetails = null,
+        if (!enabled) background.stop()
+        val since = account.setMapSharing(pairId, enabled, battery)
+        data = data.copy(sharing = enabled, sharingSince = since, ownDetails = null,
             shareBattery = if (enabled) battery else data.shareBattery?.takeUnless { it })
     }
 

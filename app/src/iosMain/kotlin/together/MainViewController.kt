@@ -8,6 +8,8 @@ import androidx.compose.ui.window.ComposeUIViewController
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.UIKit.UIViewController
 import together.account.rememberAccount
+import together.account.BackgroundLocationSource
+import together.account.BackgroundSharing
 import together.account.MapTracking
 import together.chat.ChatMediaIos
 import together.chat.IosChatMedia
@@ -21,10 +23,12 @@ fun MainViewController(
     updateMapState: (UIViewController, String, String, String, String, String?, MapTracking) -> Unit,
     readSession: () -> String?,
     writeSession: (String?) -> Unit,
+    backgroundLocation: BackgroundLocationSource,
     chatMedia: ChatMediaIos,
     createPickupNavigation: () -> PickupNavigation,
 ): UIViewController = ComposeUIViewController {
-    val account = rememberAccount(readSession, writeSession)
+    val background = remember(backgroundLocation) { BackgroundSharing(backgroundLocation) }
+    val account = rememberAccount(readSession, writeSession, background)
     TogetherApp(
         account = account,
         chatMedia = remember(chatMedia) { IosChatMedia(chatMedia) },

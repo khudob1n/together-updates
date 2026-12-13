@@ -773,6 +773,7 @@ struct TogetherScreen: UIViewControllerRepresentable {
             },
             readSession: TogetherSession.read,
             writeSession: TogetherSession.write,
+            backgroundLocation: TogetherBackgroundLocation(),
             chatMedia: chatMedia,
             createPickupNavigation: { TogetherPickupNavigation() }
         )

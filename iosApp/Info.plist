@@ -16,7 +16,7 @@
         </dict>
     </array>
     <key>NSLocationWhenInUseUsageDescription</key>
-    <string>Чтобы показать тебя на карте, вести к точке встречи и передавать геопозицию партнёру, если включён обмен</string>
+    <string>Для карты и маршрутов. Если ты включишь «Делиться в фоне», партнёр увидит твою геопозицию и время дома даже при заблокированном экране.</string>
     <key>UIBackgroundModes</key>
     <array>
         <string>location</string>

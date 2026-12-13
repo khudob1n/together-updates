@@ -33,6 +33,7 @@ internal class Account(
     private val api: TogetherApi,
     private val saveSession: (String?) -> Unit,
     initialSession: String?,
+    val background: BackgroundSharing,
 ) {
     var signedInEmail by mutableStateOf<String?>(null)
         private set
@@ -232,6 +233,7 @@ internal class Account(
     suspend fun leavePair() = perform {
         val token = session ?: return@perform
         api.request("pair/membership", HttpMethod.Delete, token)
+        background.stop()
         pair = null
         invitation = null
         persistProfile()
@@ -262,6 +264,7 @@ internal class Account(
 
     private fun applyPair(snapshot: JsonObject) {
         val current = snapshot["pair"] as? JsonObject
+        if (current?.text("id") != pair?.text("id") || snapshot.text("location_sharing") == "false") background.stop()
         if (current == pair) return
         pair = current
         if (pair != null) invitation = null
@@ -338,6 +341,11 @@ internal class Account(
         return snapshot.mapPartner()
     }
 
+    fun syncBackground(state: MapPartner, enable: Boolean = false) {
+        if (state.pairId != pair?.text("id")) return
+        background.sync(deviceId, session, state, enable)
+    }
+
     suspend fun saveMapSettings(pairId: String, home: RouteCoordinate? = null, battery: Boolean? = null) {
         contentRequest { token -> api.request("me/map-settings", HttpMethod.Patch, token, buildJsonObject {
             put("pair_id", pairId)
@@ -349,27 +357,21 @@ internal class Account(
         }) }
     }
 
-    suspend fun setMapSharing(pairId: String, enabled: Boolean, battery: Boolean) {
-        contentRequest { token -> api.request("me/location-sharing", HttpMethod.Patch, token, buildJsonObject {
+    suspend fun setMapSharing(pairId: String, enabled: Boolean, battery: Boolean): Long? {
+        return contentRequest { token -> api.request("me/location-sharing", HttpMethod.Patch, token, buildJsonObject {
             put("pair_id", pairId)
             put("enabled", enabled)
             if (enabled) put("share_battery", battery)
-        }) }
+        }) }.text("sharing_since")?.toLongOrNull()
     }
 
     suspend fun publishMapLocation(pairId: String, sample: MapLocationSample) {
-        contentRequest { token -> api.request("me/location", HttpMethod.Put, token, buildJsonObject {
-            put("pair_id", pairId)
-            put("lat", sample.latitude)
-            put("lon", sample.longitude)
-            put("accuracy_m", sample.accuracyMeters)
-            put("captured_at", Instant.fromEpochMilliseconds(sample.capturedAtMillis).toString())
-            sample.speedMetersPerSecond.takeIf { it in 0.0..150.0 }?.let { put("speed_mps", it) }
-            sample.batteryPercent.takeIf { it in 0..100 }?.let { put("battery_percent", it) }
-        }) }
+        if (background.foreground(pairId, sample)) return
+        contentRequest { token -> api.sendFix(token, pairId, sample) }
     }
 
     private fun clearSession() {
+        background.stop()
         saveSession(null)
         session = null
         verifiedAt = null
