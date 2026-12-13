@@ -5,12 +5,14 @@ import WebSocket from 'ws'
 import { createApp } from '../src/app.js'
 import { nextTaskDeadline, taskPlan } from '../src/task-planning.js'
 
-async function fixture(t) {
+async function fixture(t, startCall) {
   let time = Date.parse('2026-01-01T00:00:00.000Z')
   const codes = new Map()
   const app = createApp({
     databasePath: ':memory:',
     otpSecret: 'test-secret',
+    startCall,
+    phoneIdSecret: 'x'.repeat(32),
     locationTtl: 10_000,
     sweepInterval: 10,
     now: () => time,
@@ -62,6 +64,56 @@ async function fixture(t) {
 
   return { address, api, login, connect, advance: amount => { time += amount }, utc: () => new Date(time).toISOString() }
 }
+
+test('a verified call creates one private identity and a subsequent call signs back in', async t => {
+  const { api, advance } = await fixture(t, async digits => {
+    assert.equal(digits, '79995551122')
+    return '0012'
+  })
+  const phone = '+79995551122'
+  const start = () => api('POST', '/auth/phone/start', { phone })
+  const first = await start()
+  assert.deepEqual(Object.keys(first).sort(), ['challenge', 'expires_in', 'resend_after'])
+  const profile = { name: 'Ира', gender: 'female', birth_date: '2000-02-29' }
+  const register = (registration_token, status) =>
+    api('POST', '/auth/phone/register', { ...profile, registration_token }, null, status)
+  const verify = (challenge, status) =>
+    api('POST', '/auth/phone/verify', { challenge, code: '0012' }, null, status)
+  await register(first.challenge, 400)
+  const pending = await verify(first.challenge)
+  assert.equal(pending.state, 'registration_required')
+  await verify(first.challenge, 400)
+  const account = await register(pending.registration_token)
+  await register(pending.registration_token, 400)
+  assert.match(account.user.email, /^[0-9a-f]{64}@phone\.together\.invalid$/)
+  assert.equal((await api('GET', '/me', undefined, account)).user.name, profile.name)
+  await api('POST', '/auth/start', { email: account.user.email }, null, 403)
+  advance(60_000)
+  const login = await verify((await start()).challenge)
+  assert.equal(login.state, 'complete')
+  assert.equal(login.user.id, account.user.id)
+})
+
+test('calls enforce cooldowns, expiry, replacement, attempt limits and reject provider test numbers', async t => {
+  let calls = 0
+  const { api, advance } = await fixture(t, async () => { calls++; return '0123' })
+  const start = (status, phone = '+79995551122') => api('POST', '/auth/phone/start', { phone }, null, status)
+  const verify = (challenge, code, status) => api('POST', '/auth/phone/verify', { challenge, code }, null, status)
+  await start(400, '+79000000001')
+  await start(400, '+79000000002')
+  const first = await start()
+  await start(429)
+  assert.equal(calls, 1)
+  advance(60_000)
+  const second = await start()
+  await verify(first.challenge, '0123', 400)
+  for (let attempt = 1; attempt <= 5; attempt++) await verify(second.challenge, '1234', attempt === 5 ? 429 : 400)
+  await verify(second.challenge, '0123', 400)
+  advance(60_000)
+  const last = await start()
+  advance(300_000)
+  await verify(last.challenge, '0123', 400)
+})
 
 test('read receipts advance only for incoming messages in the current pair', { timeout: 5000 }, async t => {
   const { api, login } = await fixture(t)

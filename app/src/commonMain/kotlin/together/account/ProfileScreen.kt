@@ -200,7 +200,11 @@ private fun ProfileSignInMethod(email: String?, demoMode: Boolean, dark: Boolean
             )
         }
     } else {
-        val detail = if (demoMode) "Демо-режим" else email.orEmpty()
+        val detail = when {
+            demoMode -> "Демо-режим"
+            email?.endsWith("@phone.together.invalid") == true -> "Вход по телефону"
+            else -> email.orEmpty()
+        }
         if (detail.isNotBlank()) Text(
             detail, Modifier.padding(top = 3.dp), color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,

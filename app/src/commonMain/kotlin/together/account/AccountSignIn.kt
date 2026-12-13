@@ -85,6 +85,12 @@ internal fun AccountSignIn(
         return
     }
 
+    var byPhone by remember { mutableStateOf(false) }
+    if (byPhone) {
+        PhoneSignIn(account, dark) { byPhone = false }
+        return
+    }
+
     val scope = rememberCoroutineScope()
     val browser = LocalUriHandler.current
     val incomingInvite by pendingInvitation.collectAsState()
@@ -119,7 +125,7 @@ internal fun AccountSignIn(
                         }
                     } else {
                         Text(
-                            if (incomingInvite != null) "Подтверди вход в Telegram, чтобы принять приглашение."
+                            if (incomingInvite != null) "Войди, чтобы принять приглашение."
                             else "Если ты здесь впервые, после входа откроется регистрация.",
                             color = colors.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium,
@@ -160,10 +166,24 @@ internal fun AccountSignIn(
                                 fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                             )
                         }
+                        FilledTonalButton(
+                            onClick = {
+                                account.resetPhoneLogin()
+                                byPhone = true
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                            shape = ControlShape,
+                            enabled = !account.busy,
+                        ) {
+                            Text(
+                                "Войти по телефону", style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                            )
+                        }
                         if (openTelegram != null && !account.busy) {
                             TextButton(onClick = {
                                 signIn = scope.launch { account.signInWithTelegram(browser::openUri, null) }
-                            }) { Text("Открыть в браузере") }
+                            }) { Text("Telegram в браузере") }
                         }
                         (account.message ?: if (account.busy) "Подключаемся…" else null)?.let { AuthStatus(it) }
                         if (signIn?.isActive == true && account.busy) {
@@ -184,7 +204,7 @@ private enum class RegistrationGender(val value: String, val label: String) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RegistrationScreen(account: Account, registration: TelegramRegistration, dark: Boolean) {
+private fun RegistrationScreen(account: Account, registration: Registration, dark: Boolean) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
@@ -306,7 +326,7 @@ private fun BirthDateDialog(value: Long?, onDismiss: () -> Unit, onSelect: (Long
 }
 
 @Composable
-private fun AuthStatus(message: String) {
+internal fun AuthStatus(message: String) {
     Text(
         message,
         Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },

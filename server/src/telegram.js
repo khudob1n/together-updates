@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
-import { ApiError, requireThat } from './api.js'
+import { ApiError, registrationDetails, registrationLifetime, requireThat } from './api.js'
 
 const issuer = 'https://oauth.telegram.org'
 const origin = 'https://together-api.khudobin-vs1.workers.dev'
@@ -24,20 +24,6 @@ function telegramPicture(value) {
 const random = () => randomBytes(32).toString('base64url')
 const digest = value => createHash('sha256').update(value).digest('base64url')
 const validToken = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value)
-const registrationLifetime = 15 * 60_000
-const genders = new Set(['male', 'female', 'other'])
-
-function registrationDetails(input) {
-  const name = typeof input.name === 'string' ? input.name.trim() : ''
-  requireThat(name.length > 0 && name.length <= 100, 400, 'invalid_name')
-  requireThat(genders.has(input.gender), 400, 'invalid_gender')
-  const birthDate = input.birth_date
-  requireThat(typeof birthDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(birthDate), 400, 'invalid_birth_date')
-  const timestamp = Date.parse(birthDate)
-  requireThat(Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === birthDate &&
-    birthDate >= '1900-01-01' && birthDate <= new Date().toISOString().slice(0, 10), 400, 'invalid_birth_date')
-  return { name, gender: input.gender, birthDate }
-}
 
 export function createTelegramAuth({ sql, transaction, issueSession, env }) {
   const clientId = env.TELEGRAM_CLIENT_ID

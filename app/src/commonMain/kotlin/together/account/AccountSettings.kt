@@ -126,6 +126,8 @@ internal fun ExitConfirmation(account: Account, leavePair: Boolean, onDismiss: (
     ) {
         ModalDescription(
             if (leavePair) "Вы оба потеряете доступ к общему чату, задачам и идеям."
+            else if (account.signedInEmail?.endsWith("@phone.together.invalid") == true)
+                "Данные сохранятся. Для повторного входа понадобится доступ к тому же номеру телефона."
             else "Данные сохранятся. Для повторного входа на этом устройстве понадобится Telegram."
         )
         Feedback(error, error = true)

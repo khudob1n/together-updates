@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { ApiError, createApi, homeWatchRetention, locationAreaRetention, object, pairContentBodyLimit, requireThat } from './api.js'
 import { schema } from './schema.js'
 import { createTelegramAuth, invitePage, telegramSchema } from './telegram.js'
+import { createUCaller } from './ucaller.js'
 
 function json(value, status = 200) {
   return Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } })
@@ -73,6 +74,8 @@ export class TogetherPair extends DurableObject {
       },
       clients: () => ctx.getWebSockets().map(socketPeer),
       limit: (key, max, window) => this.limit(key, max, window),
+      startCall: createUCaller(env),
+      phoneIdSecret: env.PHONE_ID_SECRET,
       otpSecret: env.OTP_SECRET,
       allowedEmails,
       inviteUrl: 'https://together-api.khudobin-vs1.workers.dev/invite',
@@ -226,6 +229,7 @@ export class TogetherPair extends DurableObject {
           (SELECT MIN(expires_at) FROM invites) AS invite,
           (SELECT MIN(expires_at) FROM sessions) AS session,
           (SELECT MIN(expires_at) FROM rate_limits) AS rate_limit,
+          (SELECT MIN(expires_at) FROM phone_logins) AS phone_login,
           (SELECT MIN(expires_at) FROM telegram_logins) AS telegram_login,
           (SELECT MIN(expires_at) FROM demo_sessions) AS demo_session
       `, locationAreaRetention, homeWatchRetention).one()

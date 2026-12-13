@@ -18,6 +18,11 @@ export const schema = `
       email TEXT PRIMARY KEY, digest TEXT NOT NULL, expires_at INTEGER NOT NULL,
       resend_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS phone_logins (
+      token_hash TEXT PRIMARY KEY, email TEXT NOT NULL, digest TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS phone_login_expiry ON phone_logins(expires_at);
     CREATE TABLE IF NOT EXISTS pairs (
       id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, ended_at INTEGER
     );

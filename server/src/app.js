@@ -22,7 +22,7 @@ async function body(request, maxBytes = 8192) {
 }
 
 export function createApp({
-  databasePath, otpSecret, sendCode, inviteUrl = 'together://invite',
+  databasePath, otpSecret, sendCode, startCall, phoneIdSecret, inviteUrl = 'together://invite',
   locationTtl, sweepInterval = 1000, now = Date.now
 }) {
   const db = openDatabase(databasePath)
@@ -57,7 +57,7 @@ export function createApp({
 
   const api = createApi({
     db: { run, get, all, transaction }, clients: () => sockets.clients, limit,
-    otpSecret, sendCode, inviteUrl, locationTtl, now
+    otpSecret, sendCode, startCall, phoneIdSecret, inviteUrl, locationTtl, now
   })
   const identity = request => ({
     authorization: request.headers.authorization, address: request.socket.remoteAddress,

@@ -27,7 +27,16 @@ internal data class PairInvitation(
     val codeExpiresAt: Instant?,
 )
 
-internal class TelegramRegistration(val suggestedName: String, val pollToken: String)
+internal enum class SignInMethod(val path: String, val tokenField: String) {
+    Telegram("telegram", "poll_token"),
+    Phone("phone", "registration_token"),
+}
+
+internal class Registration(val suggestedName: String, val token: String, val method: SignInMethod)
+
+internal class PhoneChallenge(val phone: String, val token: String, val resendAfter: Int, val expiresIn: Int) {
+    val started = TimeSource.Monotonic.markNow()
+}
 
 internal class Account(
     private val api: TogetherApi,
@@ -49,7 +58,9 @@ internal class Account(
         private set
     var message by mutableStateOf<String?>(null)
         private set
-    var registration by mutableStateOf<TelegramRegistration?>(null)
+    var phoneChallenge by mutableStateOf<PhoneChallenge?>(null)
+        private set
+    var registration by mutableStateOf<Registration?>(null)
         private set
     private var session by mutableStateOf<String?>(null)
     val hasStoredSession get() = session != null
@@ -147,7 +158,7 @@ internal class Account(
         when (reply.text("state")) {
             "complete" -> finishSignIn(reply)
             "registration_required" -> {
-                registration = TelegramRegistration(reply.text("name").orEmpty(), pollToken)
+                registration = Registration(reply.text("name").orEmpty(), pollToken, SignInMethod.Telegram)
                 message = null
             }
             "failed" -> throw ApiFailure(403, reply.text("error") ?: "telegram_login_failed")
@@ -157,10 +168,47 @@ internal class Account(
         return true
     }
 
+    suspend fun requestCall(phone: String) = perform {
+        val reply = api.request("auth/phone/start", HttpMethod.Post, body = buildJsonObject {
+            put("phone", phone)
+        })
+        phoneChallenge = PhoneChallenge(
+            phone, requireNotNull(reply.text("challenge")),
+            requireNotNull(reply.text("resend_after")?.toIntOrNull()),
+            requireNotNull(reply.text("expires_in")?.toIntOrNull()),
+        )
+    }
+
+    suspend fun verifyCall(code: String) = perform {
+        val challenge = phoneChallenge ?: return@perform
+        val reply = api.request("auth/phone/verify", HttpMethod.Post, body = buildJsonObject {
+            put("challenge", challenge.token)
+            put("code", code)
+        })
+        when (reply.text("state")) {
+            "complete" -> finishSignIn(reply)
+            "registration_required" -> {
+                registration = Registration("", requireNotNull(reply.text("registration_token")), SignInMethod.Phone)
+                phoneChallenge = null
+            }
+            else -> error("Unexpected authentication state")
+        }
+    }
+
+    fun clearPhoneError() {
+        if (!busy) message = null
+    }
+
+    fun resetPhoneLogin() {
+        if (busy) return
+        phoneChallenge = null
+        message = null
+    }
+
     suspend fun register(name: String, gender: String, birthDate: String) = perform {
         val pending = registration ?: return@perform
-        val reply = api.request("auth/telegram/register", HttpMethod.Post, body = buildJsonObject {
-            put("poll_token", pending.pollToken)
+        val reply = api.request("auth/${pending.method.path}/register", HttpMethod.Post, body = buildJsonObject {
+            put(pending.method.tokenField, pending.token)
             put("name", name.trim())
             put("gender", gender)
             put("birth_date", birthDate)
@@ -177,6 +225,7 @@ internal class Account(
     private suspend fun finishSignIn(reply: JsonObject) {
         val token = requireNotNull(reply.text("access_token"))
         registration = null
+        phoneChallenge = null
         saveSession(token)
         session = token
         applyProfile(reply)
@@ -397,7 +446,13 @@ internal class Account(
         } catch (error: ApiFailure) {
             if (error.status == 401 && session != null) clearSession()
             if (error.code == "invalid_login") registration = null
+            if (error.code == "invalid_login" || error.code == "call_attempts_exhausted") phoneChallenge = null
             message = when (error.code) {
+                "invalid_phone" -> "Проверь номер и код страны."
+                "invalid_call_code" -> "Код не подошёл. Проверь последние 4 цифры входящего номера."
+                "call_attempts_exhausted" -> "Попытки закончились. Запроси новый звонок через минуту."
+                "phone_unconfigured" -> "Вход по телефону пока недоступен. Попробуй войти через Telegram."
+                "call_unavailable" -> "Не удалось заказать звонок. Проверь номер и попробуй через минуту."
                 "telegram_unconfigured" -> "Вход через Telegram пока не настроен."
                 "telegram_cancelled" -> "Вход через Telegram отменён."
                 "telegram_login_failed" -> "Не удалось подтвердить вход через Telegram."

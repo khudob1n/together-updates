@@ -186,8 +186,23 @@ function albumMetadata(bytes) {
   })
 }
 
-function isTelegramIdentity(email) {
-  return /^[a-f0-9]{64}@telegram\.together\.invalid$/.test(email)
+export const registrationLifetime = 15 * 60_000
+const genders = new Set(['male', 'female', 'other'])
+
+export function registrationDetails(input) {
+  const name = typeof input.name === 'string' ? input.name.trim() : ''
+  requireThat(name.length > 0 && name.length <= 100, 400, 'invalid_name')
+  requireThat(genders.has(input.gender), 400, 'invalid_gender')
+  const birthDate = input.birth_date
+  requireThat(typeof birthDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(birthDate), 400, 'invalid_birth_date')
+  const timestamp = Date.parse(birthDate)
+  requireThat(Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === birthDate &&
+    birthDate >= '1900-01-01' && birthDate <= new Date().toISOString().slice(0, 10), 400, 'invalid_birth_date')
+  return { name, gender: input.gender, birthDate }
+}
+
+function isExternalIdentity(email) {
+  return /^[a-f0-9]{64}@(?:telegram|phone)\.together\.invalid$/.test(email)
 }
 
 function emailAddress(value) {
@@ -197,7 +212,7 @@ function emailAddress(value) {
 }
 
 export function createApi({
-  db, clients, limit, otpSecret, sendCode, allowedEmails,
+  db, clients, limit, otpSecret, sendCode, allowedEmails, startCall, phoneIdSecret,
   inviteUrl = 'together://invite', locationTtl = 15 * minute, now = Date.now
 }) {
   const { run, get, all, transaction } = db
@@ -206,7 +221,7 @@ export function createApi({
   const route = (method, path, handler) => routes.set(method + ' ' + path, handler)
 
   function checkEmail(email) {
-    requireThat(!isTelegramIdentity(email) && !email.endsWith('@demo.together.invalid') && (!allowedEmails || allowedEmails.has(email)), 403, 'email_not_allowed')
+    requireThat(!isExternalIdentity(email) && !email.endsWith('@demo.together.invalid') && (!allowedEmails || allowedEmails.has(email)), 403, 'email_not_allowed')
     return email
   }
 
@@ -220,7 +235,7 @@ export function createApi({
 
   function findSession(tokenHash) {
     const session = get('SELECT s.*, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?', tokenHash, now())
-    if (session && (isTelegramIdentity(session.email) || !allowedEmails || allowedEmails.has(session.email))) return session
+    if (session && (isExternalIdentity(session.email) || !allowedEmails || allowedEmails.has(session.email))) return session
   }
 
   function activePair(userId) {
@@ -307,6 +322,80 @@ export function createApi({
     run('INSERT INTO sessions VALUES (?, ?, ?, ?)', hash(accessToken), user.id, deviceId, expiry)
     return { user, access_token: accessToken, device_id: deviceId, expires_at: iso(expiry) }
   }
+
+  function phoneToken(value) {
+    requireThat(typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value), 400, 'invalid_login')
+    return hash(value)
+  }
+
+  route('POST', '/v1/auth/phone/start', async (request, read) => {
+    limit('phone-start:' + request.address, 8, 15 * minute)
+    const { phone } = await read()
+    // Use the canonical international form before both rate limiting and identity lookup.
+    requireThat(typeof phone === 'string' && /^\+(?:7\d{10}|(?:373|374|993)\d{8}|(?:375|380|992|994|996|998)\d{9})$/.test(phone) &&
+      !/^\+7900000000[12]$/.test(phone), 400, 'invalid_phone')
+    requireThat(startCall && Buffer.byteLength(phoneIdSecret ?? '') >= 32, 503, 'phone_unconfigured')
+    const email = createHmac('sha256', phoneIdSecret).update(phone).digest('hex') + '@phone.together.invalid'
+
+    // Reserve capacity before yielding to the provider, including for concurrent requests.
+    limit('call-minute:' + email, 1, minute)
+    limit('call-day:' + email, 5, day)
+    limit('calls-hour', 12, 60 * minute)
+    limit('calls-day', 40, day)
+    const code = await startCall(phone.slice(1))
+    const challenge = secret()
+    const key = hash(challenge)
+    transaction(() => {
+      run('DELETE FROM phone_logins WHERE email = ? AND digest IS NOT NULL', email)
+      run('INSERT INTO phone_logins (token_hash, email, digest, expires_at) VALUES (?, ?, ?, ?)',
+        key, email, otpDigest(key, code), now() + 5 * minute)
+    })
+    return { challenge, expires_in: 300, resend_after: 60 }
+  })
+
+  route('POST', '/v1/auth/phone/verify', async (request, read) => {
+    limit('phone-verify:' + request.address, 30, 15 * minute)
+    const { challenge, code } = await read()
+    const key = phoneToken(challenge)
+    requireThat(typeof code === 'string' && /^\d{4}$/.test(code), 400, 'invalid_call_code')
+    const entry = get('SELECT * FROM phone_logins WHERE token_hash = ? AND digest IS NOT NULL AND expires_at > ?', key, now())
+    requireThat(entry, 400, 'invalid_login')
+    // Persist failed attempts outside a transaction that rolls back on errors.
+    if (!timingSafeEqual(Buffer.from(entry.digest), Buffer.from(otpDigest(key, code)))) {
+      if (entry.attempts >= 4) {
+        run('DELETE FROM phone_logins WHERE token_hash = ?', key)
+        throw new ApiError(429, 'call_attempts_exhausted')
+      }
+      run('UPDATE phone_logins SET attempts = attempts + 1 WHERE token_hash = ?', key)
+      throw new ApiError(400, 'invalid_call_code')
+    }
+    return transaction(() => {
+      run('DELETE FROM phone_logins WHERE token_hash = ?', key)
+      if (get('SELECT 1 FROM users WHERE email = ?', entry.email)) {
+        return { state: 'complete', ...issueSession(entry.email, 'Телефон') }
+      }
+      // Only a new, independent token can authorize registration after a successful call.
+      const token = secret()
+      run('INSERT INTO phone_logins (token_hash, email, expires_at) VALUES (?, ?, ?)',
+        hash(token), entry.email, now() + registrationLifetime)
+      return { state: 'registration_required', registration_token: token }
+    })
+  })
+
+  route('POST', '/v1/auth/phone/register', async (request, read) => {
+    limit('phone-register:' + request.address, 15, 15 * minute)
+    const input = await read()
+    const key = phoneToken(input.registration_token)
+    return transaction(() => {
+      const entry = get('SELECT email FROM phone_logins WHERE token_hash = ? AND digest IS NULL AND expires_at > ?', key, now())
+      requireThat(entry, 400, 'invalid_login')
+      const { name, gender, birthDate } = registrationDetails(input)
+      run('DELETE FROM phone_logins WHERE email = ? AND digest IS NULL', entry.email)
+      const session = issueSession(entry.email, 'Телефон', undefined, name)
+      run('INSERT INTO user_registration (user_id, gender, birth_date) VALUES (?, ?, ?)', session.user.id, gender, birthDate)
+      return { state: 'complete', ...session }
+    })
+  })
 
   route('POST', '/v1/auth/start', async (request, read) => {
     limit('start:' + request.address, 30, 15 * minute)
@@ -1350,6 +1439,7 @@ export function createApi({
   function expireSessions() {
     const time = now()
     for (const demo of all('SELECT pair_id FROM demo_sessions WHERE expires_at <= ?', time)) endPair(demo.pair_id)
+    run('DELETE FROM phone_logins WHERE expires_at <= ?', time)
     run('DELETE FROM email_codes WHERE expires_at <= ?', time)
     run('DELETE FROM invites WHERE expires_at <= ?', time)
     run('DELETE FROM sessions WHERE expires_at <= ?', time)

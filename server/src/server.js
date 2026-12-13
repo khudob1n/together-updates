@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import nodemailer from 'nodemailer'
 import { createApp } from './app.js'
+import { createUCaller } from './ucaller.js'
 
 const {
   DATABASE_PATH = './data/together.sqlite',
@@ -38,6 +39,8 @@ const mail = developmentEmail ? null : nodemailer.createTransport(SMTP_URL, {
 mkdirSync(dirname(DATABASE_PATH), { recursive: true, mode: 0o700 })
 const app = createApp({
   databasePath: DATABASE_PATH,
+  startCall: createUCaller(process.env),
+  phoneIdSecret: process.env.PHONE_ID_SECRET,
   otpSecret: OTP_SECRET,
   inviteUrl: INVITE_URL,
   async sendCode(email, code) {
