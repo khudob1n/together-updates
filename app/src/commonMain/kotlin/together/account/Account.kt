@@ -32,7 +32,11 @@ internal enum class SignInMethod(val path: String, val tokenField: String) {
     Phone("phone", "registration_token"),
 }
 
-internal class NativeTelegram(val route: String, val open: suspend (String) -> String?)
+internal class NativeTelegram(
+    val route: String,
+    val open: suspend (String) -> String?,
+    val requestOnDevice: Boolean = false,
+)
 
 internal class Registration(val suggestedName: String, val token: String, val method: SignInMethod)
 
@@ -57,6 +61,8 @@ internal class Account(
     var invitation by mutableStateOf<PairInvitation?>(null)
         private set
     var busy by mutableStateOf(false)
+        private set
+    var waitingForTelegram by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
         private set
@@ -119,16 +125,26 @@ internal class Account(
         nativeTelegram: NativeTelegram?,
     ) = perform {
         if (nativeTelegram != null) {
+            val action = if (nativeTelegram.requestOnDevice) "prepare" else "start"
             val nativeLogin = try {
-                api.request("auth/telegram/${nativeTelegram.route}/start", HttpMethod.Post)
+                api.request("auth/telegram/${nativeTelegram.route}/$action", HttpMethod.Post)
             } catch (_: ApiFailure) {
                 null
             }
             if (nativeLogin != null) {
                 val url = requireNotNull(nativeLogin.text("authorization_url"))
-                require(url.startsWith("tg://resolve?"))
-                message = "Подтвердите вход в Telegram."
-                val code = nativeTelegram.open(url)
+                val link = if (nativeTelegram.requestOnDevice) api.telegramLink(url) else url
+                val code = link?.let {
+                    require(it.startsWith("tg://resolve?"))
+                    message = "Подтверди вход в Telegram. Если открылись только чаты, выбери вход в браузере."
+                    waitingForTelegram = true
+                    try {
+                        nativeTelegram.open(it)
+                    } finally {
+                        waitingForTelegram = false
+                        message = null
+                    }
+                }
                 if (code != null) {
                     val pollToken = requireNotNull(nativeLogin.text("poll_token"))
                     val reply = api.request("auth/telegram/${nativeTelegram.route}/complete", HttpMethod.Post, body = buildJsonObject {

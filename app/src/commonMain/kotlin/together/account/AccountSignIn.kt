@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import together.CardShape
 import together.ControlShape
@@ -180,9 +181,13 @@ internal fun AccountSignIn(
                                 fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                             )
                         }
-                        if (nativeTelegram != null && !account.busy) {
+                        if (nativeTelegram != null && (!account.busy || account.waitingForTelegram)) {
                             TextButton(onClick = {
-                                signIn = scope.launch { account.signInWithTelegram(browser::openUri, null) }
+                                val previous = signIn
+                                signIn = scope.launch {
+                                    previous?.cancelAndJoin()
+                                    account.signInWithTelegram(browser::openUri, null)
+                                }
                             }) { Text("Telegram в браузере") }
                         }
                         (account.message ?: if (account.busy) "Подключаемся…" else null)?.let { AuthStatus(it) }

@@ -147,10 +147,11 @@ export class TogetherPair extends DurableObject {
         }
         if (request.method === 'GET') return this.api.downloadAttachment(identity, url.searchParams)
       }
-      const native = /^\/v1\/auth\/telegram\/(android|ios|ios-relay)\/(start|complete)$/.exec(path)
-      if (request.method === 'POST' && (path === '/v1/auth/telegram/start' || native?.[2] === 'start')) {
+      const native = /^\/v1\/auth\/telegram\/(android|ios|ios-relay)\/(start|complete|prepare)$/.exec(path)
+      const prepareOnDevice = native?.[2] === 'prepare' && native[1] !== 'android'
+      if (request.method === 'POST' && (path === '/v1/auth/telegram/start' || native?.[2] === 'start' || prepareOnDevice)) {
         this.limit('telegram-start:' + identity.address, 15, 15 * 60_000)
-        return json(await this.telegram.start(native?.[1]))
+        return json(await this.telegram.start(native?.[1], prepareOnDevice))
       }
       if (request.method === 'POST' && native?.[2] === 'complete') {
         this.limit('telegram-complete:' + identity.address, 15, 15 * 60_000)

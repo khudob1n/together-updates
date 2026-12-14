@@ -6,7 +6,7 @@
 
 ## Вход через Telegram
 
-Нажмите «Войти через Telegram» и подтвердите вход в приложении Telegram. Если после подтверждения откроется страница Together, нажмите «Вернуться в Together». Когда Telegram не установлен, откроется вход через браузер.
+Нажмите «Войти через Telegram» и подтвердите вход в приложении Telegram. Если после подтверждения откроется страница Together, нажмите «Вернуться в Together». Если Telegram показывает только чаты, вернитесь в Together и выберите «Telegram в браузере». Когда Telegram не установлен, откроется вход через браузер.
 
 На iOS для сборки с Personal Team используется зарегистрированный HTTPS-адрес сервера Together. Для прямого возврата через [домен Telegram](https://app912596079-login.tg.dev) соберите приложение с параметром Xcode `TOGETHER_TELEGRAM_LINKS=YES`. Профиль подписи должен поддерживать Associated Domains, а Team ID и Bundle ID должны совпадать с указанными в BotFather. Для другой команды обновите привязку в BotFather и проверьте домен в `iosApp/Together.entitlements`, `iosApp/TogetherApp.swift` и `server/src/telegram.js`.
 

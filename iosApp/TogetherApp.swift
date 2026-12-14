@@ -508,6 +508,7 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     }()
     private var locationRequest = LocationRequest.idle
     private var fixTimeout: Timer?
+    private var fixRetry: Timer?
 
     override func loadView() {
         guard
@@ -598,20 +599,21 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         super.viewDidLoad()
         let notifications = NotificationCenter.default
         notifications.addObserver(self, selector: #selector(resumed), name: UIApplication.didBecomeActiveNotification, object: nil)
-        notifications.addObserver(self, selector: #selector(paused), name: UIApplication.willResignActiveNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(paused), name: UIApplication.didEnterBackgroundNotification, object: nil)
     }
 
     @objc private func resumed() {
-        if locationRequest == .permission,
-           locationManager.authorizationStatus == .authorizedWhenInUse || locationManager.authorizationStatus == .authorizedAlways {
-            requestFix(using: locationManager)
+        guard isActive, !isDemo else { return }
+        if locationRequest == .permission || locationRequest == .fix {
+            // Permission sheets and other system overlays briefly make the app inactive.
+            // A fix delivered during that interval may be the only one on a stationary phone.
+            locationManagerDidChangeAuthorization(locationManager)
         }
         startSharedTrackingIfNeeded()
     }
 
     @objc private func paused() {
-        stopBatteryMonitoring()
-        if locationRequest != .permission { finishLocationRequest() }
+        finishLocationRequest()
     }
 
     private func locateTapped() {
@@ -631,15 +633,45 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     }
 
     private func requestFix(using manager: CLLocationManager) {
-        localTracking = true
-        locationRequest = .fix
-        fixTimeout?.invalidate()
-        fixTimeout = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
-            guard let self, self.locationRequest == .fix else { return }
-            self.finishLocationRequest()
-            self.showLocationMessage("Не удалось определить местоположение. Попробуй ещё раз.")
+        guard isActive, !isDemo else { return }
+        guard UIApplication.shared.applicationState == .active else {
+            if locationRequest == .idle { locationRequest = .permission }
+            return
         }
+        localTracking = true
+        if locationRequest == .tracking || locationRequest == .fix { manager.stopUpdatingLocation() }
+        locationRequest = .fix
+        cancelFixTimers()
+        manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.startUpdatingLocation()
+        if !sharing, let cached = manager.location, Self.isFresh(cached) {
+            locationManager(manager, didUpdateLocations: [cached])
+            return
+        }
+        // Restart the service for a new initial fix even if the device has not moved.
+        fixRetry = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in
+            guard let self, self.locationRequest == .fix,
+                  UIApplication.shared.applicationState == .active else { return }
+            manager.stopUpdatingLocation()
+            manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            manager.startUpdatingLocation()
+        }
+        fixTimeout = Timer.scheduledTimer(withTimeInterval: 25, repeats: false) { [weak self] _ in
+            guard let self, self.locationRequest == .fix,
+                  UIApplication.shared.applicationState == .active else { return }
+            let reduced = manager.accuracyAuthorization == .reducedAccuracy
+            self.finishLocationRequest()
+            self.showLocationMessage(reduced
+                ? "Нет свежей точки. В настройках iOS открой Together → Геопозиция и включи «Точная геопозиция»."
+                : "iPhone не получил свежие координаты. Проверь связь и попробуй ещё раз у окна или на улице.")
+        }
+    }
+
+    private func cancelFixTimers() {
+        fixRetry?.invalidate()
+        fixRetry = nil
+        fixTimeout?.invalidate()
+        fixTimeout = nil
     }
 
     private func finishLocationRequest() {
@@ -652,14 +684,13 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         marker?.remove()
         marker = nil
         stopBatteryMonitoring()
-        fixTimeout?.invalidate()
-        fixTimeout = nil
+        cancelFixTimers()
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         switch manager.authorizationStatus {
         case .authorizedWhenInUse, .authorizedAlways:
-            if locationRequest == .permission {
+            if locationRequest == .permission || locationRequest == .fix {
                 requestFix(using: manager)
             }
             startSharedTrackingIfNeeded()
@@ -677,21 +708,22 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
         }
     }
 
+    private static func isFresh(_ fix: CLLocation) -> Bool {
+        fix.horizontalAccuracy >= 0 && (-30...5).contains(fix.timestamp.timeIntervalSinceNow)
+            && CLLocationCoordinate2DIsValid(fix.coordinate)
+    }
+
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard isActive, !isDemo, UIApplication.shared.applicationState == .active,
               locationRequest == .fix || locationRequest == .tracking else { return }
         guard
             let map = viewIfLoaded as? MapView,
-            let fix = locations.last(where: {
-                $0.horizontalAccuracy >= 0 &&
-                    (-30...5).contains($0.timestamp.timeIntervalSinceNow) &&
-                    CLLocationCoordinate2DIsValid($0.coordinate)
-            })
+            let fix = locations.last(where: Self.isFresh)
         else {
             return
         }
-        fixTimeout?.invalidate()
-        fixTimeout = nil
+        cancelFixTimers()
+        manager.desiredAccuracy = kCLLocationAccuracyBest
         locationRequest = .tracking
         if let marker {
             marker.annotatedFeature = .geometry(Point(fix.coordinate))
@@ -710,12 +742,15 @@ private final class TogetherMapViewController: UIViewController, CLLocationManag
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        guard locationRequest == .fix, (error as? CLError)?.code != .locationUnknown else { return }
+        guard locationRequest == .fix else { return }
+        let code = (error as? CLError)?.code
+        if code == .locationUnknown || (code == .network && fixRetry?.isValid == true) { return }
         finishLocationRequest()
-        let denied = (error as? CLError)?.code == .denied
-        showLocationMessage(denied
-            ? "Проверь разрешение на геопозицию в настройках iOS."
-            : "Не удалось определить местоположение. Попробуй ещё раз.")
+        switch code {
+        case .denied: showLocationMessage("Проверь службы геолокации и доступ Together в настройках iOS.")
+        case .network: showLocationMessage("iPhone не смог получить геопозицию по сети. Проверь подключение.")
+        default: showLocationMessage("Не удалось определить местоположение. Попробуй ещё раз.")
+        }
     }
 
     private func showLocationMessage(_ message: String) {

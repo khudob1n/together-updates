@@ -56,8 +56,8 @@ android {
         applicationId = "app.together.mobile"
         minSdk = 24
         targetSdk = 35
-        versionCode = providers.gradleProperty("togetherVersionCode").map(String::toInt).orElse(68).get()
-        versionName = providers.gradleProperty("togetherVersionName").orElse("1.3.64").get()
+        versionCode = providers.gradleProperty("togetherVersionCode").map(String::toInt).orElse(69).get()
+        versionName = providers.gradleProperty("togetherVersionName").orElse("1.3.65").get()
         resValue("string", "update_manifest_url", providers.gradleProperty("togetherUpdateManifestUrl").orElse("").get())
         val mapboxToken = providers.environmentVariable("MAPBOX_PUBLIC_TOKEN").orNull
             ?: rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use {

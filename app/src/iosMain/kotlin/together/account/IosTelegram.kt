@@ -11,7 +11,7 @@ class IosTelegram(private val universalLinks: Boolean) {
     internal fun launcher(): NativeTelegram? {
         val checkUrl = NSURL.URLWithString("tg://resolve") ?: return null
         if (!UIApplication.sharedApplication.canOpenURL(checkUrl)) return null
-        return NativeTelegram(if (universalLinks) "ios" else "ios-relay", ::open)
+        return NativeTelegram(if (universalLinks) "ios" else "ios-relay", ::open, requestOnDevice = true)
     }
 
     // Only the active attempt can consume a callback. PKCE is checked on the server.

@@ -65,6 +65,22 @@ internal class TogetherApi {
         return response.jsonPayload()
     }
 
+    suspend fun telegramLink(url: String): String? {
+        if (!url.startsWith("https://oauth.telegram.org/crossapp?")) return null
+        return try {
+            val response = http.request(url) {
+                timeout { requestTimeoutMillis = 8_000 }
+            }.jsonPayload()
+            val link = response.text("url") ?: (response["result"] as? JsonObject)?.text("url")
+            link?.takeIf { Regex("""tg://resolve[?]domain=oauth&startapp=[A-Za-z0-9_-]{1,512}""").matches(it) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The browser flow creates a separate challenge if Telegram is unavailable.
+            null
+        }
+    }
+
     suspend fun uploadAttachments(token: String, pairId: String, requestId: String, caption: String, drafts: List<ChatDraft>,
         replyTo: Long?): JsonObject {
         val attachment = drafts.singleOrNull()?.attachment

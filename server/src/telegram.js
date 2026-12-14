@@ -35,7 +35,7 @@ export function createTelegramAuth({ sql, transaction, issueSession, env }) {
   const clientSecret = env.TELEGRAM_CLIENT_SECRET
   const enabled = /^[0-9]+$/.test(clientId ?? '') && Boolean(clientSecret)
 
-  async function start(platform) {
+  async function start(platform, prepareOnDevice = false) {
     requireThat(enabled, 503, 'telegram_unconfigured')
     const native = clients[platform]
     const state = random()
@@ -50,17 +50,17 @@ export function createTelegramAuth({ sql, transaction, issueSession, env }) {
       code_challenge: digest(verifier),
       code_challenge_method: 'S256'
     })
-    let url = authorization.href
-    if (native) {
-      authorization.searchParams.set(native.sdk, '1')
+    if (native) authorization.searchParams.set(native.sdk, '1')
+    else authorization.searchParams.set('state', state)
+    // iOS requests the single-use deep link from Telegram over the phone's connection.
+    // Only the public challenge leaves Together. The verifier stays in the login row.
+    let url = prepareOnDevice ? authorization.href.replaceAll('+', '%20') : authorization.href
+    if (native && !prepareOnDevice) {
       const response = await fetch(authorization, { redirect: 'manual', signal: AbortSignal.timeout(5_000) })
       requireThat(response.ok, 502, 'telegram_login_failed')
       const data = await response.json()
       url = data.url ?? data.result?.url
       requireThat(typeof url === 'string' && url.startsWith('tg://resolve?'), 502, 'telegram_login_failed')
-    } else {
-      authorization.searchParams.set('state', state)
-      url = authorization.href
     }
     sql.exec(`
       INSERT INTO telegram_logins (state_hash, poll_hash, verifier, expires_at)
