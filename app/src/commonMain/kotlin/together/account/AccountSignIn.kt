@@ -75,7 +75,7 @@ import kotlin.time.Instant
 @Composable
 internal fun AccountSignIn(
     account: Account,
-    openTelegram: (suspend (String) -> String?)?,
+    nativeTelegram: NativeTelegram?,
     dark: Boolean,
     onDemo: () -> Unit,
 ) {
@@ -155,7 +155,7 @@ internal fun AccountSignIn(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             onClick = {
                                 if (!demoHold.value) {
-                                    signIn = scope.launch { account.signInWithTelegram(browser::openUri, openTelegram) }
+                                    signIn = scope.launch { account.signInWithTelegram(browser::openUri, nativeTelegram) }
                                 }
                             },
                         ) {
@@ -180,7 +180,7 @@ internal fun AccountSignIn(
                                 fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                             )
                         }
-                        if (openTelegram != null && !account.busy) {
+                        if (nativeTelegram != null && !account.busy) {
                             TextButton(onClick = {
                                 signIn = scope.launch { account.signInWithTelegram(browser::openUri, null) }
                             }) { Text("Telegram в браузере") }

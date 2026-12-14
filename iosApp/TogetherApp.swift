@@ -755,6 +755,30 @@ private enum TogetherSession {
     }
 }
 
+private enum TelegramSignIn {
+    static let universalLinks = Bundle.main.object(forInfoDictionaryKey: "TogetherTelegramLinks") as? String == "YES"
+    static let client = IosTelegram(universalLinks: universalLinks)
+
+    static func receive(_ url: URL) {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.user == nil, parts.password == nil, parts.port == nil, parts.fragment == nil else { return }
+        if universalLinks {
+            guard parts.scheme == "https", parts.host == "app912596079-login.tg.dev",
+                  ["", "/", "/tglogin"].contains(parts.percentEncodedPath) else { return }
+        } else {
+            guard parts.scheme == "com.khudob1n.together", parts.host == "tglogin",
+                  parts.percentEncodedPath.isEmpty else { return }
+        }
+        let items = parts.queryItems ?? []
+        let codes = items.filter { $0.name == "code" }
+        if items.contains(where: { $0.name == "error" }) {
+            client.receive(code: nil)
+        } else if codes.count == 1, let code = codes.first?.value, (1...2048).contains(code.utf8.count) {
+            client.receive(code: code)
+        }
+    }
+}
+
 struct TogetherScreen: UIViewControllerRepresentable {
     let initialAppearance: String
     let onAppearanceChanged: (String) -> Void
@@ -773,6 +797,7 @@ struct TogetherScreen: UIViewControllerRepresentable {
             },
             readSession: TogetherSession.read,
             writeSession: TogetherSession.write,
+            telegram: TelegramSignIn.client,
             backgroundLocation: TogetherBackgroundLocation(),
             chatMedia: chatMedia,
             createPickupNavigation: { TogetherPickupNavigation() }
@@ -817,7 +842,16 @@ private struct TogetherRoot: View {
             onAppearanceChanged: { appearance = $0 }
         )
         .ignoresSafeArea()
-        .onOpenURL { InvitationLinksKt.receiveTogetherLink(url: $0.absoluteString) }
+        .onOpenURL { url in
+            if url.scheme == "together" {
+                InvitationLinksKt.receiveTogetherLink(url: url.absoluteString)
+            } else {
+                TelegramSignIn.receive(url)
+            }
+        }
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            if let url = activity.webpageURL { TelegramSignIn.receive(url) }
+        }
         .preferredColorScheme(appearance.hasSuffix("-dark") ? .dark : .light)
     }
 }

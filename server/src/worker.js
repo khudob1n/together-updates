@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { ApiError, createApi, homeWatchRetention, locationAreaRetention, object, pairContentBodyLimit, requireThat } from './api.js'
 import { schema } from './schema.js'
-import { createTelegramAuth, invitePage, telegramSchema } from './telegram.js'
+import { createTelegramAuth, invitePage, telegramReturnPage, telegramSchema } from './telegram.js'
 import { createUCaller } from './ucaller.js'
 
 function json(value, status = 200) {
@@ -147,14 +147,15 @@ export class TogetherPair extends DurableObject {
         }
         if (request.method === 'GET') return this.api.downloadAttachment(identity, url.searchParams)
       }
-      if (request.method === 'POST' && (path === '/v1/auth/telegram/start' || path === '/v1/auth/telegram/android/start')) {
+      const native = /^\/v1\/auth\/telegram\/(android|ios|ios-relay)\/(start|complete)$/.exec(path)
+      if (request.method === 'POST' && (path === '/v1/auth/telegram/start' || native?.[2] === 'start')) {
         this.limit('telegram-start:' + identity.address, 15, 15 * 60_000)
-        return json(await this.telegram.start(path.endsWith('/android/start')))
+        return json(await this.telegram.start(native?.[1]))
       }
-      if (request.method === 'POST' && path === '/v1/auth/telegram/android/complete') {
+      if (request.method === 'POST' && native?.[2] === 'complete') {
         this.limit('telegram-complete:' + identity.address, 15, 15 * 60_000)
         const { poll_token, code } = await readJson(request)
-        await this.telegram.complete(poll_token, code, true)
+        await this.telegram.complete(poll_token, code, native[1])
         return json(this.telegram.exchange(poll_token))
       }
       if (request.method === 'POST' && path === '/v1/auth/telegram/exchange') {
@@ -166,6 +167,11 @@ export class TogetherPair extends DurableObject {
         return json(this.telegram.register(await readJson(request)))
       }
       if (request.method === 'GET' && path === '/v1/auth/telegram/callback') {
+        // Browser OIDC always carries state. Native iOS completes via the app's
+        // poll token instead, so this page must never create a session by itself.
+        if (!url.searchParams.get('state') && (url.searchParams.has('code') || url.searchParams.has('error'))) {
+          return html(telegramReturnPage)
+        }
         try {
           await this.telegram.complete(url.searchParams.get('state'), url.searchParams.get('code'))
           return html('<!doctype html><meta charset="utf-8"><title>Together</title><p>Вход подтверждён. Вернитесь в приложение Together.</p>')

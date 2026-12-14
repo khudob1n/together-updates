@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import together.account.NativeTelegram
 import together.account.SessionStore
 import together.account.AndroidBackgroundLocation
 import together.account.rememberAccount
@@ -73,7 +74,7 @@ class MainActivity : ComponentActivity() {
                 account = account,
                 chatMedia = chatMedia,
                 createPickupNavigation = { AndroidPickupNavigation(applicationContext) },
-                openTelegram = ::openTelegram,
+                nativeTelegram = remember { NativeTelegram("android", ::openTelegram) },
                 mapContent = { modifier, dark, active, _, demo, name, avatar, tracking ->
                     AndroidMap(modifier, dark, active, demo, name, avatar, tracking)
                 },

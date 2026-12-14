@@ -32,6 +32,8 @@ internal enum class SignInMethod(val path: String, val tokenField: String) {
     Phone("phone", "registration_token"),
 }
 
+internal class NativeTelegram(val route: String, val open: suspend (String) -> String?)
+
 internal class Registration(val suggestedName: String, val token: String, val method: SignInMethod)
 
 internal class PhoneChallenge(val phone: String, val token: String, val resendAfter: Int, val expiresIn: Int) {
@@ -114,11 +116,11 @@ internal class Account(
 
     suspend fun signInWithTelegram(
         openBrowser: (String) -> Unit,
-        openTelegram: (suspend (String) -> String?)?,
+        nativeTelegram: NativeTelegram?,
     ) = perform {
-        if (openTelegram != null) {
+        if (nativeTelegram != null) {
             val nativeLogin = try {
-                api.request("auth/telegram/android/start", HttpMethod.Post)
+                api.request("auth/telegram/${nativeTelegram.route}/start", HttpMethod.Post)
             } catch (_: ApiFailure) {
                 null
             }
@@ -126,10 +128,10 @@ internal class Account(
                 val url = requireNotNull(nativeLogin.text("authorization_url"))
                 require(url.startsWith("tg://resolve?"))
                 message = "Подтвердите вход в Telegram."
-                val code = openTelegram(url)
+                val code = nativeTelegram.open(url)
                 if (code != null) {
                     val pollToken = requireNotNull(nativeLogin.text("poll_token"))
-                    val reply = api.request("auth/telegram/android/complete", HttpMethod.Post, body = buildJsonObject {
+                    val reply = api.request("auth/telegram/${nativeTelegram.route}/complete", HttpMethod.Post, body = buildJsonObject {
                         put("poll_token", pollToken)
                         put("code", code)
                     })

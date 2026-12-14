@@ -8,6 +8,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.UIKit.UIViewController
 import together.account.rememberAccount
+import together.account.IosTelegram
 import together.account.BackgroundLocationSource
 import together.account.BackgroundSharing
 import together.account.MapTracking
@@ -23,6 +24,7 @@ fun MainViewController(
     updateMapState: (UIViewController, String, String, String, String, String?, MapTracking) -> Unit,
     readSession: () -> String?,
     writeSession: (String?) -> Unit,
+    telegram: IosTelegram,
     backgroundLocation: BackgroundLocationSource,
     chatMedia: ChatMediaIos,
     createPickupNavigation: () -> PickupNavigation,
@@ -31,6 +33,7 @@ fun MainViewController(
     val account = rememberAccount(readSession, writeSession, background)
     TogetherApp(
         account = account,
+        nativeTelegram = remember(telegram) { telegram.launcher() },
         chatMedia = remember(chatMedia) { IosChatMedia(chatMedia) },
         mapContent = { modifier, dark, active, accentHex, demo, name, _, tracking ->
             val mode = if (dark) "dark" else "light"

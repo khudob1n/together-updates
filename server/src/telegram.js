@@ -5,7 +5,12 @@ import { ApiError, registrationDetails, registrationLifetime, requireThat } from
 const issuer = 'https://oauth.telegram.org'
 const origin = 'https://together-api.khudobin-vs1.workers.dev'
 const callback = origin + '/v1/auth/telegram/callback'
-const androidCallback = 'https://app1560010870-login.tg.dev/tglogin'
+// The redirect URI used to redeem the code must exactly match the initial request.
+const clients = {
+  android: { sdk: 'android_sdk', redirect: 'https://app1560010870-login.tg.dev/tglogin', prefix: 'native:' },
+  ios: { sdk: 'ios_sdk', redirect: 'https://app912596079-login.tg.dev', prefix: 'ios:' },
+  'ios-relay': { sdk: 'ios_sdk', redirect: callback, prefix: 'ios-relay:' },
+}
 const keys = createRemoteJWKSet(new URL(issuer + '/.well-known/jwks.json'))
 function telegramPicture(value) {
   if (typeof value !== 'string' || value.length > 1024) return null
@@ -30,15 +35,16 @@ export function createTelegramAuth({ sql, transaction, issueSession, env }) {
   const clientSecret = env.TELEGRAM_CLIENT_SECRET
   const enabled = /^[0-9]+$/.test(clientId ?? '') && Boolean(clientSecret)
 
-  async function start(native = false) {
+  async function start(platform) {
     requireThat(enabled, 503, 'telegram_unconfigured')
+    const native = clients[platform]
     const state = random()
     const secret = random()
     const verifier = random()
     const authorization = new URL(issuer + (native ? '/crossapp' : '/auth'))
     authorization.search = new URLSearchParams({
       client_id: clientId,
-      redirect_uri: native ? androidCallback : callback,
+      redirect_uri: native?.redirect ?? callback,
       response_type: 'code',
       scope: 'openid profile',
       code_challenge: digest(verifier),
@@ -46,7 +52,7 @@ export function createTelegramAuth({ sql, transaction, issueSession, env }) {
     })
     let url = authorization.href
     if (native) {
-      authorization.searchParams.set('android_sdk', '1')
+      authorization.searchParams.set(native.sdk, '1')
       const response = await fetch(authorization, { redirect: 'manual', signal: AbortSignal.timeout(5_000) })
       requireThat(response.ok, 502, 'telegram_login_failed')
       const data = await response.json()
@@ -59,14 +65,15 @@ export function createTelegramAuth({ sql, transaction, issueSession, env }) {
     sql.exec(`
       INSERT INTO telegram_logins (state_hash, poll_hash, verifier, expires_at)
       VALUES (?, ?, ?, ?)
-    `, digest(native ? 'native:' + secret : state), digest(secret), verifier, Date.now() + 5 * 60_000)
+    `, digest(native ? native.prefix + secret : state), digest(secret), verifier, Date.now() + 5 * 60_000)
     return { authorization_url: url, poll_token: secret }
   }
 
-  async function complete(key, code, native = false) {
+  async function complete(key, code, platform) {
     requireThat(enabled, 503, 'telegram_unconfigured')
     requireThat(validToken(key), 400, 'invalid_login')
-    const stateHash = digest(native ? 'native:' + key : key)
+    const native = clients[platform]
+    const stateHash = digest(native ? native.prefix + key : key)
     const login = transaction(() => {
       const row = sql.exec(`
         SELECT verifier, expires_at FROM telegram_logins
@@ -87,7 +94,7 @@ export function createTelegramAuth({ sql, transaction, issueSession, env }) {
         headers,
         body: new URLSearchParams({
           grant_type: 'authorization_code', client_id: clientId, code,
-          redirect_uri: native ? androidCallback : callback, code_verifier: login.verifier
+          redirect_uri: native?.redirect ?? callback, code_verifier: login.verifier
         })
       })
       requireThat(response.ok, 502, 'telegram_login_failed')
@@ -172,6 +179,34 @@ CREATE TABLE IF NOT EXISTS telegram_login_photos (
   url TEXT
 );
 `
+// A Personal Team cannot sign universal links. A fixed handler hands the code back
+// to Together. Only the initiating app has the poll token needed for PKCE exchange.
+export const telegramReturnPage = `<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Вернуться в Together</title>
+<style>
+  :root{color-scheme:light dark}
+  body{margin:0;min-height:100svh;display:grid;place-items:center;font:17px/1.5 system-ui,sans-serif;text-align:center;background:#f2f6ff;color:#15213c}
+  main{padding:24px;max-width:22rem}h1{font-size:28px;letter-spacing:-.03em}
+  a{display:block;color:white;background:#2355c7;font-weight:600;padding:14px 22px;border-radius:16px;text-decoration:none}
+  @media(prefers-color-scheme:dark){body{background:#101622;color:#edf2ff}a{background:#a9c5ff;color:#11274c}}
+</style></head>
+<body><main><h1>Together</h1><p>Чтобы завершить вход через Telegram, вернитесь в приложение.</p>
+<a id="open" href="com.khudob1n.together://tglogin?error=cancelled">Вернуться в Together</a></main>
+<script>
+const params = new URLSearchParams(location.search);
+history.replaceState(null, '', location.pathname);
+const codes = params.getAll('code');
+const link = document.getElementById('open');
+if (!params.has('error') && codes.length === 1 && codes[0] && codes[0].length <= 2048) {
+  link.href = 'com.khudob1n.together://tglogin?code=' + encodeURIComponent(codes[0]);
+}
+location.replace(link.href);
+</script></body></html>`
+
 export const invitePage = `<!doctype html><html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Приглашение Together</title>

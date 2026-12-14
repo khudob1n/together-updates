@@ -50,6 +50,8 @@ pnpm test
 | `POST /v1/auth/phone/start` | `phone` в международном формате с плюсом | `challenge`, `expires_in`, `resend_after` в секундах |
 | `POST /v1/auth/phone/verify` | `challenge`, `code` строкой из 4 цифр | Сессия или `registration_required` с одноразовым `registration_token` |
 | `POST /v1/auth/phone/register` | `registration_token`, `name`, `gender`, `birth_date` как при регистрации через Telegram | Создаёт профиль и возвращает сессию |
+| `POST /v1/auth/telegram/{platform}/start` | `ios` для Universal Links, `ios-relay` для Personal Team или `android` | Возвращает ссылку для открытия Telegram и одноразовый `poll_token` |
+| `POST /v1/auth/telegram/{platform}/complete` | `poll_token`, `code` для той же платформы | Проверяет код с PKCE и подпись ID-токена, возвращает сессию или запрос регистрации |
 | `POST /v1/auth/telegram/exchange` | `poll_token` из начала входа через Telegram | После подтверждения возвращает сессию существующего пользователя или состояние `registration_required` и имя для формы |
 | `POST /v1/auth/telegram/register` | Подтверждённый `poll_token`, `name`, `gender` (`female`, `male`, `other`), `birth_date` (`ГГГГ-ММ-ДД`) | Создаёт аккаунт и возвращает сессию. Подтверждение Telegram действует 15 минут. Дата рождения и пол хранятся отдельно от данных, доступных партнёру |
 | `GET /v1/me` | | Профиль, текущее устройство и список устройств |

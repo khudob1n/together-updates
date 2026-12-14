@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.roundToInt
 import together.account.Account
+import together.account.NativeTelegram
 import together.account.ProfileScreen
 import together.account.AccountSignIn
 import together.account.pendingInvitation
@@ -212,7 +213,7 @@ internal fun TogetherApp(
     initialAppearance: String = "blue-light",
     onAppearanceChanged: (String) -> Unit = {},
     profileExtras: @Composable () -> Unit = {},
-    openTelegram: (suspend (String) -> String?)? = null,
+    nativeTelegram: NativeTelegram? = null,
     overlay: @Composable () -> Unit = {},
 ) {
     var demoMode by remember { mutableStateOf(false) }
@@ -277,7 +278,7 @@ internal fun TogetherApp(
         MaterialTheme(colorScheme = palette.colors(), typography = togetherTypography()) {
             Surface(color = palette.background, contentColor = palette.ink) {
                 if (account.signedInEmail == null && !demoMode) {
-                    AccountSignIn(account, openTelegram, appearance.dark) { demoMode = true }
+                    AccountSignIn(account, nativeTelegram, appearance.dark) { demoMode = true }
                     return@Surface
                 }
                 val ideasAccountKey = account.signedInEmail.takeUnless { demoMode } ?: "demo"

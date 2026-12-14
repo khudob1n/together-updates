@@ -87,3 +87,35 @@ test('existing Telegram accounts sign in and retain their original profile', t =
   assert.equal(reply.user.name, 'Саша')
   assert.equal(db.get('SELECT COUNT(*) AS count FROM user_registration').count, 0)
 })
+
+test('native Telegram logins bind the platform, redirect URI and one-time PKCE verifier', async t => {
+  const { auth } = fixture(t)
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const target = new URL(url)
+    calls.push({ target, options })
+    if (target.pathname === '/crossapp') return Response.json({ url: 'tg://resolve?domain=test' })
+    return new Response(null, { status: 400 })
+  })
+  for (const [platform, flag, redirect] of [
+    ['ios', 'ios_sdk', 'https://app912596079-login.tg.dev'],
+    ['ios-relay', 'ios_sdk', 'https://together-api.khudobin-vs1.workers.dev/v1/auth/telegram/callback'],
+    ['android', 'android_sdk', 'https://app1560010870-login.tg.dev/tglogin']
+  ]) {
+    const { poll_token } = await auth.start(platform)
+    const start = calls.shift().target.searchParams
+    assert.equal(start.get(flag), '1')
+    assert.equal(start.get('redirect_uri'), redirect)
+    assert.equal(start.get('code_challenge_method'), 'S256')
+    const other = platform === 'ios' ? 'ios-relay' : 'ios'
+    await assert.rejects(auth.complete(poll_token, 'test', other), { message: 'invalid_login' })
+    assert.equal(calls.length, 0)
+    await assert.rejects(auth.complete(poll_token, 'test', platform), { message: 'telegram_login_failed' })
+    const { target, options } = calls.shift()
+    assert.equal(target.href, 'https://oauth.telegram.org/token')
+    assert.equal(options.body.get('redirect_uri'), redirect)
+    assert.equal(digest(options.body.get('code_verifier')), start.get('code_challenge'))
+    await assert.rejects(auth.complete(poll_token, 'test', platform), { message: 'invalid_login' })
+    assert.equal(calls.length, 0)
+  }
+})
