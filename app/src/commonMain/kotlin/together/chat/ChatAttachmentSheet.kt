@@ -41,6 +41,7 @@ import together.ui.Symbol
 import together.ui.TogetherSymbol
 import together.screenEdgeFade
 import together.ui.ModalShape
+import together.ui.dismissKeyboardOnBackgroundTap
 
 private const val GalleryPageSize = 72
 
@@ -197,7 +198,7 @@ internal fun ChatAttachmentSheet(
         scrimColor = colors.scrim.copy(alpha = .46f),
         dragHandle = null,
     ) {
-        Box(Modifier.fillMaxWidth().fillMaxHeight(.5f)) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(.5f).dismissKeyboardOnBackgroundTap()) {
             val showReview = reviewing && choices.isNotEmpty()
             var footerHeight by remember { mutableIntStateOf(0) }
             val footerInset = with(LocalDensity.current) { footerHeight.toDp() }

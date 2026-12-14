@@ -2,6 +2,7 @@ package together.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -32,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import together.ControlShape
+import together.ui.KeyboardDismissButton
 
 private const val MessageLengthLimit = 500
 private val LimitMessageLength = InputTransformation {
@@ -66,16 +68,21 @@ internal fun ComposerInput(state: TextFieldState, placeholder: String, modifier:
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         inputTransformation = LimitMessageLength,
         decorator = { inner ->
-            Box(
+            Row(
                 Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
-                    .background(if (focused) colors.secondaryContainer else colors.surface, ControlShape)
-                    .padding(horizontal = 13.dp, vertical = 11.dp),
-                contentAlignment = Alignment.CenterStart,
+                    .background(if (focused) colors.secondaryContainer else colors.surface, ControlShape),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (state.text.isEmpty()) {
-                    Text(placeholder, Modifier.clearAndSetSemantics {}, style = style, color = colors.outline)
+                Box(
+                    Modifier.weight(1f).padding(start = 13.dp, end = if (focused) 0.dp else 13.dp, top = 11.dp, bottom = 11.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (state.text.isEmpty()) {
+                        Text(placeholder, Modifier.clearAndSetSemantics {}, style = style, color = colors.outline)
+                    }
+                    inner()
                 }
-                inner()
+                if (focused) KeyboardDismissButton()
             }
         },
     )

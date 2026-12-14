@@ -3,6 +3,7 @@
 package together.account
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,6 +43,7 @@ import together.ui.TogetherAlert
 import together.ui.TogetherSheet
 import together.ui.SquircleShape
 import kotlin.time.Clock
+import together.ui.keyboardDismissIcon
 
 @Composable
 private fun Feedback(text: String?, error: Boolean = false) {
@@ -84,7 +86,9 @@ internal fun NameEditor(
                 enabled = canSave, prominent = true, onClick = save)
         },
     ) {
+        val nameInput = remember { MutableInteractionSource() }
         TextField(
+            interactionSource = nameInput, trailingIcon = keyboardDismissIcon(nameInput),
             value = draft, onValueChange = { draft = it; error = null },
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
             singleLine = true, enabled = !saving, label = { Text("Ваше имя") },
@@ -276,7 +280,9 @@ private fun ConnectPartner(account: Account, incoming: String?, onDismiss: () ->
         if (showMine) {
             InvitationDetails(code, link, remaining)
         } else {
+            val invitationInput = remember { MutableInteractionSource() }
             TextField(
+                interactionSource = invitationInput, trailingIcon = keyboardDismissIcon(invitationInput),
                 value = input, onValueChange = { input = it.take(512); error = null },
                 singleLine = true, label = { Text("Код или ссылка от партнёра") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

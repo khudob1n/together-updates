@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import together.ui.SquircleShape
 import together.ui.Avatar
+import together.ui.dismissKeyboardOnBackgroundTap
 import together.ui.rememberAvatar
 import together.ui.Symbol
 import together.ui.TogetherSymbol
@@ -276,7 +277,7 @@ internal fun TogetherApp(
     val layoutDirection = LocalLayoutDirection.current
     CompositionLocalProvider(LocalPalette provides palette) {
         MaterialTheme(colorScheme = palette.colors(), typography = togetherTypography()) {
-            Surface(color = palette.background, contentColor = palette.ink) {
+            Surface(modifier = Modifier.dismissKeyboardOnBackgroundTap(), color = palette.background, contentColor = palette.ink) {
                 if (account.signedInEmail == null && !demoMode) {
                     AccountSignIn(account, nativeTelegram, appearance.dark) { demoMode = true }
                     return@Surface

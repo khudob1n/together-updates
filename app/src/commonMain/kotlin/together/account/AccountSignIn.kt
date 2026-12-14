@@ -2,6 +2,7 @@
 
 package together.account
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import together.ui.TogetherDateModal
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -72,6 +73,7 @@ import together.ScreenBackHandler
 import together.filledInputColors
 import kotlin.time.Clock
 import kotlin.time.Instant
+import together.ui.keyboardDismissIcon
 
 @Composable
 internal fun AccountSignIn(
@@ -249,7 +251,9 @@ private fun RegistrationScreen(account: Account, registration: Registration, dar
         ) {
             Surface(shape = CardShape, color = colors.surface) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    val nameInput = remember { MutableInteractionSource() }
                     TextField(
+                        interactionSource = nameInput, trailingIcon = keyboardDismissIcon(nameInput),
                         value = name,
                         onValueChange = { name = it.take(100) },
                         modifier = Modifier.fillMaxWidth(),

@@ -2,6 +2,7 @@ package together.chat
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,6 +35,7 @@ import together.*
 import together.account.*
 import together.ui.*
 import kotlin.math.*
+import together.ui.keyboardDismissIcon
 
 internal class PickupPointPicker(val initial: PickupPoint?, val home: Boolean = false, val complete: (PickupPoint?) -> Unit)
 
@@ -289,7 +291,9 @@ private fun AddressSearch(
         }
     }
     TogetherSheet("Поиск по адресу", onDismiss = close) {
+        val addressInput = remember { MutableInteractionSource() }
         TextField(query, { query = it.take(180); results = emptyList(); error = null },
+            interactionSource = addressInput, trailingIcon = keyboardDismissIcon(addressInput),
             modifier = Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
             enabled = !busy, placeholder = { Text("Город, улица, дом") }, shape = ControlShape, colors = filledInputColors(),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

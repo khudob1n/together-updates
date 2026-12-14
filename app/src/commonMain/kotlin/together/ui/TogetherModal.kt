@@ -56,7 +56,7 @@ internal fun TogetherSheet(
         dragHandle = null,
     ) {
         Column(
-            Modifier.fillMaxWidth().semantics { paneTitle = title },
+            Modifier.fillMaxWidth().dismissKeyboardOnBackgroundTap().semantics { paneTitle = title },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.padding(top = 8.dp).size(36.dp, 4.dp)

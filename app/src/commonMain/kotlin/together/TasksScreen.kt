@@ -3,6 +3,7 @@
 
 package together
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import together.ui.TogetherSymbol
 import together.ui.EmptyState
 import together.ui.ModalButton
@@ -79,6 +80,7 @@ import together.account.TaskPlanning
 import together.account.TaskReminderRule
 import together.account.TaskRepeat
 import together.ui.SquircleShape
+import together.ui.keyboardDismissIcon
 
 private val months = listOf("янв.", "фев.", "мар.", "апр.", "мая", "июня", "июля", "авг.", "сент.", "окт.", "нояб.", "дек.")
 
@@ -645,17 +647,21 @@ internal fun TaskEditor(
     ) {
         Surface(shape = CardShape, color = colors.surface) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 4.dp)) {
+                val titleInput = remember { MutableInteractionSource() }
                 TextField(
                     editor.title, { editor.title = it.take(500) },
                     Modifier.fillMaxWidth().semantics { contentDescription = editor.title.fieldLabel("Название задачи") },
+                    interactionSource = titleInput, trailingIcon = keyboardDismissIcon(titleInput),
                     enabled = !saving, label = { Text("Что нужно сделать") }, maxLines = 3,
                     textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     colors = fieldColors,
                 )
                 HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = divider)
+                val noteInput = remember { MutableInteractionSource() }
                 TextField(
                     editor.note, { editor.note = it.take(1000) },
                     Modifier.fillMaxWidth().semantics { contentDescription = editor.note.fieldLabel("Заметка") },
+                    interactionSource = noteInput, trailingIcon = keyboardDismissIcon(noteInput),
                     enabled = !saving, label = { Text("Заметка") }, maxLines = 6,
                     textStyle = MaterialTheme.typography.bodyMedium, colors = fieldColors,
                 )
@@ -884,6 +890,7 @@ private fun TaskChecklistEditor(
                         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             TaskCheck(live?.done == true, enabled = !saving && live != null && liveTask?.done == false,
                                 onToggle = { if (live != null) toggle(item.id, !live.done) }, modifier = Modifier, itemLabel = label)
+                            val itemInput = remember { MutableInteractionSource() }
                             TextField(
                                 item.text,
                                 { text ->
@@ -892,6 +899,7 @@ private fun TaskChecklistEditor(
                                     }
                                 },
                                 Modifier.weight(1f).semantics { contentDescription = label },
+                                interactionSource = itemInput, trailingIcon = keyboardDismissIcon(itemInput),
                                 enabled = !saving, placeholder = { Text("Пункт ${index + 1}") },
                                 singleLine = true, textStyle = MaterialTheme.typography.bodyMedium, colors = colors,
                             )

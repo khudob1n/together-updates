@@ -1,5 +1,6 @@
 package together
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.lazy.LazyColumn
 import together.ui.EmptyState
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import together.ui.keyboardDismissIcon
 
 @Composable
 internal expect fun ScreenBackHandler(enabled: Boolean, onBack: () -> Unit)
@@ -166,7 +168,9 @@ private fun IdeaEntryDialog(idea: Boolean, onDismiss: () -> Unit, saving: Boolea
             ) { create(name.trim()) }
         },
     ) {
+        val nameInput = remember { MutableInteractionSource() }
         TextField(
+            interactionSource = nameInput, trailingIcon = keyboardDismissIcon(nameInput),
             value = name,
             onValueChange = { name = it.take(if (idea) 500 else 64) },
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = if (idea) "Идея" else "Название папки" },

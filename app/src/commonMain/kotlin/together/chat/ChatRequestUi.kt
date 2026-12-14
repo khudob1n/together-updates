@@ -1,5 +1,6 @@
 package together.chat
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -24,6 +25,7 @@ import together.ui.Symbol
 import together.ui.TogetherSymbol
 import together.ui.ModalButton
 import together.ui.TogetherSheet
+import together.ui.keyboardDismissIcon
 
 @Composable
 internal expect fun rememberPickupLocation(): suspend () -> PickupPoint?
@@ -88,8 +90,10 @@ internal fun ChatRequestDialog(
         },
     ) {
         if (kind == ChatRequestKind.Pickup) {
+            val addressInput = remember { MutableInteractionSource() }
             TextField(
                 address, { address = it.take(180) }, Modifier.fillMaxWidth(), enabled = !sending,
+                interactionSource = addressInput, trailingIcon = keyboardDismissIcon(addressInput),
                 label = { Text("Адрес или место встречи") }, singleLine = true,
                 shape = ControlShape, colors = filledInputColors(),
             )
@@ -133,8 +137,10 @@ internal fun ChatRequestDialog(
                     enabled = !sending, secondary = true)
             }
         } else {
+            val amountInput = remember { MutableInteractionSource() }
             TextField(
                 amount, { amount = it.take(12) }, Modifier.fillMaxWidth(), enabled = !sending,
+                interactionSource = amountInput, trailingIcon = keyboardDismissIcon(amountInput),
                 label = { Text("Сумма") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 shape = ControlShape, colors = filledInputColors(),
             )
@@ -147,8 +153,10 @@ internal fun ChatRequestDialog(
                 }
             }
         }
+        val noteInput = remember { MutableInteractionSource() }
         TextField(
             note, { note = it.take(240) }, Modifier.fillMaxWidth(), enabled = !sending,
+            interactionSource = noteInput, trailingIcon = keyboardDismissIcon(noteInput),
             label = { Text("Комментарий") }, maxLines = 3, shape = ControlShape, colors = filledInputColors(),
         )
         if (sending) LinearProgressIndicator(Modifier.fillMaxWidth())

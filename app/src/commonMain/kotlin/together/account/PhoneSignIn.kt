@@ -1,5 +1,6 @@
 package together.account
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -29,6 +30,7 @@ import together.HeaderActionButton
 import together.HeaderGlyph
 import together.ScreenBackHandler
 import together.filledInputColors
+import together.ui.keyboardDismissIcon
 
 private val phoneInput = Regex("""\+?[0-9()\-\s]*""")
 
@@ -68,8 +70,8 @@ internal fun PhoneSignIn(account: Account, dark: Boolean, onClose: () -> Unit) {
         if (challenge == null) onClose()
     }
     fun submit() {
-        if (!enabled) return
         focus.clearFocus()
+        if (!enabled) return
         scope.launch {
             if (challenge == null) account.requestCall(requireNotNull(number))
             else account.verifyCall(code)
@@ -108,7 +110,9 @@ internal fun PhoneSignIn(account: Account, dark: Boolean, onClose: () -> Unit) {
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     if (challenge == null) {
+                        val numberInput = remember { MutableInteractionSource() }
                         TextField(
+                            interactionSource = numberInput, trailingIcon = keyboardDismissIcon(numberInput),
                             value = phone,
                             onValueChange = { value ->
                                 if (value.length <= 32 && value.matches(phoneInput)) {
@@ -128,7 +132,9 @@ internal fun PhoneSignIn(account: Account, dark: Boolean, onClose: () -> Unit) {
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
                         )
                     } else {
+                        val codeInput = remember { MutableInteractionSource() }
                         TextField(
+                            interactionSource = codeInput, trailingIcon = keyboardDismissIcon(codeInput),
                             value = code,
                             onValueChange = { value ->
                                 if (value.length <= 4 && value.all { it in '0'..'9' }) {
